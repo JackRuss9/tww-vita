@@ -964,3 +964,17 @@ game and 258 Aurora .gcda files; every object found its profile.
 - CORE LAYOUT counts a start as good after 120 frames instead of 600: 01.97's log
   fell back to CLASSIC because the start before it was closed early.
 - To rebuild with a newer profile: repeat the training build and replace the stream.
+
+### 01.99: the boat crash
+
+01.98, 100%, from a new game to the pirate ship: outside on Outset 12-18 fps
+(10.5-12 where ~900 draws), Link's house 13-18, the forest 6.5-8 (worker
+~140 ms; at 100% the GPU also waits there). It crashed when the ship reached
+MajyuE: the runtime shader compiler failed ("Cg compiler error: fatal internal
+error"), and the next malloc, building a pipeline on the compile thread, took a
+data abort in _sbrk_r. The FIFO had grown to 8 MB early on and stayed there.
+
+- try_compact waits for the worker from 4 MB (3/4 of it in use), not 8, so the
+  FIFO stays at 4 MB: 4 MB less heap, and no 4 -> 8 MB realloc (12 MB at once).
+- `vita-heap used_kb=... arena_kb=... free_kb=... limit_kb=...` every 10 s
+  (mallinfo), to see how close a session gets to the 96 MB heap.

@@ -1,3 +1,4 @@
+#include <malloc.h>
 #include <pthread.h>
 #include <atomic>
 #include <psp2/io/fcntl.h>
@@ -202,6 +203,7 @@ extern "C" void aurora_vita_log_waits(unsigned frames);
 extern "C" void aurora_vita_log_gpu_scenes();
 extern "C" unsigned aurora_vita_fifo_capacity();
 extern "C" unsigned aurora_vita_fifo_forced();
+extern "C" unsigned int _newlib_heap_size_user;
 extern "C" void tww_vita_prof_report(int fd, unsigned int frames, void (*log)(int, const char *, ...));
 
 extern "C" void pc_frame_end()
@@ -273,6 +275,12 @@ extern "C" void pc_frame_end()
             previous_wait = wait;
             previous_publishes = publishes;
             previous_forced = aurora_vita_fifo_forced();
+            {  // 01.99: newlib heap use (a long session ran out of it in 01.98)
+                const struct mallinfo mi = mallinfo();
+                probe_log(boot_log, "vita-heap used_kb=%u arena_kb=%u free_kb=%u limit_kb=%u\n",
+                          unsigned(mi.uordblks / 1024), unsigned(mi.arena / 1024),
+                          unsigned(mi.fordblks / 1024), unsigned(_newlib_heap_size_user / 1024));
+            }
         }
         tww_vita_prof_report(boot_log, submitted, probe_log);
         {
