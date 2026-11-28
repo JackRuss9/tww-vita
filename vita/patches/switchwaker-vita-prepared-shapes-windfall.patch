@@ -1,0 +1,28 @@
+diff --git a/game/src/d/actor/d_a_bg.cpp b/game/src/d/actor/d_a_bg.cpp
+index 7ff9113..69f651b 100644
+--- a/game/src/d/actor/d_a_bg.cpp
++++ b/game/src/d/actor/d_a_bg.cpp
+@@ -30,6 +30,7 @@ extern "C" void aurora_vita_register_prepared_shape(const void* owner, const u8*
+ extern "C" void aurora_vita_unregister_prepared_shapes(const void* owner);
+ extern "C" void aurora_vita_register_room_arrays(const void* owner, const void* const* arrays, const u32* sizes);
+ extern "C" void aurora_vita_unregister_room_arrays(const void* owner);
++extern "C" void pc_milestone(const char* name);
+ 
+ static void prepare_room_shapes(const void* owner, J3DModelData& model) {
+     for (u16 i = 0; i < model.getShapeNum(); ++i) {
+@@ -500,7 +501,14 @@ cPhs_State daBg_c::create() {
+             if (arrays[i])
+                 sizes[i] = vertices.getVtxArraySize(arrays[i]);
+         aurora_vita_register_room_arrays(this, arrays, sizes);
+-        if (strcmp(dComIfGp_getStartStageName(), "MajyuE") == 0)
++        const char* stage = dComIfGp_getStartStageName();
++        // Sea room 11 is Windfall. Use this background actor's room number,
++        // since several rooms can coexist while the sea is streaming.
++        constexpr int windfallRoom = 11;
++        const bool windfall = roomNo == windfallRoom && strcmp(stage, "sea") == 0;
++        if (windfall)
++            pc_milestone("vita-prepare-room-shapes-windfall");
++        if (windfall || strcmp(stage, "MajyuE") == 0)
+             prepare_room_shapes(this, *bg[0].model->getModelData());
+     }
+ #endif

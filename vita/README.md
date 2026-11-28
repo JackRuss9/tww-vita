@@ -111,7 +111,7 @@ SceShaccCgExt and taiHEN stubs. Use a VitaSDK with GNU ld support for
 `__sce_headroom`, such as the October 2026 VitaSDK.
 
 ```sh
-git -C "$SW" apply "$PWD/vita/patches/switchwaker-vita-gcc.patch" "$PWD/vita/patches/switchwaker-vita-gx-ownership.patch" "$PWD/vita/patches/switchwaker-vita-title-log.patch" "$PWD/vita/patches/switchwaker-vita-first-painter.patch" "$PWD/vita/patches/switchwaker-vita-frame-tail.patch" "$PWD/vita/patches/switchwaker-vita-muted-opening.patch" "$PWD/vita/patches/switchwaker-vita-muted-waves.patch" "$PWD/vita/patches/switchwaker-vita-muted-listener.patch" "$PWD/vita/patches/switchwaker-vita-muted-ambience.patch" "$PWD/vita/patches/switchwaker-vita-muted-playback.patch" "$PWD/vita/patches/switchwaker-vita-muted-animation.patch" "$PWD/vita/patches/switchwaker-vita-title-sparkle.patch" "$PWD/vita/patches/switchwaker-vita-name-heap-trace.patch" "$PWD/vita/patches/switchwaker-vita-card-commit.patch" "$PWD/vita/patches/switchwaker-vita-card-poll.patch" "$PWD/vita/patches/switchwaker-vita-minimap-alpha.patch" "$PWD/vita/patches/switchwaker-vita-fast-grass.patch" "$PWD/vita/patches/switchwaker-vita-gx-sync.patch" "$PWD/vita/patches/switchwaker-vita-audio-option.patch" "$PWD/vita/patches/switchwaker-vita-title-sparkle-option.patch" "$PWD/vita/patches/switchwaker-vita-icon-draw-trace.patch" "$PWD/vita/patches/switchwaker-vita-draw-distance.patch" "$PWD/vita/patches/switchwaker-vita-cpu-profile.patch" "$PWD/vita/patches/switchwaker-vita-frame-heap.patch" "$PWD/vita/patches/switchwaker-vita-real-shadows.patch" "$PWD/vita/patches/switchwaker-vita-resident-room-arrays.patch" "$PWD/vita/patches/switchwaker-vita-prepared-room-shapes.patch"
+git -C "$SW" apply "$PWD/vita/patches/switchwaker-vita-gcc.patch" "$PWD/vita/patches/switchwaker-vita-gx-ownership.patch" "$PWD/vita/patches/switchwaker-vita-title-log.patch" "$PWD/vita/patches/switchwaker-vita-first-painter.patch" "$PWD/vita/patches/switchwaker-vita-frame-tail.patch" "$PWD/vita/patches/switchwaker-vita-muted-opening.patch" "$PWD/vita/patches/switchwaker-vita-muted-waves.patch" "$PWD/vita/patches/switchwaker-vita-muted-listener.patch" "$PWD/vita/patches/switchwaker-vita-muted-ambience.patch" "$PWD/vita/patches/switchwaker-vita-muted-playback.patch" "$PWD/vita/patches/switchwaker-vita-muted-animation.patch" "$PWD/vita/patches/switchwaker-vita-title-sparkle.patch" "$PWD/vita/patches/switchwaker-vita-name-heap-trace.patch" "$PWD/vita/patches/switchwaker-vita-card-commit.patch" "$PWD/vita/patches/switchwaker-vita-card-poll.patch" "$PWD/vita/patches/switchwaker-vita-minimap-alpha.patch" "$PWD/vita/patches/switchwaker-vita-fast-grass.patch" "$PWD/vita/patches/switchwaker-vita-gx-sync.patch" "$PWD/vita/patches/switchwaker-vita-audio-option.patch" "$PWD/vita/patches/switchwaker-vita-title-sparkle-option.patch" "$PWD/vita/patches/switchwaker-vita-icon-draw-trace.patch" "$PWD/vita/patches/switchwaker-vita-draw-distance.patch" "$PWD/vita/patches/switchwaker-vita-cpu-profile.patch" "$PWD/vita/patches/switchwaker-vita-frame-heap.patch" "$PWD/vita/patches/switchwaker-vita-real-shadows.patch" "$PWD/vita/patches/switchwaker-vita-resident-room-arrays.patch" "$PWD/vita/patches/switchwaker-vita-prepared-room-shapes.patch" "$PWD/vita/patches/switchwaker-vita-prepared-shapes-windfall.patch"
 git -C "$AURORA" apply "$PWD/vita/patches/aurora-vita-dvd.patch"
 git -C "$GXM/.." apply "$PWD/vita/patches/mh3-aurora-vita-gxm.patch" "$PWD/vita/patches/mh3-aurora-public-gx.patch" "$PWD/vita/patches/mh3-aurora-public-gx-headers.patch" "$PWD/vita/patches/mh3-aurora-vita-fatal-log.patch" "$PWD/vita/patches/mh3-aurora-vita-recorded-gx.patch" "$PWD/vita/patches/mh3-aurora-vita-packed-shader-fetch.patch" "$PWD/vita/patches/mh3-aurora-vita-host-alloc.patch" "$PWD/vita/patches/mh3-aurora-vita-present-probe.patch" "$PWD/vita/patches/mh3-aurora-vita-present-efb.patch" "$PWD/vita/patches/mh3-aurora-vita-title-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-copy-host-alloc.patch" "$PWD/vita/patches/mh3-aurora-vita-outset-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-fractional-dst-alpha.patch" "$PWD/vita/patches/mh3-aurora-vita-fps-and-swim-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-palette-and-efb.patch" "$PWD/vita/patches/mh3-aurora-vita-toon-float-tev-and-scale.patch" "$PWD/vita/patches/mh3-aurora-vita-settings-menu.patch" "$PWD/vita/patches/mh3-aurora-vita-safe-vertex-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-param-cache-and-icon-trace.patch" "$PWD/vita/patches/mh3-aurora-vita-icon-palette-trace.patch" "$PWD/vita/patches/mh3-aurora-vita-gx-thread.patch" "$PWD/vita/patches/mh3-aurora-vita-resident-room-arrays.patch" "$PWD/vita/patches/mh3-aurora-vita-material-bindings.patch" "$PWD/vita/patches/mh3-aurora-vita-static-texture-reuse.patch" "$PWD/vita/patches/mh3-aurora-vita-async-depth-peek.patch" "$PWD/vita/patches/mh3-aurora-vita-prepared-room-shapes.patch" "$PWD/vita/patches/mh3-aurora-vita-room-shape-cdram.patch" "$PWD/vita/patches/mh3-aurora-vita-extra-draw-buffer.patch" "$PWD/vita/patches/mh3-aurora-vita-early-draw-buffer-return.patch"
 cmake -S "$GXM" -B build-vita-gxm -G Ninja -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-fno-short-enums -DCMAKE_CXX_FLAGS=-fno-short-enums -DBUILD_SHARED_LIBS=OFF -DFT_DISABLE_BZIP2=ON -DAURORA_ENABLE_CARD=OFF -DAURORA_ENABLE_DVD=OFF -DAURORA_SDL3_PROVIDER=vendor -DAURORA_SDL3_LINKAGE=static -DTWW_GXM_RUNTIME_SHADERS=ON -DTWW_VITASHARK_PREFIX="$SHARK"
@@ -1166,4 +1166,26 @@ flushes and skipped frames retain the normal path. This test does not
 change the number of buffers. Compare with EXTRA DRAW BUFFER off.
 The vita-early-staging counter records retirements initiated at frame
 end. Compare staging wait and FPS with the previous path at an
-unchanged exterior viewpoint. Vita hardware results pending.
+unchanged exterior viewpoint.
+
+Hardware A/B/A at 100% with EXTRA DRAW BUFFER on throughout. The complete
+windows bracketing the first MajyuE toggle sequence measured 6.56, 6.23 and
+6.32 FPS. In Windfall (sea room 11), matching-window groups of 5/8/7
+windows measured 10.19, 10.12 and 10.00 FPS, with approximately 17 ms
+of staging wait in all three groups. Early retirement ran for nearly
+every ON frame. These logs show no repeatable gain from early retirement.
+Windfall had roughly 14 scenes and five texture copies per frame at the
+steady viewpoint, versus eight scenes and two texture copies in MajyuE.
+The accompanying 02.06 log predates Windfall and disables CPU PROFILE
+(LOG), so it is session context only.
+
+### 02.08: prepared geometry in Windfall
+
+The prepared room shape path now also builds the base background model
+of Windfall (sea room 11). Registration uses the room number of the
+background actor, so other ocean rooms keep their existing paths even
+while Windfall is loaded. The existing memory limits, CDRAM option and
+indexed opaque geometry checks still apply. If the base model is passed
+to the preparer, the log records vita-prepare-room-shapes-windfall.
+Compare PREPARED ROOM SHAPES OFF and ON at one Windfall viewpoint.
+Vita hardware results pending.
