@@ -113,7 +113,7 @@ SceShaccCgExt and taiHEN stubs. Use a VitaSDK with GNU ld support for
 ```sh
 git -C "$SW" apply "$PWD/vita/patches/switchwaker-vita-gcc.patch" "$PWD/vita/patches/switchwaker-vita-gx-ownership.patch" "$PWD/vita/patches/switchwaker-vita-title-log.patch" "$PWD/vita/patches/switchwaker-vita-first-painter.patch" "$PWD/vita/patches/switchwaker-vita-frame-tail.patch" "$PWD/vita/patches/switchwaker-vita-muted-opening.patch" "$PWD/vita/patches/switchwaker-vita-muted-waves.patch" "$PWD/vita/patches/switchwaker-vita-muted-listener.patch" "$PWD/vita/patches/switchwaker-vita-muted-ambience.patch" "$PWD/vita/patches/switchwaker-vita-muted-playback.patch" "$PWD/vita/patches/switchwaker-vita-muted-animation.patch" "$PWD/vita/patches/switchwaker-vita-title-sparkle.patch" "$PWD/vita/patches/switchwaker-vita-name-heap-trace.patch" "$PWD/vita/patches/switchwaker-vita-card-commit.patch" "$PWD/vita/patches/switchwaker-vita-card-poll.patch" "$PWD/vita/patches/switchwaker-vita-minimap-alpha.patch" "$PWD/vita/patches/switchwaker-vita-fast-grass.patch" "$PWD/vita/patches/switchwaker-vita-gx-sync.patch" "$PWD/vita/patches/switchwaker-vita-audio-option.patch" "$PWD/vita/patches/switchwaker-vita-title-sparkle-option.patch" "$PWD/vita/patches/switchwaker-vita-icon-draw-trace.patch" "$PWD/vita/patches/switchwaker-vita-draw-distance.patch" "$PWD/vita/patches/switchwaker-vita-cpu-profile.patch" "$PWD/vita/patches/switchwaker-vita-frame-heap.patch" "$PWD/vita/patches/switchwaker-vita-real-shadows.patch" "$PWD/vita/patches/switchwaker-vita-resident-room-arrays.patch" "$PWD/vita/patches/switchwaker-vita-prepared-room-shapes.patch"
 git -C "$AURORA" apply "$PWD/vita/patches/aurora-vita-dvd.patch"
-git -C "$GXM/.." apply "$PWD/vita/patches/mh3-aurora-vita-gxm.patch" "$PWD/vita/patches/mh3-aurora-public-gx.patch" "$PWD/vita/patches/mh3-aurora-public-gx-headers.patch" "$PWD/vita/patches/mh3-aurora-vita-fatal-log.patch" "$PWD/vita/patches/mh3-aurora-vita-recorded-gx.patch" "$PWD/vita/patches/mh3-aurora-vita-packed-shader-fetch.patch" "$PWD/vita/patches/mh3-aurora-vita-host-alloc.patch" "$PWD/vita/patches/mh3-aurora-vita-present-probe.patch" "$PWD/vita/patches/mh3-aurora-vita-present-efb.patch" "$PWD/vita/patches/mh3-aurora-vita-title-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-copy-host-alloc.patch" "$PWD/vita/patches/mh3-aurora-vita-outset-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-fractional-dst-alpha.patch" "$PWD/vita/patches/mh3-aurora-vita-fps-and-swim-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-palette-and-efb.patch" "$PWD/vita/patches/mh3-aurora-vita-toon-float-tev-and-scale.patch" "$PWD/vita/patches/mh3-aurora-vita-settings-menu.patch" "$PWD/vita/patches/mh3-aurora-vita-safe-vertex-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-param-cache-and-icon-trace.patch" "$PWD/vita/patches/mh3-aurora-vita-icon-palette-trace.patch" "$PWD/vita/patches/mh3-aurora-vita-gx-thread.patch" "$PWD/vita/patches/mh3-aurora-vita-resident-room-arrays.patch" "$PWD/vita/patches/mh3-aurora-vita-material-bindings.patch" "$PWD/vita/patches/mh3-aurora-vita-static-texture-reuse.patch" "$PWD/vita/patches/mh3-aurora-vita-async-depth-peek.patch" "$PWD/vita/patches/mh3-aurora-vita-prepared-room-shapes.patch" "$PWD/vita/patches/mh3-aurora-vita-room-shape-cdram.patch"
+git -C "$GXM/.." apply "$PWD/vita/patches/mh3-aurora-vita-gxm.patch" "$PWD/vita/patches/mh3-aurora-public-gx.patch" "$PWD/vita/patches/mh3-aurora-public-gx-headers.patch" "$PWD/vita/patches/mh3-aurora-vita-fatal-log.patch" "$PWD/vita/patches/mh3-aurora-vita-recorded-gx.patch" "$PWD/vita/patches/mh3-aurora-vita-packed-shader-fetch.patch" "$PWD/vita/patches/mh3-aurora-vita-host-alloc.patch" "$PWD/vita/patches/mh3-aurora-vita-present-probe.patch" "$PWD/vita/patches/mh3-aurora-vita-present-efb.patch" "$PWD/vita/patches/mh3-aurora-vita-title-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-copy-host-alloc.patch" "$PWD/vita/patches/mh3-aurora-vita-outset-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-fractional-dst-alpha.patch" "$PWD/vita/patches/mh3-aurora-vita-fps-and-swim-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-palette-and-efb.patch" "$PWD/vita/patches/mh3-aurora-vita-toon-float-tev-and-scale.patch" "$PWD/vita/patches/mh3-aurora-vita-settings-menu.patch" "$PWD/vita/patches/mh3-aurora-vita-safe-vertex-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-param-cache-and-icon-trace.patch" "$PWD/vita/patches/mh3-aurora-vita-icon-palette-trace.patch" "$PWD/vita/patches/mh3-aurora-vita-gx-thread.patch" "$PWD/vita/patches/mh3-aurora-vita-resident-room-arrays.patch" "$PWD/vita/patches/mh3-aurora-vita-material-bindings.patch" "$PWD/vita/patches/mh3-aurora-vita-static-texture-reuse.patch" "$PWD/vita/patches/mh3-aurora-vita-async-depth-peek.patch" "$PWD/vita/patches/mh3-aurora-vita-prepared-room-shapes.patch" "$PWD/vita/patches/mh3-aurora-vita-room-shape-cdram.patch" "$PWD/vita/patches/mh3-aurora-vita-extra-draw-buffer.patch"
 cmake -S "$GXM" -B build-vita-gxm -G Ninja -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-fno-short-enums -DCMAKE_CXX_FLAGS=-fno-short-enums -DBUILD_SHARED_LIBS=OFF -DFT_DISABLE_BZIP2=ON -DAURORA_ENABLE_CARD=OFF -DAURORA_ENABLE_DVD=OFF -DAURORA_SDL3_PROVIDER=vendor -DAURORA_SDL3_LINKAGE=static -DTWW_GXM_RUNTIME_SHADERS=ON -DTWW_VITASHARK_PREFIX="$SHARK"
 cmake --build build-vita-gxm --target aurora_gx aurora_gd aurora_os aurora_mtx aurora_vi aurora_ms
 bash "$SW/native/tools/fetch_recompcore.sh"
@@ -1123,4 +1123,28 @@ Original attribute arrays and the GX material path remain the same in all modes.
 Keep PREPARED ROOM SHAPES and RESIDENT ROOM GEOMETRY on to compare
 OFF (RAM) with ON (CDRAM) at one viewpoint. The vita-prepared-shapes
 line reports how many draws used CDRAM and the number of bytes reserved.
-Vita hardware results pending.
+
+Hardware A/B/A at 100% in the Forsaken Fortress exterior. The three
+complete RAM windows leading up to the first switch, the last three
+complete CDRAM windows before switching back, and the first three complete
+RAM windows after switching back measured 6.04, 6.42 and 6.08 FPS.
+Every full CDRAM window used CDRAM for all 20 prepared draws per frame
+before the viewpoint changed. A later CDRAM interval briefly reached
+7–8 FPS and then fell back to around 6, so the size of the gain varied.
+The 512 KiB reservation returned to zero on entering the interior.
+Inside majroom room 3, synchronous depth readbacks took around 5 seconds
+cumulative in several 10-second windows, while the wait for draw slots
+was near zero.
+
+### 02.06: optional fourth recorded GX staging slot
+
+EXTRA DRAW BUFFER (live, default OFF) permits a fourth staging slot
+when all three ordinary slots are busy. It has matching capacities and
+uses the same GPU fence ownership as the other slots. The display queue
+and GPU frame ring remain unchanged. The reserve attempted at startup is
+3.5 MiB of CDRAM and 2 MiB of mapped main memory. A failed reservation
+leaves the ordinary triple staging pool in use. The reserve is kept in
+both test modes so toggling does not change memory residency.
+The vita-extra-staging line reports the setting, whether the allocation
+succeeded, and acquisitions per log window. Compare FPS and staging waits
+at one exterior viewpoint. Vita hardware results pending.

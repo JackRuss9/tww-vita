@@ -1,0 +1,167 @@
+diff --git a/aurora-main/lib/gfx/common.cpp b/aurora-main/lib/gfx/common.cpp
+index b88ab88..575e718 100644
+--- a/aurora-main/lib/gfx/common.cpp
++++ b/aurora-main/lib/gfx/common.cpp
+@@ -115,6 +115,7 @@ struct StagingSet {
+   std::array<gxm::MappedMemory, 4> memory;
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+   std::vector<std::shared_ptr<const void>> residentArrays;
++  bool extra = false;
+ #endif
+ #endif
+   ByteBuffer verts;
+@@ -127,6 +128,22 @@ constexpr size_t FrameSlotCount = aurora::GpuFrameRing::BufferCount;
+ static std::mutex g_stagingPoolMutex;
+ static std::condition_variable g_stagingPoolCv;
+ static std::vector<std::unique_ptr<StagingSet>> g_stagingPool;
++#ifdef TWW_GXM_RUNTIME_SHADERS
++static std::unique_ptr<StagingSet> g_extraStagingFree;
++static std::atomic<bool> g_extraStagingEnabled{};
++static std::atomic<bool> g_extraStagingAllocated{};
++static std::atomic<uint32_t> g_extraStagingAcquisitions{};
++#endif
++
++static void recycle_staging_set_locked(std::unique_ptr<StagingSet> set) {
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  if (set->extra) {
++    g_extraStagingFree = std::move(set);
++    return;
++  }
++#endif
++  g_stagingPool.push_back(std::move(set));
++}
+ static std::unique_ptr<StagingSet> g_staging;
+ static std::array<std::unique_ptr<StagingSet>, FrameSlotCount> g_nativeDrawSlots;
+ #ifdef AURORA_GXM
+@@ -152,7 +169,7 @@ static void reclaim_staging_sets_locked() {
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+     set->residentArrays.clear();
+ #endif
+-    g_stagingPool.push_back(std::move(set));
++    recycle_staging_set_locked(std::move(set));
+     it = g_retiredStaging.erase(it);
+   }
+ }
+@@ -345,6 +362,14 @@ std::array<uint64_t, 4> staging_wait_counters() noexcept {
+ }
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
++extern "C" void aurora_vita_set_extra_staging(int enabled) {
++  g_extraStagingEnabled.store(enabled != 0, std::memory_order_relaxed);
++}
++extern "C" void aurora_vita_extra_staging_stats(uint32_t* mode, uint32_t* allocated, uint32_t* acquired) {
++  *mode = g_extraStagingEnabled.load(std::memory_order_relaxed);
++  *allocated = g_extraStagingAllocated.load(std::memory_order_relaxed);
++  *acquired = g_extraStagingAcquisitions.exchange(0, std::memory_order_relaxed);
++}
+ extern "C" void tww_vita_gxm_wait_totals(uint64_t* staging, uint64_t* finish) {
+   const auto counters = staging_wait_counters();
+   *staging = counters[0];
+@@ -813,18 +838,32 @@ PipelineRef pipeline_ref(const gx::PipelineConfig& config) {
+   return find_pipeline(ShaderType::GX, config, [=] { return create_pipeline(config); });
+ }
+ 
+-static std::unique_ptr<StagingSet> new_staging_set() {
++static std::unique_ptr<StagingSet> new_staging_set([[maybe_unused]] bool extra = false) {
+   auto set = std::make_unique<StagingSet>();
+ #ifdef AURORA_GXM
+   auto& memory = set->memory[0];
+-  memory = gxm::MappedMemory(gxm::NativeSlotBytes, gxm::MappedMemory::Kind::Draw, "Aurora native draw slot");
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  set->extra = extra;
++  if (extra) {
++    memory = gxm::MappedMemory::try_allocate(gxm::NativeSlotBytes, gxm::MappedMemory::Kind::Draw, "TWW extra draw slot");
++    if (!memory.data())
++      return {};
++  } else
++#endif
++    memory = gxm::MappedMemory(gxm::NativeSlotBytes, gxm::MappedMemory::Kind::Draw, "Aurora native draw slot");
+   auto* base = static_cast<uint8_t*>(memory.data());
+   set->verts = ByteBuffer{base + gxm::NativeVertexOffset, VertexBufferSize};
+   set->uniforms = ByteBuffer{base + gxm::NativeUniformOffset, UniformBufferSize};
+   set->indices = ByteBuffer{base + gxm::NativeIndexOffset, IndexBufferSize};
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+   auto& arrays = set->memory[1];
+-  arrays = gxm::MappedMemory(StorageBufferSize, gxm::MappedMemory::Kind::Main, "SwitchWaker GX array slot");
++  if (extra) {
++    arrays = gxm::MappedMemory::try_allocate(StorageBufferSize, gxm::MappedMemory::Kind::Main, "TWW extra GX array slot");
++    if (!arrays.data())
++      return {};
++  } else {
++    arrays = gxm::MappedMemory(StorageBufferSize, gxm::MappedMemory::Kind::Main, "SwitchWaker GX array slot");
++  }
+   set->storage = ByteBuffer{static_cast<uint8_t*>(arrays.data()), StorageBufferSize};
+ #endif
+ #else
+@@ -855,7 +894,7 @@ static void release_staging_set(std::unique_ptr<StagingSet> set) noexcept {
+ #endif
+   {
+     std::lock_guard lock(g_stagingPoolMutex);
+-    g_stagingPool.push_back(std::move(set));
++    recycle_staging_set_locked(std::move(set));
+   }
+ 
+   g_stagingPoolCv.notify_one();
+@@ -872,23 +911,37 @@ static void acquire_staging_set() {
+ #ifdef AURORA_GXM
+   reclaim_staging_sets_locked();
+ #endif
+-  if (g_stagingPool.empty()) {
++  const auto staging_available = [] {
++#ifdef TWW_GXM_RUNTIME_SHADERS
++    if (g_extraStagingFree && g_extraStagingEnabled.load(std::memory_order_relaxed))
++      return true;
++#endif
++    return !g_stagingPool.empty();
++  };
++  if (!staging_available()) {
+     const auto started = std::chrono::steady_clock::now();
+ #ifdef AURORA_GXM
+     // GPU completion does not signal a CPU condition variable. Poll only when
+     // every slot is occupied, without a global context finish.
+-    while (g_stagingPool.empty()) {
++    while (!staging_available()) {
+       g_stagingPoolCv.wait_for(lock, std::chrono::milliseconds(1));
+       reclaim_staging_sets_locked();
+     }
+ #else
+-    g_stagingPoolCv.wait(lock, [] { return !g_stagingPool.empty(); });
++    g_stagingPoolCv.wait(lock, staging_available);
+ #endif
+     const auto micros = std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started).count();
+     g_stagingWaitMicros.fetch_add(micros, std::memory_order_relaxed);
+     g_stagingWaitCount.fetch_add(1, std::memory_order_relaxed);
+   }
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  if (g_stagingPool.empty()) {
++    g_staging = std::move(g_extraStagingFree);
++    g_extraStagingAcquisitions.fetch_add(1, std::memory_order_relaxed);
++    return;
++  }
++#endif
+   g_staging = std::move(g_stagingPool.back());
+   g_stagingPool.pop_back();
+ }
+@@ -949,6 +1002,10 @@ void initialize() {
+     for (size_t i = 0; i < FrameSlotCount; ++i) {
+       g_stagingPool.push_back(new_staging_set());
+     }
++#ifdef TWW_GXM_RUNTIME_SHADERS
++    g_extraStagingFree = new_staging_set(true);
++    g_extraStagingAllocated.store(bool(g_extraStagingFree), std::memory_order_relaxed);
++#endif
+   }
+ 
+   g_staging.reset();
+@@ -996,6 +1053,10 @@ void shutdown() {
+   {
+     std::lock_guard lock(g_stagingPoolMutex);
+     g_stagingPool.clear();
++#ifdef TWW_GXM_RUNTIME_SHADERS
++    g_extraStagingFree.reset();
++    g_extraStagingAllocated.store(false, std::memory_order_relaxed);
++#endif
+   }
+ 
+   discard_suspended_efb_pass();
