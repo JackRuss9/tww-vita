@@ -101,7 +101,7 @@ struct AutoRes {
     uint64_t blockedUntil = 0;
 } g_auto;
 
-enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES };
+enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS };
 struct Item {
     const char* key;
     const char* label;
@@ -112,6 +112,7 @@ struct Item {
     int def;
 };
 const int kOnOff[] = {1, 0};
+const int kShadowModes[] = {1, 2, 0};
 const int kGxThread[] = {0, 1, 2};
 const int kShaderTests[] = {0, 1, 2, 3, 4, 5, 6};
 const int kScales[] = {0, 100, 87, 75, 62, 50, 37};
@@ -151,7 +152,7 @@ const Item kItems[] = {
     {"prepared_shape_cdram", "ROOM SHAPES CDRAM", &g_preparedShapeCdram, kOnOff, 2, ON_OFF, 0},
     {"extra_staging", "EXTRA DRAW BUFFER", &g_extraStaging, kOnOff, 2, ON_OFF, 0},
     {"early_staging", "EARLY DRAW BUFFER RETURN", &g_earlyStaging, kOnOff, 2, ON_OFF, 0},
-    {"real_shadows", "REAL SHADOWS", &tww_vita_real_shadows, kOnOff, 2, ON_OFF, 1},
+    {"real_shadows", "REAL SHADOWS", &tww_vita_real_shadows, kShadowModes, 3, SHADOWS, 1},
 };
 constexpr int kCount = int(sizeof kItems / sizeof kItems[0]);
 
@@ -344,6 +345,8 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
             std::snprintf(v, sizeof v, "%s", *it.value == 2 ? "OFF" : *it.value ? "FAST" : "FULL");
         else if (it.shown == FAST_TEX)
             std::snprintf(v, sizeof v, "%s", *it.value == 2 ? "VERTEX" : *it.value ? "PIXEL" : "OFF");
+        else if (it.shown == SHADOWS)
+            std::snprintf(v, sizeof v, "%s", *it.value == 2 ? "LIMIT 2" : *it.value ? "FULL" : "OFF");
         else if (it.shown == CORES)
             std::snprintf(v, sizeof v, "%s", *it.value ? (tww_vita_core3 ? "MH3 4 CORES" : "MH3 3 CORES") : "CLASSIC");
         else if (it.shown == KBYTES)
