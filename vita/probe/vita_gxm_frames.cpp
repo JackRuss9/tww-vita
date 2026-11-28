@@ -20,6 +20,7 @@
 extern "C" unsigned int aurora_vita_presented_frames();
 extern "C" void tww_vita_gxm_wait_totals(uint64_t* staging, uint64_t* finish);
 extern "C" void aurora_vita_extra_staging_stats(uint32_t* mode, uint32_t* allocated, uint32_t* acquired);
+extern "C" void aurora_vita_early_staging_stats(uint32_t* mode, uint32_t* retired);
 extern "C" void aurora_vita_room_arrays_stats(uint32_t* mode, uint32_t* draws, uint32_t* stagedBytes, uint32_t* residentBytes);
 extern "C" void aurora_vita_material_binding_stats(uint32_t* mode, uint32_t* reused, uint32_t* built);
 extern "C" void aurora_vita_static_texture_reuse_stats(uint32_t* mode, uint32_t* reused);
@@ -255,6 +256,10 @@ extern "C" void pc_frame_end()
         aurora_vita_extra_staging_stats(&slot_mode, &slot_allocated, &slot_acquired);
         probe_log(boot_log, "vita-extra-staging mode=%u allocated=%u acquired=%u\n",
                   static_cast<unsigned>(slot_mode), static_cast<unsigned>(slot_allocated), static_cast<unsigned>(slot_acquired));
+        uint32_t early_mode, early_retired;
+        aurora_vita_early_staging_stats(&early_mode, &early_retired);
+        probe_log(boot_log, "vita-early-staging mode=%u retired=%u\n",
+                  static_cast<unsigned>(early_mode), static_cast<unsigned>(early_retired));
         uint32_t room_mode, room_draws, staged_bytes, resident_bytes;
         aurora_vita_room_arrays_stats(&room_mode, &room_draws, &staged_bytes, &resident_bytes);
         probe_log(boot_log, "vita-room-arrays mode=%u draws=%u staged_bytes=%u resident_bytes=%u\n",

@@ -1,0 +1,111 @@
+diff --git a/aurora-main/lib/aurora.cpp b/aurora-main/lib/aurora.cpp
+index a18f7d7..de49145 100644
+--- a/aurora-main/lib/aurora.cpp
++++ b/aurora-main/lib/aurora.cpp
+@@ -687,6 +687,11 @@ static void end_frame_body() {
+ 
+     present_frame(presentSource);
+     gfx::after_submit();
++#ifdef TWW_GXM_RUNTIME_SHADERS
++    // Mid-frame flushes can still use these uniforms for EFB readbacks.
++    // Here the finished frame, readbacks and presentation have all been queued.
++    gfx::retire_presented_frame_staging();
++#endif
+ #ifdef __vita__
+     if (gx::g_vitaWorkerProf) gx::g_vitaWorkerProfUs[20] += sceKernelGetProcessTimeWide() - vprofPresent;
+ #endif
+diff --git a/aurora-main/lib/gfx/common.cpp b/aurora-main/lib/gfx/common.cpp
+index 575e718..1bc215b 100644
+--- a/aurora-main/lib/gfx/common.cpp
++++ b/aurora-main/lib/gfx/common.cpp
+@@ -133,6 +133,8 @@ static std::unique_ptr<StagingSet> g_extraStagingFree;
+ static std::atomic<bool> g_extraStagingEnabled{};
+ static std::atomic<bool> g_extraStagingAllocated{};
+ static std::atomic<uint32_t> g_extraStagingAcquisitions{};
++static std::atomic<bool> g_earlyStagingEnabled{};
++static std::atomic<uint32_t> g_earlyStagingRetired{};
+ #endif
+ 
+ static void recycle_staging_set_locked(std::unique_ptr<StagingSet> set) {
+@@ -362,6 +364,13 @@ std::array<uint64_t, 4> staging_wait_counters() noexcept {
+ }
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
++extern "C" void aurora_vita_set_early_staging(int enabled) {
++  g_earlyStagingEnabled.store(enabled != 0, std::memory_order_relaxed);
++}
++extern "C" void aurora_vita_early_staging_stats(uint32_t* mode, uint32_t* retired) {
++  *mode = g_earlyStagingEnabled.load(std::memory_order_relaxed);
++  *retired = g_earlyStagingRetired.exchange(0, std::memory_order_relaxed);
++}
+ extern "C" void aurora_vita_set_extra_staging(int enabled) {
+   g_extraStagingEnabled.store(enabled != 0, std::memory_order_relaxed);
+ }
+@@ -1196,6 +1205,22 @@ void abort_frame() noexcept {
+   end_pipeline_frame();
+ }
+ 
++#ifdef AURORA_GXM
++// Render thread only. Queue the slot behind the last draw fence, without
++// synchronously waiting for the GPU or allowing earlier overwrite.
++static bool retire_active_staging() {
++  if (!g_gpu.active)
++    return false;
++
++  const auto fence = gxm::draw_memory_fence();
++  std::lock_guard lock(g_stagingPoolMutex);
++  g_retiredStaging.push_back({fence, std::move(g_gpu.active)});
++  reclaim_staging_sets_locked();
++  g_stagingPoolCv.notify_one();
++  return true;
++}
++#endif
++
+ static void end_batch_impl(bool advanceFrame) {
+   ASSERT(!advanceFrame || !g_inOffscreen, "end_frame called while offscreen rendering is active");
+ 
+@@ -1226,15 +1251,7 @@ static void end_batch_impl(bool advanceFrame) {
+ #ifdef AURORA_GXM
+       // End the last scene using the previous slot and retain its memory until
+       // the GPU notification completes. No sceGxmFinish on batch rotation.
+-      const auto fence = gxm::draw_memory_fence();
+-
+-      if (g_gpu.active) {
+-        std::lock_guard lock(g_stagingPoolMutex);
+-        g_retiredStaging.push_back({fence, std::move(g_gpu.active)});
+-        reclaim_staging_sets_locked();
+-        g_stagingPoolCv.notify_one();
+-      }
+-
++      retire_active_staging();
+       upload_batch(*set);
+       g_gpu.active = std::move(set);
+ #else
+@@ -1596,6 +1613,13 @@ void after_submit() noexcept {
+   depth_peek::after_submit();
+ }
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++void retire_presented_frame_staging() {
++  if (g_earlyStagingEnabled.load(std::memory_order_relaxed) && retire_active_staging())
++    g_earlyStagingRetired.fetch_add(1, std::memory_order_relaxed);
++}
++#endif
++
+ static void bind_word_buffers() {
+ #ifndef AURORA_GXM
+   const GLuint sampler = gl::sampler(gl::NearestClamp);
+diff --git a/aurora-main/lib/gfx/common.hpp b/aurora-main/lib/gfx/common.hpp
+index 4a16f2b..14dae9e 100644
+--- a/aurora-main/lib/gfx/common.hpp
++++ b/aurora-main/lib/gfx/common.hpp
+@@ -369,6 +369,9 @@ void render(SealedFrame& frame, int32_t interpolatedFrame = -1, bool finalize =
+ // into, so it may only run with the producer excluded, inside the seal prologue.
+ void expire_bind_group_cache() noexcept;
+ void after_submit() noexcept;
++#ifdef TWW_GXM_RUNTIME_SHADERS
++void retire_presented_frame_staging();
++#endif
+ 
+ // `persistentCopy` marks resolves whose destination outlives the frame with no re-issue path, so
+ // the pass waits for its pipelines instead of dropping draws that would be baked in permanently.

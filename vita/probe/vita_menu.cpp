@@ -41,6 +41,7 @@ extern "C" void aurora_vita_set_async_depth_peek(int enabled);
 extern "C" void aurora_vita_set_prepared_shapes(int enabled);
 extern "C" void aurora_vita_set_prepared_shape_cdram(int enabled);
 extern "C" void aurora_vita_set_extra_staging(int enabled);
+extern "C" void aurora_vita_set_early_staging(int enabled);
 extern "C" void tww_vita_pgo_dump(const char* why); // vita_pgo.cpp
 extern "C" int tww_vita_core_layout; // vita_cores.cpp
 extern "C" int tww_vita_core3;
@@ -82,6 +83,7 @@ volatile int g_asyncDepthPeek = 0;
 volatile int g_preparedShapes = 0;
 volatile int g_preparedShapeCdram = 0;
 volatile int g_extraStaging = 0;
+volatile int g_earlyStaging = 0;
 int g_appliedResolution = -1;
 
 // RESOLUTION AUTO: lowers the render size only while the game waits for the
@@ -148,6 +150,7 @@ const Item kItems[] = {
     {"prepared_shapes", "PREPARED ROOM SHAPES", &g_preparedShapes, kOnOff, 2, ON_OFF, 0},
     {"prepared_shape_cdram", "ROOM SHAPES CDRAM", &g_preparedShapeCdram, kOnOff, 2, ON_OFF, 0},
     {"extra_staging", "EXTRA DRAW BUFFER", &g_extraStaging, kOnOff, 2, ON_OFF, 0},
+    {"early_staging", "EARLY DRAW BUFFER RETURN", &g_earlyStaging, kOnOff, 2, ON_OFF, 0},
     {"real_shadows", "REAL SHADOWS", &tww_vita_real_shadows, kOnOff, 2, ON_OFF, 1},
 };
 constexpr int kCount = int(sizeof kItems / sizeof kItems[0]);
@@ -210,6 +213,8 @@ void step(const Item& it, int dir)
         aurora_vita_set_prepared_shape_cdram(g_preparedShapeCdram);
     if (it.value == &g_extraStaging)
         aurora_vita_set_extra_staging(g_extraStaging);
+    if (it.value == &g_earlyStaging)
+        aurora_vita_set_early_staging(g_earlyStaging);
     save();
 }
 
@@ -417,6 +422,7 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_set_prepared_shapes(g_preparedShapes);
     aurora_vita_set_prepared_shape_cdram(g_preparedShapeCdram);
     aurora_vita_set_extra_staging(g_extraStaging);
+    aurora_vita_set_early_staging(g_earlyStaging);
     g_appliedResolution = g_resolution ? g_resolution : g_autoPercent;
     aurora_vita_overlay_hook = draw_menu;
     pc::writef(2, "vita-settings resolution=%d audio=%d aspect=%s float_tev=%d gx_thread=%d async_shaders=%d skip_intro=%d cmpr_bc1=%d fog=%d fast_tex=%d shader_test=%d show_fps=%d fast_strips=%d gx_queue=%d gx_batch=%d fast_arrays=%d real_shadows=%d grass=%d core_layout=%d\n", g_resolution, g_audio, g_aspect ? "16:9" : "4:3", g_floatTev, g_gxThread, g_asyncShaders, g_skipIntro, g_cmprBc1, g_fog, g_fastTex, g_shaderTest, g_showFps, g_mergeRuns, g_gxQueue, g_gxBatch, g_fastArrays, tww_vita_real_shadows, tww_vita_grass_density, tww_vita_core_layout);
