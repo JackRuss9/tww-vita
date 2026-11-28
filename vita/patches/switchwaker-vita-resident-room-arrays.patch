@@ -1,0 +1,53 @@
+diff --git a/game/src/d/actor/d_a_bg.cpp b/game/src/d/actor/d_a_bg.cpp
+index 6fdfc66..d86f5f5 100644
+--- a/game/src/d/actor/d_a_bg.cpp
++++ b/game/src/d/actor/d_a_bg.cpp
+@@ -24,6 +24,11 @@
+ #include "JSystem/JUtility/JUTAssert.h"
+ #include "stdio.h"
+ 
++#if defined(TWW_VITA_BOOT)
++extern "C" void aurora_vita_register_room_arrays(const void* owner, const void* const* arrays, const u32* sizes);
++extern "C" void aurora_vita_unregister_room_arrays(const void* owner);
++#endif
++
+ /* 800D8434-800D8478       .text setArcName__6daBg_cFv */
+ const char* daBg_c::setArcName() {
+     static char arcName[32];
+@@ -234,6 +239,9 @@ static void escapeRestart() {
+ 
+ /* 800D8C50-800D8DB8       .text __dt__6daBg_cFv */
+ daBg_c::~daBg_c() {
++#if defined(TWW_VITA_BOOT)
++    aurora_vita_unregister_room_arrays(this);
++#endif
+     s32 roomNo = fopAcM_GetParam(this);
+ 
+     if (heap != NULL && bgw != NULL) {
+@@ -438,6 +446,26 @@ cPhs_State daBg_c::create() {
+     dKy_tevstr_init(dComIfGp_roomControl_getTevStr(roomNo), roomNo, 0xFF);
+ #endif
+ 
++#if defined(TWW_VITA_BOOT)
++    // The base room model owns immutable VTX1 data. Animated replacement arrays
++    // still use GX staging because the renderer validates every source and size.
++    if (bg[0].model != NULL) {
++        auto& vertices = bg[0].model->getModelData()->getVertexData();
++        constexpr unsigned arrayCount = GX_VA_TEX7 - GX_VA_POS + 1;
++        const void* arrays[arrayCount] = {
++            vertices.getVtxPosArray(), vertices.getVtxNrmArray(),
++            vertices.getVtxColorArray(0), vertices.getVtxColorArray(1),
++        };
++        for (unsigned i = 0; i < 8; ++i)
++            arrays[GX_VA_TEX0 - GX_VA_POS + i] = vertices.getVtxTexCoordArray(i);
++
++        u32 sizes[arrayCount]{};
++        for (unsigned i = 0; i < arrayCount; ++i)
++            if (arrays[i])
++                sizes[i] = vertices.getVtxArraySize(arrays[i]);
++        aurora_vita_register_room_arrays(this, arrays, sizes);
++    }
++#endif
+     dComIfGp_roomControl_onStatusFlag(roomNo, 0x10);
+ 
+     return cPhs_COMPLEATE_e;

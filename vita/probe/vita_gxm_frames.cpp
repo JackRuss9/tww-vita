@@ -19,6 +19,7 @@
 
 extern "C" unsigned int aurora_vita_presented_frames();
 extern "C" void tww_vita_gxm_wait_totals(uint64_t* staging, uint64_t* finish);
+extern "C" void aurora_vita_room_arrays_stats(uint32_t* mode, uint32_t* draws, uint32_t* stagedBytes, uint32_t* residentBytes);
 extern "C" void tww_vita_perf_totals(unsigned long long *out, unsigned int count);
 extern "C" unsigned long long aurora_vita_fifo_drain_us();
 extern "C" int aurora_vita_gx_thread();
@@ -244,6 +245,11 @@ extern "C" void pc_frame_end()
                   static_cast<unsigned long>((finish_us - previous_finish_us) / submitted / 1000));
         previous_staging_us = staging_us;
         previous_finish_us = finish_us;
+        uint32_t room_mode, room_draws, staged_bytes, resident_bytes;
+        aurora_vita_room_arrays_stats(&room_mode, &room_draws, &staged_bytes, &resident_bytes);
+        probe_log(boot_log, "vita-room-arrays mode=%u draws=%u staged_bytes=%u resident_bytes=%u\n",
+                  static_cast<unsigned>(room_mode), static_cast<unsigned>(room_draws),
+                  static_cast<unsigned>(staged_bytes), static_cast<unsigned>(resident_bytes));
 
         // Where the game thread's frame goes: logic and draw-list encode (game, painter
         // included), the GX encode alone (painter), the end-of-draw wait, GX->GXM translation.

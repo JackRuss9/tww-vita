@@ -1,0 +1,361 @@
+diff --git a/aurora-main/lib/gfx/common.cpp b/aurora-main/lib/gfx/common.cpp
+index 1e60b11..274e168 100644
+--- a/aurora-main/lib/gfx/common.cpp
++++ b/aurora-main/lib/gfx/common.cpp
+@@ -113,6 +113,9 @@ struct StagingSet {
+ #ifdef AURORA_GXM
+   // These owners precede the borrowed ByteBuffer views so they are freed last.
+   std::array<gxm::MappedMemory, 4> memory;
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  std::vector<std::shared_ptr<const void>> residentArrays;
++#endif
+ #endif
+   ByteBuffer verts;
+   ByteBuffer uniforms;
+@@ -146,6 +149,9 @@ static void reclaim_staging_sets_locked() {
+     set->uniforms.clear();
+     set->indices.clear();
+     set->storage.clear();
++#ifdef TWW_GXM_RUNTIME_SHADERS
++    set->residentArrays.clear();
++#endif
+     g_stagingPool.push_back(std::move(set));
+     it = g_retiredStaging.erase(it);
+   }
+@@ -358,6 +364,14 @@ StagingSizes staging_high_water() noexcept {
+   return g_stagingHighWater;
+ }
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++void retain_staging_arrays(const std::shared_ptr<const void>& arrays) {
++  auto& owners = g_staging->residentArrays;
++  if (owners.empty() || (owners.back() != arrays && std::find(owners.begin(), owners.end(), arrays) == owners.end()))
++    owners.push_back(arrays);
++}
++#endif
++
+ uint64_t staging_epoch() noexcept {
+   return g_stagingEpoch;
+ }
+@@ -836,6 +850,9 @@ static void release_staging_set(std::unique_ptr<StagingSet> set) noexcept {
+   set->uniforms.clear();
+   set->indices.clear();
+   set->storage.clear();
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  set->residentArrays.clear();
++#endif
+   {
+     std::lock_guard lock(g_stagingPoolMutex);
+     g_stagingPool.push_back(std::move(set));
+@@ -1243,6 +1260,10 @@ void split_staging_batch() {
+   std::array<std::vector<uint8_t>, 4> retained;
+   std::array<ByteBuffer*, 4> buffers{&g_verts(), &g_uniforms(), &g_indices(), &g_storage()};
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  // Suspended draws survive the batch split and can still read the same room pack.
++  auto retainedArrays = suspended ? g_staging->residentArrays : decltype(g_staging->residentArrays){};
++#endif
+   if (suspended) {
+     for (unsigned i = 0; i < buffers.size(); ++i) {
+       if (g_suspendedEfbBytes[i])
+@@ -1266,6 +1287,9 @@ void split_staging_batch() {
+   push_render_pass(std::move(continuation));
+   g_currentRenderPass = 0;
+   g_suspendedEfbPass = std::move(suspended);
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  g_staging->residentArrays = std::move(retainedArrays);
++#endif
+   std::array<ByteBuffer*, 4> fresh{&g_verts(), &g_uniforms(), &g_indices(), &g_storage()};
+ 
+   for (unsigned i = 0; i < fresh.size(); ++i) {
+diff --git a/aurora-main/lib/gfx/common.hpp b/aurora-main/lib/gfx/common.hpp
+index 156467b..7c3d7c7 100644
+--- a/aurora-main/lib/gfx/common.hpp
++++ b/aurora-main/lib/gfx/common.hpp
+@@ -478,6 +478,9 @@ bool staging_has_space(const StagingSizes& demand);
+ void ensure_staging_space(const StagingSizes& demand);
+ void split_staging_batch();
+ uint64_t staging_epoch() noexcept;
++#ifdef TWW_GXM_RUNTIME_SHADERS
++void retain_staging_arrays(const std::shared_ptr<const void>& arrays);
++#endif
+ StagingSizes staging_usage() noexcept;
+ StagingSizes staging_high_water() noexcept;
+ uint64_t staging_split_count() noexcept;
+diff --git a/aurora-main/lib/gl/gl.hpp b/aurora-main/lib/gl/gl.hpp
+index ff377e9..8655939 100644
+--- a/aurora-main/lib/gl/gl.hpp
++++ b/aurora-main/lib/gl/gl.hpp
+@@ -391,6 +391,9 @@ struct PresentTiming {
+ 
+ void set_present_timing(const PresentTiming& timing) noexcept;
+ void draw_indexed(uint32_t indexCount, uint32_t indexOffset, uint32_t instances) noexcept;
++#ifdef AURORA_GXM
++void draw_indexed_with_arrays(uint32_t indexCount, uint32_t indexOffset, uint32_t instances, const void* arrays) noexcept;
++#endif
+ 
+ // Direct interleaved attributes and U16 triangles. GXM consumes the admitted
+ // CDRAM allocation directly; GLES uploads the host allocation into VBOs.
+diff --git a/aurora-main/lib/gx/command_processor.cpp b/aurora-main/lib/gx/command_processor.cpp
+index c71f682..548a574 100644
+--- a/aurora-main/lib/gx/command_processor.cpp
++++ b/aurora-main/lib/gx/command_processor.cpp
+@@ -1,6 +1,8 @@
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ #include <atomic>
+ #include <aurora/vita_host_alloc.hpp>
++#include "../gxm/memory.hpp"
++#include "../gxm/native_capacity.hpp"
+ #endif
+ #include "command_processor.hpp"
+ #include <aurora/fatal.hpp>
+@@ -2642,6 +2644,123 @@ static DrawStep handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool big
+ // same bytes. Hosts rebind an array whenever a draw reads more of it, and interleaved
+ // meshes rebind back and forth, so without this one array is copied many times per batch.
+ // Keyed by content hash, so CPU-rewritten vertex data is still uploaded again.
++#ifdef TWW_GXM_RUNTIME_SHADERS
++namespace {
++constexpr unsigned RoomArrayCount = GX_VA_TEX7 - GX_VA_POS + 1;
++constexpr uint32_t RoomArrayBudget = 8 * 1024 * 1024;
++constexpr uint32_t MainPageBytes = 4096;
++constexpr uint32_t ArrayAlignment = 16;
++std::atomic<uint32_t> s_roomBytes{};
++std::atomic<uint32_t> s_residentDraws{};
++std::atomic<uint32_t> s_stagedArrayBytes{};
++std::atomic<bool> s_roomArraysEnabled{false};
++
++struct RoomArrays {
++  gxm::MappedMemory memory;
++  std::array<const void*, RoomArrayCount> sources{};
++  std::array<gfx::Range, RoomArrayCount> ranges{};
++  uint32_t allocatedBytes = 0;
++
++  ~RoomArrays() {
++    memory = {};
++    s_roomBytes.fetch_sub(allocatedBytes, std::memory_order_relaxed);
++  }
++};
++
++struct RoomAsset {
++  const void* owner;
++  std::shared_ptr<RoomArrays> arrays;
++};
++FastMap<const void*, RoomAsset> s_roomAssets; // keyed by immutable position array, under renderer GPU mutex
++
++const std::shared_ptr<RoomArrays>* find_room_arrays() {
++  if (!s_roomArraysEnabled.load(std::memory_order_relaxed) || g_gxState.blendMode != GX_BM_NONE ||
++      !g_gxState.depthUpdate ||
++      (g_gxState.vtxDesc[GX_VA_POS] != GX_INDEX8 && g_gxState.vtxDesc[GX_VA_POS] != GX_INDEX16))
++    return nullptr;
++
++  const auto it = s_roomAssets.find(g_gxState.arrays[GX_VA_POS].data);
++  if (it == s_roomAssets.end())
++    return nullptr;
++
++  const auto& arrays = it->second.arrays;
++  for (unsigned i = GX_VA_POS; i <= GX_VA_TEX7; ++i) {
++    if (g_gxState.vtxDesc[i] != GX_INDEX8 && g_gxState.vtxDesc[i] != GX_INDEX16)
++      continue;
++    const auto& bound = g_gxState.arrays[i];
++    const unsigned slot = i - GX_VA_POS;
++    if (bound.data != arrays->sources[slot] || !bound.size || bound.size != arrays->ranges[slot].size)
++      return nullptr;
++  }
++  return &arrays;
++}
++} // namespace
++
++extern "C" void aurora_vita_register_room_arrays(const void* owner, const void* const* sources, const uint32_t* sizes) {
++  if (!sources[0] || !sizes[0])
++    return;
++
++  VitaHostAllocScope hostAlloc;
++  std::lock_guard gpuLock(aurora::renderer_gpu_mutex());
++  if (s_roomAssets.find(sources[0]) != s_roomAssets.end())
++    return;
++
++  std::array<gfx::Range, RoomArrayCount> ranges{};
++  uint32_t bytes = 0;
++  for (unsigned i = 0; i < RoomArrayCount; ++i) {
++    if (!sources[i] || !sizes[i])
++      continue;
++    if (sizes[i] > gxm::RecordedGxArrayBytes - bytes)
++      return;
++    ranges[i] = {bytes, sizes[i]};
++    bytes = (bytes + sizes[i] + ArrayAlignment - 1) & ~(ArrayAlignment - 1);
++  }
++
++  const uint32_t allocatedBytes = (bytes + MainPageBytes - 1) & ~(MainPageBytes - 1);
++  if (allocatedBytes > RoomArrayBudget - s_roomBytes.load(std::memory_order_relaxed))
++    return;
++
++  // Same memory type as the existing GX attribute staging; keep CDRAM available for textures.
++  auto memory = gxm::MappedMemory::try_allocate(bytes, gxm::MappedMemory::Kind::Main, "TWW room arrays");
++  if (!memory.data())
++    return;
++
++  auto arrays = std::make_shared<RoomArrays>();
++  arrays->memory = std::move(memory);
++  arrays->allocatedBytes = allocatedBytes;
++  arrays->ranges = ranges;
++  s_roomBytes.fetch_add(allocatedBytes, std::memory_order_relaxed);
++  for (unsigned i = 0; i < RoomArrayCount; ++i) {
++    arrays->sources[i] = sources[i];
++    if (ranges[i].size)
++      std::memcpy(static_cast<uint8_t*>(arrays->memory.data()) + ranges[i].offset, sources[i], ranges[i].size);
++  }
++  s_roomAssets.emplace(sources[0], RoomAsset{owner, std::move(arrays)});
++}
++
++extern "C" void aurora_vita_unregister_room_arrays(const void* owner) {
++  std::lock_guard gpuLock(aurora::renderer_gpu_mutex());
++  // Recorded batches retain their own reference until the GPU fence signals.
++  for (auto it = s_roomAssets.begin(); it != s_roomAssets.end(); ++it) {
++    if (it->second.owner == owner) {
++      s_roomAssets.erase(it);
++      return;
++    }
++  }
++}
++
++extern "C" void aurora_vita_set_room_arrays(int enabled) {
++  s_roomArraysEnabled.store(enabled != 0, std::memory_order_relaxed);
++}
++
++extern "C" void aurora_vita_room_arrays_stats(uint32_t* mode, uint32_t* draws, uint32_t* stagedBytes, uint32_t* residentBytes) {
++  *mode = s_roomArraysEnabled.load(std::memory_order_relaxed);
++  *draws = s_residentDraws.exchange(0, std::memory_order_relaxed);
++  *stagedBytes = s_stagedArrayBytes.exchange(0, std::memory_order_relaxed);
++  *residentBytes = s_roomBytes.load(std::memory_order_relaxed);
++}
++#endif
++
+ static gfx::Range upload_vertex_array(const void* data, uint32_t size) {
+   struct Key {
+     const void* data;
+@@ -2688,6 +2807,9 @@ static gfx::Range upload_vertex_array(const void* data, uint32_t size) {
+ 
+   const auto range = gfx::push_storage(static_cast<const uint8_t*>(data), size);
+   uploads.emplace(key, range);
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  s_stagedArrayBytes.fetch_add(size, std::memory_order_relaxed);
++#endif
+   return range;
+ }
+ 
+@@ -2767,6 +2889,16 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
+   // Build pipeline, bind groups, and push draw command
+   BindGroupRanges ranges{};
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  const void* residentArrays = nullptr;
++  if (const auto* arrays = find_room_arrays()) {
++    residentArrays = (*arrays)->memory.data();
++    ranges.vaRanges = (*arrays)->ranges;
++    gfx::retain_staging_arrays(*arrays);
++    s_residentDraws.fetch_add(1, std::memory_order_relaxed);
++  }
++  if (!residentArrays)
++#endif
+   for (int i = GX_VA_POS; i <= GX_VA_TEX7; ++i) {
+     if (g_gxState.vtxDesc[i] != GX_INDEX8 && g_gxState.vtxDesc[i] != GX_INDEX16) {
+       continue;
+@@ -2878,6 +3010,9 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
+                         (uint32_t(g_gxState.depthFunc) << DepthFunctionShift);
+         return capture;
+       }(),
++#ifdef TWW_GXM_RUNTIME_SHADERS
++      .residentArrays = residentArrays,
++#endif
+   });
+   g_gxState.stateDirty = false;
+   VPROF_ADD(18, vprof);
+diff --git a/aurora-main/lib/gx/pipeline.cpp b/aurora-main/lib/gx/pipeline.cpp
+index 23a2294..b0969af 100644
+--- a/aurora-main/lib/gx/pipeline.cpp
++++ b/aurora-main/lib/gx/pipeline.cpp
+@@ -80,7 +80,11 @@ void render(const DrawData& data, DrawEncodeState& state, bool requireReadyPipel
+     gl::set_blend_color(0.f, 0.f, 0.f, static_cast<float>(data.dstAlpha) / 255.f);
+   }
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  gl::draw_indexed_with_arrays(data.indexCount, data.idxRange.offset, data.instanceCount, data.residentArrays);
++#else
+   gl::draw_indexed(data.indexCount, data.idxRange.offset, data.instanceCount);
++#endif
+ 
+   if (gfx::port_capture::enabled()) {
+     const auto* pipeline = gfx::find_pipeline_object(data.pipeline);
+diff --git a/aurora-main/lib/gx/pipeline.hpp b/aurora-main/lib/gx/pipeline.hpp
+index 075e24d..8f062ed 100644
+--- a/aurora-main/lib/gx/pipeline.hpp
++++ b/aurora-main/lib/gx/pipeline.hpp
+@@ -19,6 +19,9 @@ struct DrawData {
+   GXBindGroups bindGroups;
+   uint32_t dstAlpha;
+   gfx::port_capture::DrawState capture;
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  const void* residentArrays = nullptr;
++#endif
+ };
+ 
+ constexpr uint32_t GXPipelineConfigVersion = 19;
+diff --git a/aurora-main/lib/gxm/draw_memory.cpp b/aurora-main/lib/gxm/draw_memory.cpp
+index f9ab519..4a11405 100644
+--- a/aurora-main/lib/gxm/draw_memory.cpp
++++ b/aurora-main/lib/gxm/draw_memory.cpp
+@@ -99,7 +99,7 @@ void DrawMemory::bind_uniform_range(uint32_t offset, uint32_t bytes) {
+ 
+ extern std::atomic<unsigned> g_vitaDraws; // device.cpp, GPU TIMING
+ 
+-void DrawMemory::draw(uint32_t indexCount, uint32_t indexOffset, uint32_t instances) {
++void DrawMemory::draw(uint32_t indexCount, uint32_t indexOffset, uint32_t instances, [[maybe_unused]] const void* arrays) {
+   g_vitaDraws.fetch_add(1, std::memory_order_relaxed);
+   if (!indexCount || !instances)
+     return;
+@@ -113,7 +113,7 @@ void DrawMemory::draw(uint32_t indexCount, uint32_t indexOffset, uint32_t instan
+   if (!m_gxVertices)
+     AURORA_THROW(std::runtime_error("Recorded GX draw has no staged vertex data"));
+   check(sceGxmSetVertexUniformBuffer(context, 1, m_gxVertices), "bind recorded GX vertices");
+-  check(sceGxmSetVertexUniformBuffer(context, 2, m_gxArrays), "bind recorded GX arrays");
++  check(sceGxmSetVertexUniformBuffer(context, 2, arrays ? arrays : m_gxArrays), "bind recorded GX arrays");
+ #endif
+   check(sceGxmSetVertexStream(context, 0, m_ids.data()), "bind vertex IDs");
+   check(sceGxmSetVertexStream(context, 1, m_ids.data()), "bind instance IDs");
+diff --git a/aurora-main/lib/gxm/draw_memory.hpp b/aurora-main/lib/gxm/draw_memory.hpp
+index 716d8b3..57c70fc 100644
+--- a/aurora-main/lib/gxm/draw_memory.hpp
++++ b/aurora-main/lib/gxm/draw_memory.hpp
+@@ -35,7 +35,7 @@ public:
+ 
+   ShadedBuffers shaded_buffers(const void* draw, uint32_t drawBytes, uint32_t shadeOffset, uint32_t shadeBytes, uint32_t paletteOffset, uint32_t paletteBytes, const void* scene,
+                                uint32_t sceneBytes, const void* view, uint32_t viewBytes);
+-  void draw(uint32_t indexCount, uint32_t indexOffset, uint32_t instances);
++  void draw(uint32_t indexCount, uint32_t indexOffset, uint32_t instances, const void* arrays);
+ 
+ private:
+   Device& m_device;
+diff --git a/aurora-main/lib/gxm/renderer.cpp b/aurora-main/lib/gxm/renderer.cpp
+index d4859ed..62a4dd8 100644
+--- a/aurora-main/lib/gxm/renderer.cpp
++++ b/aurora-main/lib/gxm/renderer.cpp
+@@ -1891,6 +1891,10 @@ void clear_depth_full_target(float depth) noexcept {
+ }
+ 
+ void draw_indexed(uint32_t indexCount, uint32_t indexOffset, uint32_t instances) noexcept {
++  draw_indexed_with_arrays(indexCount, indexOffset, instances, nullptr);
++}
++
++void draw_indexed_with_arrays(uint32_t indexCount, uint32_t indexOffset, uint32_t instances, const void* arrays) noexcept {
+   if (!aurora::native_frame_drawing_allowed())
+     return;
+ 
+@@ -1900,7 +1904,7 @@ void draw_indexed(uint32_t indexCount, uint32_t indexOffset, uint32_t instances)
+ 
+     auto& r = renderer();
+     r.prepare(r.state.program);
+-    r.draws.draw(indexCount, indexOffset, instances);
++    r.draws.draw(indexCount, indexOffset, instances, arrays);
+     r.capture_draw("indexed", r.state.program, 0, indexCount, instances);
+   });
+ }
