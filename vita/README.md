@@ -1066,25 +1066,42 @@ path ran, but do not measure its FPS benefit at a matching viewpoint.
 
 ### Native 3D rendering roadmap
 
-1. Load-time geometry preparation is partial. The 02.00 room model
-   vertex arrays stay mapped across frames for eligible draws. The 02.04
-   experiment also prepares vertex streams and triangle indices for one
-   room model. Other assets continue to use ordinary GX decoding.
-2. Material preparation is partial. The 02.01 and 02.02 caches operate on
-   already-resolved state during GX playback. Load-time material records
-   for a shape, with a defined subset of supported render state and
-   per-draw updates for dynamic values, are still pending.
-3. Direct GXM geometry has an initial experimental path in 02.04 for
-   the base MajyuE room model. Full material and model submission without
-   GX state commands remains pending.
-4. Fixed shader variants for the common materials remain pending.
-   Runtime-compiled GX shaders remain the normal model path.
+1. **Load-time geometry preparation — partial.** The 02.00 room vertex
+   arrays are resident. The 02.04–02.08 builds also prepare triangle
+   indices and vertex packets for the base background in MajyuE and
+   Windfall. Assets outside this subset still use ordinary GX decoding.
+2. **Materials prepared at load — pending.** The 02.01 and 02.02
+   caches reuse pieces of GX state during playback. They do not create
+   native material records from the J3D model. A native material needs
+   a shader variant, texture/sampler bindings and raster state, with
+   animated or per-draw constants kept separate.
+3. **Direct GXM material and model submission — partial.** The prepared
+   geometry uses resident vertex/index buffers but keeps J3D material
+   display lists and GX shader selection. The missing path is native
+   material + native vertex streams submitted together, from the
+   game's opaque draw order, without replaying each material's BP/XF
+   commands. Aurora already exposes draw_shaded_mesh as a backend
+   entry point.
+4. **Fixed shader variants — pending.** The model path uses generated
+   GX shaders. Start with the opaque material families actually present
+   in the chosen Windfall pass, then cover character cel-shading and
+   additional material families.
 
-The depth readback experiment addresses GPU synchronization separately.
-A next test for the roadmap can target one opaque static room model with
-prepared vertices and indices, then submit its draws directly in GXM with
-the original GX path as fallback. Measure time and coverage of native
-draws in addition to FPS.
+The geometry-only experiment in Windfall reached 27 prepared draws per
+frame while the scene still recorded around 600 draws overall and
+roughly 26,500 BP register writes per frame. The 02.08 test showed no
+repeatable FPS benefit. Buffer and readback experiments are recorded
+below and address synchronization separately.
+
+The next milestone is a complete native path for a substantial subset
+of Windfall's opaque pass. Prepare interleaved mesh streams, indices and
+explicit materials for compatible models, reuse immutable state, and
+supply only changing values such as transforms or lighting per draw.
+Keep the GX fallback for unsupported shapes and preserve draw order.
+Collect coverage of the eligible pass, FIFO bytes, worker and staging
+times, and presented FPS at the same camera and settings. Visual parity
+and a measurable reduction in scene-wide frame time are the hardware
+criteria before extending to other passes and rooms.
 
 ### 02.04: prepared room shapes
 
