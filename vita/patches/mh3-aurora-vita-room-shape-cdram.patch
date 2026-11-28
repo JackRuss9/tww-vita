@@ -1,0 +1,127 @@
+diff --git a/aurora-main/lib/gx/command_processor.cpp b/aurora-main/lib/gx/command_processor.cpp
+index 716ccd3..113e8f7 100644
+--- a/aurora-main/lib/gx/command_processor.cpp
++++ b/aurora-main/lib/gx/command_processor.cpp
+@@ -2889,6 +2889,22 @@ extern "C" void aurora_vita_arm_icon_trace() { s_iconTraceArmed.store(4, std::me
+ #endif
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
++static std::atomic<u32> s_preparedCdramBytes{};
++constexpr u32 PreparedCdramBlockBytes = 512 * 1024;
++constexpr u32 PreparedCdramBudget = 2 * PreparedCdramBlockBytes;
++
++struct PreparedCdramBlock {
++  const void* owner = nullptr;
++  u32 used = 0;
++  gxm::MappedMemory memory;
++
++  ~PreparedCdramBlock() {
++    const auto bytes = static_cast<u32>(memory.size());
++    memory = {};
++    s_preparedCdramBytes.fetch_sub(bytes, std::memory_order_relaxed);
++  }
++};
++
+ struct PreparedShape {
+   const void* owner;
+   const u8* original;
+@@ -2899,9 +2915,14 @@ struct PreparedShape {
+   u32 fallbackOffset = 0; // single FIFO consumer; can span staging batches
+   u16 vertexCount = 0;
+   gxm::MappedMemory memory;
++  std::shared_ptr<PreparedCdramBlock> cdram;
++  u32 cdramOffset = 0;
+ };
+ static std::mutex s_preparedShapeMutex;
+ static std::atomic<bool> s_preparedShapeEnabled{false};
++static std::atomic<bool> s_preparedShapeCdram{false};
++static std::atomic<u32> s_preparedShapeCdramDraws{};
++static std::weak_ptr<PreparedCdramBlock> s_preparedCdramLoadBlock;
+ static std::atomic<u32> s_preparedDraws{};
+ static std::atomic<u32> s_preparedFallbacks{};
+ static std::atomic<u32> s_preparedBytes{};
+@@ -2969,6 +2990,28 @@ extern "C" void aurora_vita_register_prepared_shape(const void* owner, const u8*
+   shape->indexOffset = indexOffset;
+   shape->indexCount = static_cast<u32>(indices.size());
+   shape->vertexCount = static_cast<u16>(vertexCount);
++  // Pack a second copy in a shared CDRAM allocation. Individual GXM
++  // memblocks would waste 256 KiB of alignment per shape.
++  if (bytes <= PreparedCdramBlockBytes) {
++    auto block = s_preparedCdramLoadBlock.lock();
++    if ((!block || block->owner != owner) &&
++        s_preparedCdramBytes.load(std::memory_order_relaxed) <= PreparedCdramBudget - PreparedCdramBlockBytes) {
++      auto cdram = gxm::MappedMemory::try_allocate(PreparedCdramBlockBytes, gxm::MappedMemory::Kind::Cdram, "TWW room shape CDRAM");
++      if (cdram.data()) {
++        block = std::make_shared<PreparedCdramBlock>();
++        block->owner = owner;
++        s_preparedCdramBytes.fetch_add(static_cast<u32>(cdram.size()), std::memory_order_relaxed);
++        block->memory = std::move(cdram);
++        s_preparedCdramLoadBlock = block;
++      }
++    }
++    if (block && block->owner == owner && bytes <= block->memory.size() - block->used) {
++      std::memcpy(static_cast<u8*>(block->memory.data()) + block->used, dst, bytes);
++      shape->cdramOffset = block->used;
++      block->used = (block->used + bytes + 63u) & ~63u;
++      shape->cdram = std::move(block);
++    }
++  }
+   s_preparedBytes.fetch_add(static_cast<u32>(memory.size()), std::memory_order_relaxed);
+   shape->memory = std::move(memory);
+   s_preparedShapes.emplace(original, std::move(shape));
+@@ -2985,6 +3028,8 @@ extern "C" void aurora_vita_unregister_prepared_shapes(const void* owner) {
+   // Recorded draws retain the mapped geometry separately through the GPU fence.
+   fifo::drain();
+   std::lock_guard lock(s_preparedShapeMutex);
++  if (const auto block = s_preparedCdramLoadBlock.lock(); block && block->owner == owner)
++    s_preparedCdramLoadBlock.reset();
+   for (auto it = s_preparedShapes.begin(); it != s_preparedShapes.end();) {
+     if (it->second->owner == owner)
+       s_preparedShapes.erase(it++);
+@@ -3015,11 +3060,18 @@ extern "C" bool aurora_vita_queue_prepared_shape(const void* original, u32 size)
+ extern "C" void aurora_vita_set_prepared_shapes(int enabled) {
+   s_preparedShapeEnabled.store(enabled != 0, std::memory_order_relaxed);
+ }
+-extern "C" void aurora_vita_prepared_shape_stats(u32* mode, u32* draws, u32* fallback, u32* bytes) {
++extern "C" void aurora_vita_set_prepared_shape_cdram(int enabled) {
++  s_preparedShapeCdram.store(enabled != 0, std::memory_order_relaxed);
++}
++extern "C" void aurora_vita_prepared_shape_stats(u32* mode, u32* draws, u32* fallback, u32* bytes,
++                                                u32* cdramMode, u32* cdramDraws, u32* cdramBytes) {
+   *mode = s_preparedShapeEnabled.load(std::memory_order_relaxed);
+   *draws = s_preparedDraws.exchange(0, std::memory_order_relaxed);
+   *fallback = s_preparedFallbacks.exchange(0, std::memory_order_relaxed);
+   *bytes = s_preparedBytes.load(std::memory_order_relaxed);
++  *cdramMode = s_preparedShapeCdram.load(std::memory_order_relaxed);
++  *cdramDraws = s_preparedShapeCdramDraws.exchange(0, std::memory_order_relaxed);
++  *cdramBytes = s_preparedCdramBytes.load(std::memory_order_relaxed);
+ }
+ 
+ static DrawStep handle_prepared_shape(const void* original) {
+@@ -3093,6 +3145,15 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
+   BindGroupRanges ranges{};
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
++  const u8* preparedBacking = nullptr;
++  if (prepared) {
++    if (prepared->cdram && s_preparedShapeCdram.load(std::memory_order_relaxed)) {
++      preparedBacking = static_cast<const u8*>(prepared->cdram->memory.data()) + prepared->cdramOffset;
++      s_preparedShapeCdramDraws.fetch_add(1, std::memory_order_relaxed);
++    } else {
++      preparedBacking = static_cast<const u8*>(prepared->memory.data());
++    }
++  }
+   const void* residentArrays = nullptr;
+   if (const auto* arrays = find_room_arrays()) {
+     residentArrays = (*arrays)->memory.data();
+@@ -3215,8 +3276,8 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
+       }(),
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+       .residentArrays = residentArrays,
+-      .preparedVertices = prepared ? prepared->memory.data() : nullptr,
+-      .preparedIndices = prepared ? static_cast<const u8*>(prepared->memory.data()) + prepared->indexOffset : nullptr,
++      .preparedVertices = preparedBacking,
++      .preparedIndices = preparedBacking ? preparedBacking + prepared->indexOffset : nullptr,
+ #endif
+   });
+   g_gxState.stateDirty = false;
