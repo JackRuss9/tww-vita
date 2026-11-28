@@ -22,6 +22,7 @@ extern "C" void tww_vita_gxm_wait_totals(uint64_t* staging, uint64_t* finish);
 extern "C" void aurora_vita_room_arrays_stats(uint32_t* mode, uint32_t* draws, uint32_t* stagedBytes, uint32_t* residentBytes);
 extern "C" void aurora_vita_material_binding_stats(uint32_t* mode, uint32_t* reused, uint32_t* built);
 extern "C" void aurora_vita_static_texture_reuse_stats(uint32_t* mode, uint32_t* reused);
+extern "C" void aurora_vita_depth_peek_stats(uint32_t* mode, uint32_t* sync, uint32_t* submitted, uint32_t* completed, uint32_t* sync_us);
 extern "C" void tww_vita_perf_totals(unsigned long long *out, unsigned int count);
 extern "C" unsigned long long aurora_vita_fifo_drain_us();
 extern "C" int aurora_vita_gx_thread();
@@ -261,6 +262,11 @@ extern "C" void pc_frame_end()
         aurora_vita_static_texture_reuse_stats(&static_tex_mode, &static_tex_reuses);
         probe_log(boot_log, "vita-static-textures mode=%u reused=%u\n",
                   static_cast<unsigned>(static_tex_mode), static_cast<unsigned>(static_tex_reuses));
+        uint32_t depth_mode, depth_sync, depth_submitted, depth_completed, depth_sync_us;
+        aurora_vita_depth_peek_stats(&depth_mode, &depth_sync, &depth_submitted, &depth_completed, &depth_sync_us);
+        probe_log(boot_log, "vita-depth-peek mode=%u sync=%u submitted=%u completed=%u sync_us=%u\n",
+                  static_cast<unsigned>(depth_mode), static_cast<unsigned>(depth_sync),
+                  static_cast<unsigned>(depth_submitted), static_cast<unsigned>(depth_completed), static_cast<unsigned>(depth_sync_us));
 
         // Where the game thread's frame goes: logic and draw-list encode (game, painter
         // included), the GX encode alone (painter), the end-of-draw wait, GX->GXM translation.
