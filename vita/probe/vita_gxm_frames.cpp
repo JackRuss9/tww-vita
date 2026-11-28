@@ -25,6 +25,8 @@ extern "C" void aurora_vita_room_arrays_stats(uint32_t* mode, uint32_t* draws, u
 extern "C" void aurora_vita_material_binding_stats(uint32_t* mode, uint32_t* reused, uint32_t* built);
 extern "C" void aurora_vita_static_texture_reuse_stats(uint32_t* mode, uint32_t* reused);
 extern "C" void aurora_vita_depth_peek_stats(uint32_t* mode, uint32_t* sync, uint32_t* submitted, uint32_t* completed, uint32_t* sync_us);
+extern "C" void aurora_vita_prepared_material_stats(uint32_t* mode, uint32_t* packets, uint32_t* fallback,
+                                                    uint32_t* registers, uint32_t* savedBytes, uint32_t* entries);
 extern "C" void aurora_vita_prepared_shape_stats(uint32_t* mode, uint32_t* draws, uint32_t* fallback, uint32_t* bytes,
                                                  uint32_t* cdram_mode, uint32_t* cdram_draws, uint32_t* cdram_bytes);
 extern "C" void tww_vita_perf_totals(unsigned long long *out, unsigned int count);
@@ -279,6 +281,13 @@ extern "C" void pc_frame_end()
         probe_log(boot_log, "vita-depth-peek mode=%u sync=%u submitted=%u completed=%u sync_us=%u\n",
                   static_cast<unsigned>(depth_mode), static_cast<unsigned>(depth_sync),
                   static_cast<unsigned>(depth_submitted), static_cast<unsigned>(depth_completed), static_cast<unsigned>(depth_sync_us));
+        uint32_t material_mode, material_packets, material_fallback, material_regs, material_bytes, material_entries;
+        aurora_vita_prepared_material_stats(&material_mode, &material_packets, &material_fallback,
+                                           &material_regs, &material_bytes, &material_entries);
+        probe_log(boot_log, "vita-prepared-materials mode=%u packets=%u fallback=%u reg_ops=%u saved_fifo_bytes=%u cached=%u\n",
+                  static_cast<unsigned>(material_mode), static_cast<unsigned>(material_packets),
+                  static_cast<unsigned>(material_fallback), static_cast<unsigned>(material_regs),
+                  static_cast<unsigned>(material_bytes), static_cast<unsigned>(material_entries));
         uint32_t shape_mode, shape_draws, shape_fallback, shape_bytes;
         uint32_t cdram_mode, cdram_draws, cdram_bytes;
         aurora_vita_prepared_shape_stats(&shape_mode, &shape_draws, &shape_fallback, &shape_bytes,

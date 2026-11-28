@@ -1,0 +1,77 @@
+diff --git a/game/src/JSystem/J3DGraphBase/J3DMaterial.cpp b/game/src/JSystem/J3DGraphBase/J3DMaterial.cpp
+index 9931c80..ea6b535 100644
+--- a/game/src/JSystem/J3DGraphBase/J3DMaterial.cpp
++++ b/game/src/JSystem/J3DGraphBase/J3DMaterial.cpp
+@@ -188,6 +188,14 @@ u32 J3DMaterial::countDLSize() {
+ }
+ 
+ /* 802DE78C-802DEA68       .text makeDisplayList_private__11J3DMaterialFP17J3DDisplayListObj */
++#ifdef __vita__
++extern "C" void aurora_vita_prepare_material_list(const void* data, u32 size);
++extern "C" void aurora_vita_call_material_list(const void* data, u32 size);
++static void callMaterialList(const J3DDisplayListObj* list) {
++    aurora_vita_call_material_list(list->getDisplayList(0), list->getDisplayListSize());
++}
++#endif
++
+ void J3DMaterial::makeDisplayList_private(J3DDisplayListObj* param_0) {
+     param_0->beginDL();
+     mTevBlock->load();
+@@ -199,6 +207,9 @@ void J3DMaterial::makeDisplayList_private(J3DDisplayListObj* param_0) {
+     J3DGDSetNumChans(mColorBlock->getColorChanNum());
+     J3DGDSetNumTexGens(mTexGenBlock->getTexGenNum());
+     param_0->endDL();
++#ifdef __vita__
++    aurora_vita_prepare_material_list(param_0->getDisplayList(0), param_0->getDisplayListSize());
++#endif
+ }
+ 
+ /* 802DEA68-802DEAB0       .text makeDisplayList__11J3DMaterialFv */
+@@ -251,7 +262,11 @@ void J3DMaterial::load() {
+ #if TARGET_PC
+         j3dSys.mMatPacket->loadTexture(mTevBlock);
+ #endif
++#ifdef __vita__
++        callMaterialList(j3dSys.mMatPacket->getDisplayListObj());
++#else
+         j3dSys.mMatPacket->callDL();
++#endif
+         loadNBTScale(*mTexGenBlock->getNBTScale());
+     }
+ }
+@@ -263,7 +278,11 @@ void J3DMaterial::loadSharedDL() {
+ #if TARGET_PC
+         mTevBlock->loadTexture();
+ #endif
++#ifdef __vita__
++        callMaterialList(mSharedDLObj);
++#else
+         mSharedDLObj->callDL();
++#endif
+         loadNBTScale(*mTexGenBlock->getNBTScale());
+     }
+ }
+@@ -423,7 +442,11 @@ void J3DPatchedMaterial::loadSharedDL() {
+ #if TARGET_PC
+         mTevBlock->loadTexture();
+ #endif
++#ifdef __vita__
++        callMaterialList(mSharedDLObj);
++#else
+         mSharedDLObj->callDL();
++#endif
+     }
+ }
+ 
+@@ -471,7 +494,11 @@ void J3DLockedMaterial::loadSharedDL() {
+ #if TARGET_PC
+         mTevBlock->loadTexture();
+ #endif
++#ifdef __vita__
++        callMaterialList(mSharedDLObj);
++#else
+         mSharedDLObj->callDL();
++#endif
+     }
+ }
+ 
