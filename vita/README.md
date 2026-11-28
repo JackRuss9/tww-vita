@@ -999,6 +999,13 @@ Compare equal camera views and fixed resolution, discarding windows that
 straddle a setting change. GX display-list decoding and index staging are the
 same on both paths.
 
+Hardware A/B at 100% in the Forsaken Fortress exterior (MajyuE, room 0).
+Two full, adjacent windows per setting, excluding the menu transition.
+Resident geometry covered 20 draws per frame and reduced staged attribute
+copies from 366 to 105 KiB per frame (71%). FPS was 6.17 OFF and 6.25 ON.
+The resident allocation was 264 KiB outside, 48 KiB inside (majroom), and
+264 KiB on return. No visual anomalies were reported.
+
 ### 02.01: reuse material bindings between frames
 
 REUSE MATERIAL BINDINGS (default OFF, live) reuses the texture and sampler
@@ -1007,3 +1014,12 @@ registers match and the group is still cached. EFB render targets and
 viewport-dependent arbitrary mip chains use the usual resolution path.
 Each vita-material-bindings window counts cross-frame reuses and group
 rebuilds. CPU PROFILE (LOG) also reports time in bind group preparation.
+
+Hardware A/B at the same viewpoint and 100%, with resident geometry and CPU
+profiling enabled throughout. The two complete windows on either side of the
+toggle measured 5.95 FPS OFF and 6.04 FPS ON. With reuse on, 13,237 of 14,936
+cross-frame group preparations reused the cached group (89%). Sampled group
+preparation fell from 2.9 to 2.5 ms per frame. The GX worker still took about
+164 ms per frame. The texture resolution part alone took about 8.7 ms per frame
+with reuse on. No visual anomalies were reported. Both packages used regular
+Release optimization without the earlier PGO profile.
