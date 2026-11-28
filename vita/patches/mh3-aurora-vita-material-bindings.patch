@@ -1,0 +1,101 @@
+diff --git a/aurora-main/lib/gfx/common.cpp b/aurora-main/lib/gfx/common.cpp
+index 274e168..b88ab88 100644
+--- a/aurora-main/lib/gfx/common.cpp
++++ b/aurora-main/lib/gfx/common.cpp
+@@ -1780,6 +1780,16 @@ const TextureBindGroup* find_bind_group(BindGroupRef id) {
+   return it->second.bindGroup.get();
+ }
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++const TextureBindGroup* reuse_static_bind_group(BindGroupRef id) noexcept {
++  const auto it = g_cachedBindGroups.find(id);
++  if (it == g_cachedBindGroups.end() || it->second.transient)
++    return nullptr;
++  it->second.lastUsedFrame = g_frameIndex;
++  return it->second.bindGroup.get();
++}
++#endif
++
+ uint32_t align_uniform(uint32_t value) {
+   return AURORA_ALIGN(value, g_uniformAlignment);
+ }
+diff --git a/aurora-main/lib/gfx/common.hpp b/aurora-main/lib/gfx/common.hpp
+index 7c3d7c7..4a16f2b 100644
+--- a/aurora-main/lib/gfx/common.hpp
++++ b/aurora-main/lib/gfx/common.hpp
+@@ -464,6 +464,9 @@ struct TextureBindGroup {
+ 
+ BindGroupRef bind_group_ref(TextureBindGroup&& group);
+ const TextureBindGroup* find_bind_group(BindGroupRef id);
++#ifdef TWW_GXM_RUNTIME_SHADERS
++const TextureBindGroup* reuse_static_bind_group(BindGroupRef id) noexcept;
++#endif
+ 
+ // Render thread: GL names of the batch buffers the current draws read.
+ GLuint uniform_buffer() noexcept;
+diff --git a/aurora-main/lib/gx/gx.cpp b/aurora-main/lib/gx/gx.cpp
+index 07ffbb5..8cca601 100644
+--- a/aurora-main/lib/gx/gx.cpp
++++ b/aurora-main/lib/gx/gx.cpp
+@@ -15,6 +15,9 @@
+ #include <aurora/fast_map.h>
+ 
+ #include <algorithm>
++#ifdef TWW_GXM_RUNTIME_SHADERS
++#include <atomic>
++#endif
+ #include <cfloat>
+ #include <chrono>
+ #include <cstdint>
+@@ -2100,6 +2103,24 @@ static GXBindGroups build_bind_groups_uncached(const ShaderInfo& info) noexcept
+   };
+ }
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++namespace {
++std::atomic<bool> s_reuseMaterialBindings{false};
++std::atomic<uint32_t> s_reusedMaterialBindings{};
++std::atomic<uint32_t> s_builtMaterialBindings{};
++}
++
++extern "C" void aurora_vita_set_material_bindings(int enabled) {
++  s_reuseMaterialBindings.store(enabled != 0, std::memory_order_relaxed);
++}
++
++extern "C" void aurora_vita_material_binding_stats(uint32_t* mode, uint32_t* reused, uint32_t* built) {
++  *mode = s_reuseMaterialBindings.load(std::memory_order_relaxed);
++  *reused = s_reusedMaterialBindings.exchange(0, std::memory_order_relaxed);
++  *built = s_builtMaterialBindings.exchange(0, std::memory_order_relaxed);
++}
++#endif
++
+ GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept {
+ 
+   if (!info.sampledTextures.any() && !info.sampledIndTextures.any()) {
+@@ -2126,7 +2147,26 @@ GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept {
+     return entry.bindGroups;
+   }
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  // Arbitrary mip chains can have a viewport-dependent sampler LOD bias.
++  // EFB targets, expired groups and invalidated groups are rejected by gfx.
++  constexpr u32 ArbitraryMipsBit = 2;
++  if (s_reuseMaterialBindings.load(std::memory_order_relaxed) && entry.valid && entry.hash == hash &&
++      entry.key == key && std::none_of(key.refState.begin(), key.refState.end(),
++                                     [](u32 state) { return state & ArbitraryMipsBit; })) {
++    if (const auto* group = gfx::reuse_static_bind_group(entry.bindGroups.textureBindGroup)) {
++      entry.frame = frame;
++      entry.bindGroups.resolvedTextureBindGroup = group;
++      s_reusedMaterialBindings.fetch_add(1, std::memory_order_relaxed);
++      return entry.bindGroups;
++    }
++  }
++#endif
++
+   const auto bindGroups = build_bind_groups_uncached(info);
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  s_builtMaterialBindings.fetch_add(1, std::memory_order_relaxed);
++#endif
+   entry.valid = true;
+   entry.frame = frame;
+   entry.hash = hash;
