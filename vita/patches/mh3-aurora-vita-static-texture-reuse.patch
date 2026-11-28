@@ -1,0 +1,141 @@
+diff --git a/aurora-main/lib/gx/gx.cpp b/aurora-main/lib/gx/gx.cpp
+index 8cca601..a691b2c 100644
+--- a/aurora-main/lib/gx/gx.cpp
++++ b/aurora-main/lib/gx/gx.cpp
+@@ -17,6 +17,7 @@
+ #include <algorithm>
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ #include <atomic>
++#include <bitset>
+ #endif
+ #include <cfloat>
+ #include <chrono>
+@@ -1445,6 +1446,43 @@ GXState::CopyTextureRef* find_copy_texture_for_texobj(const GXTexObj_& obj) noex
+   return nullptr;
+ }
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++namespace {
++std::atomic<bool> s_keepStaticTextureResolves{false};
++std::atomic<uint32_t> s_staticTextureResolveReuses{};
++
++bool may_be_copy_destination(const void* address) noexcept {
++  // This filter only proves absence. Any collision or matching destination
++  // falls back to the regular GX copy lookup.
++  constexpr unsigned BitCount = 256;
++  static std::bitset<BitCount> destinations;
++  static u64 revision = 0;
++  const auto bit = [](const void* pointer) {
++    const uintptr_t value = reinterpret_cast<uintptr_t>(pointer);
++    return ((value >> 5) ^ (value >> 13) ^ (value >> 21)) & (BitCount - 1);
++  };
++  if (revision != s_copyTextureStateRevision) {
++    destinations.reset();
++    for (const auto& [dest, copy] : g_gxState.copyTextures)
++      destinations.set(bit(dest));
++    for (const auto& [key, copy] : g_gxState.copyTextureCache)
++      destinations.set(bit(key.dest));
++    revision = s_copyTextureStateRevision;
++  }
++  return destinations[bit(address)];
++}
++} // namespace
++
++extern "C" void aurora_vita_set_static_texture_reuse(int enabled) {
++  s_keepStaticTextureResolves.store(enabled != 0, std::memory_order_relaxed);
++}
++
++extern "C" void aurora_vita_static_texture_reuse_stats(uint32_t* mode, uint32_t* reused) {
++  *mode = s_keepStaticTextureResolves.load(std::memory_order_relaxed);
++  *reused = s_staticTextureResolveReuses.exchange(0, std::memory_order_relaxed);
++}
++#endif
++
+ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
+ 
+   for (u32 i = 0; i < MaxTextures; ++i) {
+@@ -1460,8 +1498,24 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
+     const bool canCacheUpload = can_cache_static_texture_upload(obj);
+     const bool sameResolvedTexture = canCacheUpload && s_lastTextureResolveIdentityValid[i] &&
+                                      s_lastTextureResolveIdentity[i] == identity;
+-    // The primary per-texmap memo below consumes neither the source key nor its hash, so building them ahead of it wasted make_static_texture_key on the hottest path (same texture bound across consecutive draws).
+-    if (sameResolvedTexture && s_lastNoCopyResolveRevision[i] == s_copyTextureStateRevision) {
++    // Use the ordinary copy revision first. A proven static binding can also
++    // survive unrelated copies when its address is absent from both copy maps.
++    const auto copyRevisionMatches = [&](u64 revision) {
++      if (revision == s_copyTextureStateRevision)
++        return true;
++#ifdef TWW_GXM_RUNTIME_SHADERS
++      if (revision && s_keepStaticTextureResolves.load(std::memory_order_relaxed) &&
++          obj.data && !obj.no_cache() &&
++          !(obj.format() & (AURORA_NATIVE_TEXTURE_FORMAT_BIT | AURORA_GENERATED_TEXTURE_FORMAT_BIT)) &&
++          !may_be_copy_destination(obj.data)) {
++        s_staticTextureResolveReuses.fetch_add(1, std::memory_order_relaxed);
++        return true;
++      }
++#endif
++      return false;
++    };
++    if (sameResolvedTexture && copyRevisionMatches(s_lastNoCopyResolveRevision[i])) {
++      s_lastNoCopyResolveRevision[i] = s_copyTextureStateRevision;
+       continue;
+     }
+ 
+@@ -1482,46 +1536,32 @@ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
+         identity.tlutData != nullptr && !(identity.tlutFlags & 0x80);
+     const size_t identityHash = (canUseStaticSourceKey || canUsePaletteIdentity) ? FastHashValue(identity) : 0;
+ 
+-    if (canUsePaletteIdentity) {
+-      const auto& entry = s_textureResolveIdentityCache[identityHash & (s_textureResolveIdentityCache.size() - 1)];
+-
+-      if (entry.valid && entry.hash == identityHash && entry.copyTextureRevision == s_copyTextureStateRevision &&
+-          entry.validationRevision == s_staticTextureCacheValidationRevision && entry.identity == identity &&
+-          entry.binding) {
+-        textureBind = entry.binding;
+-        note_texture_cache_stamp();
+-        s_lastTextureResolveIdentity[i] = identity;
+-        s_lastTextureResolveIdentityValid[i] = true;
+-        s_lastNoCopyResolveRevision[i] = s_copyTextureStateRevision;
+-        s_lastStaticSourceResolveKeyValid[i] = false;
+-        s_lastStaticSourceNoCopyRevision[i] = 0;
+-        continue;
+-      }
+-    }
+-
+-    if (canUseStaticSourceKey) {
+-      const auto& entry = s_textureResolveIdentityCache[identityHash & (s_textureResolveIdentityCache.size() - 1)];
++    if (canUseStaticSourceKey || canUsePaletteIdentity) {
++      auto& entry = s_textureResolveIdentityCache[identityHash & (s_textureResolveIdentityCache.size() - 1)];
+ 
+-      if (entry.valid && entry.hash == identityHash && entry.copyTextureRevision == s_copyTextureStateRevision &&
++      if (entry.valid && entry.hash == identityHash &&
+           entry.validationRevision == s_staticTextureCacheValidationRevision && entry.identity == identity &&
+-          entry.binding) {
++          entry.binding && copyRevisionMatches(entry.copyTextureRevision)) {
+         textureBind = entry.binding;
+         note_texture_cache_stamp();
++        entry.copyTextureRevision = s_copyTextureStateRevision;
+         s_lastTextureResolveIdentity[i] = identity;
+         s_lastTextureResolveIdentityValid[i] = true;
+         s_lastNoCopyResolveRevision[i] = s_copyTextureStateRevision;
+-        s_lastStaticSourceResolveKey[i] = staticSourceKey;
+-        s_lastStaticSourceResolveKeyValid[i] = true;
+-        s_lastStaticSourceNoCopyRevision[i] = s_copyTextureStateRevision;
++        s_lastStaticSourceResolveKeyValid[i] = canUseStaticSourceKey;
++        s_lastStaticSourceNoCopyRevision[i] = canUseStaticSourceKey ? s_copyTextureStateRevision : 0;
++        if (canUseStaticSourceKey)
++          s_lastStaticSourceResolveKey[i] = staticSourceKey;
+         continue;
+       }
+     }
+ 
+     if (canUseStaticSourceKey && textureBind.ref && s_lastStaticSourceResolveKeyValid[i] &&
+         s_lastStaticSourceResolveKey[i] == staticSourceKey &&
+-        s_lastStaticSourceNoCopyRevision[i] == s_copyTextureStateRevision) {
++        copyRevisionMatches(s_lastStaticSourceNoCopyRevision[i])) {
+       obj.mFormat = resolved_format_for_handle(textureBind.ref);
+       textureBind.texObj = obj;
++      s_lastStaticSourceNoCopyRevision[i] = s_copyTextureStateRevision;
+       s_lastTextureResolveIdentity[i] = identity;
+       s_lastTextureResolveIdentityValid[i] = true;
+       s_lastNoCopyResolveRevision[i] = s_copyTextureStateRevision;

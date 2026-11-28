@@ -36,6 +36,7 @@ extern "C" void aurora_vita_set_publish_batch(int bytes);
 extern "C" void aurora_vita_set_fast_arrays(int enabled);
 extern "C" void aurora_vita_set_room_arrays(int enabled);
 extern "C" void aurora_vita_set_material_bindings(int enabled);
+extern "C" void aurora_vita_set_static_texture_reuse(int enabled);
 extern "C" void tww_vita_pgo_dump(const char* why); // vita_pgo.cpp
 extern "C" int tww_vita_core_layout; // vita_cores.cpp
 extern "C" int tww_vita_core3;
@@ -72,6 +73,7 @@ volatile int g_gxBatch = 16;     // live: KB the game thread gathers before waki
 volatile int g_fastArrays = 1;   // live: vertex arrays deduplicated by a sampled hash
 volatile int g_roomArrays = 0;
 volatile int g_materialBindings = 0;
+volatile int g_staticTextureReuse = 0;
 int g_appliedResolution = -1;
 
 // RESOLUTION AUTO: lowers the render size only while the game waits for the
@@ -133,6 +135,7 @@ const Item kItems[] = {
     {"fast_arrays", "FAST ARRAYS", &g_fastArrays, kOnOff, 2, ON_OFF, 1},
     {"room_arrays", "RESIDENT ROOM GEOMETRY", &g_roomArrays, kOnOff, 2, ON_OFF, 0},
     {"material_bindings", "REUSE MATERIAL BINDINGS", &g_materialBindings, kOnOff, 2, ON_OFF, 0},
+    {"static_texture_reuse", "STATIC TEXTURE REUSE", &g_staticTextureReuse, kOnOff, 2, ON_OFF, 0},
     {"real_shadows", "REAL SHADOWS", &tww_vita_real_shadows, kOnOff, 2, ON_OFF, 1},
 };
 constexpr int kCount = int(sizeof kItems / sizeof kItems[0]);
@@ -185,6 +188,8 @@ void step(const Item& it, int dir)
         aurora_vita_set_room_arrays(g_roomArrays);
     if (it.value == &g_materialBindings)
         aurora_vita_set_material_bindings(g_materialBindings);
+    if (it.value == &g_staticTextureReuse)
+        aurora_vita_set_static_texture_reuse(g_staticTextureReuse);
     save();
 }
 
@@ -387,6 +392,7 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_set_fast_arrays(g_fastArrays);
     aurora_vita_set_room_arrays(g_roomArrays);
     aurora_vita_set_material_bindings(g_materialBindings);
+    aurora_vita_set_static_texture_reuse(g_staticTextureReuse);
     g_appliedResolution = g_resolution ? g_resolution : g_autoPercent;
     aurora_vita_overlay_hook = draw_menu;
     pc::writef(2, "vita-settings resolution=%d audio=%d aspect=%s float_tev=%d gx_thread=%d async_shaders=%d skip_intro=%d cmpr_bc1=%d fog=%d fast_tex=%d shader_test=%d show_fps=%d fast_strips=%d gx_queue=%d gx_batch=%d fast_arrays=%d real_shadows=%d grass=%d core_layout=%d\n", g_resolution, g_audio, g_aspect ? "16:9" : "4:3", g_floatTev, g_gxThread, g_asyncShaders, g_skipIntro, g_cmprBc1, g_fog, g_fastTex, g_shaderTest, g_showFps, g_mergeRuns, g_gxQueue, g_gxBatch, g_fastArrays, tww_vita_real_shadows, tww_vita_grass_density, tww_vita_core_layout);
