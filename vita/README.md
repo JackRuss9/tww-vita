@@ -1054,4 +1054,32 @@ The vita-depth-peek line counts synchronous reads, asynchronous submissions
 and completions, and total synchronous depth-read microseconds in its window.
 The usual GXM finish counter still covers other GPU synchronization. Use a
 viewpoint where the log records depth reads, and keep the camera and all other
-options fixed when comparing. Vita hardware results pending.
+options fixed when comparing.
+
+Hardware log at 100%: the complete windows immediately around the menu
+toggle in MajyuE ran at roughly 6.5–7.4 FPS and recorded no depth reads
+in either mode. During the rest of the session, 124 asynchronous
+snapshots were submitted and all 124 completed. The synchronous mode
+recorded 183 reads (8.60 s cumulative readback time) in earlier startup
+and gameplay windows. These readings establish that the asynchronous
+path ran, but do not measure its FPS benefit at a matching viewpoint.
+
+### Native 3D rendering roadmap
+
+1. Load-time geometry preparation is partial. The 02.00 room model
+   vertex arrays stay mapped across frames for eligible draws; vertex
+   packing, index preparation and display-list decoding remain in GX.
+2. Material preparation is partial. The 02.01 and 02.02 caches operate on
+   already-resolved state during GX playback. Load-time material records
+   for a shape, with a defined subset of supported render state and
+   per-draw updates for dynamic values, are still pending.
+3. Direct GXM draws that bypass GX list playback for eligible models
+   remain pending.
+4. Fixed shader variants for the common materials remain pending.
+   Runtime-compiled GX shaders remain the normal model path.
+
+The depth readback experiment addresses GPU synchronization separately.
+A next test for the roadmap can target one opaque static room model with
+prepared vertices and indices, then submit its draws directly in GXM with
+the original GX path as fallback. Measure time and coverage of native
+draws in addition to FPS.
