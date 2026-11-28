@@ -1,0 +1,434 @@
+diff --git a/aurora-main/include/dolphin/gx/GXAurora.h b/aurora-main/include/dolphin/gx/GXAurora.h
+index f642fff..ffec133 100644
+--- a/aurora-main/include/dolphin/gx/GXAurora.h
++++ b/aurora-main/include/dolphin/gx/GXAurora.h
+@@ -65,6 +65,7 @@ extern "C" {
+ 
+ /* tww-vita GX THREAD: runs the next queued host task (aurora::gx::fifo::enqueue_task) in FIFO order. */
+ #define GX_LOAD_AURORA_RUN_TASK 0x0036
++#define GX_LOAD_AURORA_PREPARED_SHAPE 0x0037
+ 
+ 
+ /*
+diff --git a/aurora-main/lib/dolphin/gx/GXDispList.cpp b/aurora-main/lib/dolphin/gx/GXDispList.cpp
+index 485f4b3..f507136 100644
+--- a/aurora-main/lib/dolphin/gx/GXDispList.cpp
++++ b/aurora-main/lib/dolphin/gx/GXDispList.cpp
+@@ -8,6 +8,10 @@
+ 
+ static __GXData_struct sSavedGXData;
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++extern "C" bool aurora_vita_queue_prepared_shape(const void* data, u32 bytes);
++#endif
++
+ extern "C" {
+ void GXBeginDisplayList(void* list, u32 size) {
+   CHECK(!aurora::gx::fifo::in_display_list(), "Display list began twice!");
+@@ -66,6 +70,10 @@ void GXCallDisplayList(const void* data, u32 nbytes) {
+ 
+   // GX THREAD: the list is copied into the FIFO for the worker, as upstream Aurora does.
+   if (aurora::gx::fifo::threaded()) {
++#ifdef TWW_GXM_RUNTIME_SHADERS
++    if (aurora_vita_queue_prepared_shape(data, nbytes))
++      return;
++#endif
+     aurora::gx::fifo::write_data(data, nbytes);
+     aurora::gx::fifo::publish_batched();
+     return;
+diff --git a/aurora-main/lib/gl/gl.hpp b/aurora-main/lib/gl/gl.hpp
+index 49401c6..194b970 100644
+--- a/aurora-main/lib/gl/gl.hpp
++++ b/aurora-main/lib/gl/gl.hpp
+@@ -392,7 +392,8 @@ struct PresentTiming {
+ void set_present_timing(const PresentTiming& timing) noexcept;
+ void draw_indexed(uint32_t indexCount, uint32_t indexOffset, uint32_t instances) noexcept;
+ #ifdef AURORA_GXM
+-void draw_indexed_with_arrays(uint32_t indexCount, uint32_t indexOffset, uint32_t instances, const void* arrays) noexcept;
++void draw_indexed_with_arrays(uint32_t indexCount, uint32_t indexOffset, uint32_t instances, const void* arrays,
++                              const void* vertices = nullptr, const void* indices = nullptr) noexcept;
+ #endif
+ 
+ // Direct interleaved attributes and U16 triangles. GXM consumes the admitted
+diff --git a/aurora-main/lib/gx/command_processor.cpp b/aurora-main/lib/gx/command_processor.cpp
+index 548a574..716ccd3 100644
+--- a/aurora-main/lib/gx/command_processor.cpp
++++ b/aurora-main/lib/gx/command_processor.cpp
+@@ -569,6 +569,9 @@ enum class DrawStep : u8 {
+ 
+ static DrawStep handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndian);
+ static bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian);
++#ifdef TWW_GXM_RUNTIME_SHADERS
++static DrawStep handle_prepared_shape(const void* data);
++#endif
+ 
+ uint32_t process(const u8* data, u32 size, bool bigEndian) {
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+@@ -684,6 +687,15 @@ uint32_t process(const u8* data, u32 size, bool bigEndian) {
+     }
+ 
+     case GX_LOAD_AURORA: {
++#ifdef TWW_GXM_RUNTIME_SHADERS
++      if (size - pos >= 10 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_PREPARED_SHAPE) {
++        const auto address = read_u64(data + pos + 2, bigEndian);
++        if (handle_prepared_shape(reinterpret_cast<const void*>(address)) == DrawStep::BatchFull)
++          return commandStart;
++        pos += 10;
++        continue;
++      }
++#endif
+       if (!handle_aurora(data, pos, size, bigEndian)) {
+         return size;
+       }
+@@ -2135,10 +2147,16 @@ static u32 calculate_last_vtx_size(GXVtxFmt fmt) {
+   return vtxSize;
+ }
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++struct PreparedShape;
++#endif
+ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
+                                  gfx::Range vertRange, uint16_t usedPnMtxMask,
+-                                 HashType matrixTopologySignature,
+-                                 HashType geometrySignature, bool interpolationIdentityActive);
++                                 HashType matrixTopologySignature, HashType geometrySignature, bool interpolationIdentityActive
++#ifdef TWW_GXM_RUNTIME_SHADERS
++                                 , const PreparedShape* prepared = nullptr
++#endif
++                                 );
+ 
+ // The per-draw geometry signature, matrix-usage mask and draw-identity hashes exist purely to feed frame interpolation (build_uniform consumes them only after its `frame_interpolation_fps() == 0` early-out).
+ static inline bool frame_interpolation_identity_needed() noexcept {
+@@ -2581,6 +2599,9 @@ static DrawStep handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool big
+     // Overflow would address earlier vertices instead of the appended geometry.
+     if (lastDraw != nullptr && prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS &&
+         !lastDraw->expandedPrimitive && lastDraw->instanceCount == 1 &&
++#ifdef TWW_GXM_RUNTIME_SHADERS
++        !lastDraw->preparedVertices &&
++#endif
+         uint64_t(lastDraw->vtxCount) +
+             vtxCount <= 65536u) LIKELY {
+       mergeTarget = lastDraw;
+@@ -2867,10 +2888,184 @@ static void trace_icon_draw(const ShaderInfo& info, GXPrimitive prim, u16 vtxCou
+ extern "C" void aurora_vita_arm_icon_trace() { s_iconTraceArmed.store(4, std::memory_order_relaxed); }
+ #endif
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++struct PreparedShape {
++  const void* owner;
++  const u8* original;
++  u32 originalBytes;
++  u32 stride;
++  u32 indexOffset = 0;
++  u32 indexCount = 0;
++  u32 fallbackOffset = 0; // single FIFO consumer; can span staging batches
++  u16 vertexCount = 0;
++  gxm::MappedMemory memory;
++};
++static std::mutex s_preparedShapeMutex;
++static std::atomic<bool> s_preparedShapeEnabled{false};
++static std::atomic<u32> s_preparedDraws{};
++static std::atomic<u32> s_preparedFallbacks{};
++static std::atomic<u32> s_preparedBytes{};
++static FastMap<const void*, std::shared_ptr<PreparedShape>> s_preparedShapes;
++constexpr u32 PreparedShapeBudget = 2 * 1024 * 1024;
++
++extern "C" void aurora_vita_register_prepared_shape(const void* owner, const u8* original, u32 size, u32 stride) {
++  if (!original || !size || !stride || size > gxm::NativeVertexBytes)
++    return;
++  VitaHostAllocScope hostAlloc;
++
++  // Accept only triangle-producing primitives using VAT0 and NOP padding.
++  // Preserve primitive order and matrix-group boundaries.
++  std::vector<u8> vertices;
++  std::vector<u16> indices;
++  IndexBuffer pattern; // Room loading runs concurrently with the FIFO index template cache.
++  u32 vertexCount = 0;
++  for (u32 pos = 0; pos < size;) {
++    const u8 cmd = original[pos++];
++    if (!cmd)
++      continue;
++    if ((cmd != GX_TRIANGLES && cmd != GX_TRIANGLESTRIP && cmd != GX_TRIANGLEFAN && cmd != GX_QUADS) || size - pos < 2)
++      return;
++    const u16 count = read_u16(original + pos, true);
++    pos += 2;
++    if (!has_complete_primitive(static_cast<GXPrimitive>(cmd), count) ||
++        count > (size - pos) / stride || vertexCount + count > UINT16_MAX)
++      return;
++    const u32 bytes = count * stride;
++    vertices.insert(vertices.end(), original + pos, original + pos + bytes);
++    prepare_idx_template(pattern, static_cast<GXPrimitive>(cmd), count);
++    for (const u16 index : pattern)
++      indices.push_back(static_cast<u16>(vertexCount + index));
++    vertexCount += count;
++    pos += bytes;
++  }
++  if (indices.empty())
++    return;
++
++  const u32 indexOffset = (vertices.size() + 15u) & ~15u;
++  const u32 bytes = indexOffset + indices.size() * sizeof(u16);
++  const u32 mappedBytes = (bytes + 4095u) & ~4095u;
++  std::lock_guard gpuLock(aurora::renderer_gpu_mutex());
++  std::lock_guard lock(s_preparedShapeMutex);
++  if (s_preparedShapes.find(original) != s_preparedShapes.end() ||
++      mappedBytes > PreparedShapeBudget - s_preparedBytes.load(std::memory_order_relaxed))
++    return;
++  auto memory = gxm::MappedMemory::try_allocate(mappedBytes, gxm::MappedMemory::Kind::Main, "TWW prepared shape");
++  if (!memory.data())
++    return;
++
++  auto shape = std::shared_ptr<PreparedShape>(new PreparedShape{}, [](PreparedShape* p) {
++    const auto bytes = static_cast<u32>(p->memory.size());
++    delete p;
++    s_preparedBytes.fetch_sub(bytes, std::memory_order_relaxed);
++  });
++  auto* dst = static_cast<u8*>(memory.data());
++  std::memcpy(dst, vertices.data(), vertices.size());
++  std::memset(dst + vertices.size(), 0, indexOffset - vertices.size());
++  std::memcpy(dst + indexOffset, indices.data(), indices.size() * sizeof(u16));
++  shape->owner = owner;
++  shape->original = original;
++  shape->originalBytes = size;
++  shape->stride = stride;
++  shape->indexOffset = indexOffset;
++  shape->indexCount = static_cast<u32>(indices.size());
++  shape->vertexCount = static_cast<u16>(vertexCount);
++  s_preparedBytes.fetch_add(static_cast<u32>(memory.size()), std::memory_order_relaxed);
++  shape->memory = std::move(memory);
++  s_preparedShapes.emplace(original, std::move(shape));
++}
++
++extern "C" void aurora_vita_unregister_prepared_shapes(const void* owner) {
++  {
++    std::lock_guard lock(s_preparedShapeMutex);
++    if (std::none_of(s_preparedShapes.begin(), s_preparedShapes.end(),
++                     [=](const auto& entry) { return entry.second->owner == owner; }))
++      return;
++  }
++  // The worker may still have tokens referring to this room's original lists.
++  // Recorded draws retain the mapped geometry separately through the GPU fence.
++  fifo::drain();
++  std::lock_guard lock(s_preparedShapeMutex);
++  for (auto it = s_preparedShapes.begin(); it != s_preparedShapes.end();) {
++    if (it->second->owner == owner)
++      s_preparedShapes.erase(it++);
++    else
++      ++it;
++  }
++}
++
++extern "C" bool aurora_vita_queue_prepared_shape(const void* original, u32 size) {
++  if (!s_preparedShapeEnabled.load(std::memory_order_relaxed))
++    return false;
++  {
++    std::lock_guard lock(s_preparedShapeMutex);
++    const auto it = s_preparedShapes.find(original);
++    if (it == s_preparedShapes.end() || it->second->originalBytes != size)
++      return false;
++  }
++  std::array<u8, 11> packet{GX_LOAD_AURORA};
++  const auto opcode = bswap(static_cast<u16>(GX_LOAD_AURORA_PREPARED_SHAPE));
++  const auto address = bswap(static_cast<u64>(reinterpret_cast<uintptr_t>(original)));
++  std::memcpy(packet.data() + 1, &opcode, sizeof(opcode));
++  std::memcpy(packet.data() + 3, &address, sizeof(address));
++  fifo::write_data(packet.data(), packet.size());
++  fifo::publish_batched();
++  return true;
++}
++
++extern "C" void aurora_vita_set_prepared_shapes(int enabled) {
++  s_preparedShapeEnabled.store(enabled != 0, std::memory_order_relaxed);
++}
++extern "C" void aurora_vita_prepared_shape_stats(u32* mode, u32* draws, u32* fallback, u32* bytes) {
++  *mode = s_preparedShapeEnabled.load(std::memory_order_relaxed);
++  *draws = s_preparedDraws.exchange(0, std::memory_order_relaxed);
++  *fallback = s_preparedFallbacks.exchange(0, std::memory_order_relaxed);
++  *bytes = s_preparedBytes.load(std::memory_order_relaxed);
++}
++
++static DrawStep handle_prepared_shape(const void* original) {
++  std::shared_ptr<PreparedShape> shape;
++  {
++    std::lock_guard lock(s_preparedShapeMutex);
++    const auto it = s_preparedShapes.find(original);
++    CHECK(it != s_preparedShapes.end(), "Queued room shape was retired before FIFO drain");
++    shape = it->second;
++  }
++
++  constexpr auto fmt = GX_VTXFMT0;
++  constexpr auto prim = GX_TRIANGLES; // The resident index stream is a triangle list.
++  const u32 stride = g_gxState.lastVtxFmt == fmt ? g_gxState.lastVtxSize : calculate_last_vtx_size(fmt);
++  if (shape->fallbackOffset || stride != shape->stride || !find_room_arrays() ||
++      frame_interpolation_identity_needed() || gfx::port_capture::enabled()) {
++    const auto consumed = process(shape->original + shape->fallbackOffset,
++                                  shape->originalBytes - shape->fallbackOffset, true);
++    shape->fallbackOffset += consumed;
++    if (shape->fallbackOffset < shape->originalBytes)
++      return DrawStep::BatchFull;
++    shape->fallbackOffset = 0;
++    s_preparedFallbacks.fetch_add(1, std::memory_order_relaxed);
++    return DrawStep::Next;
++  }
++
++  // Only uniforms need staging. All three vertex/index buffers are resident.
++  const auto& info = resolve_pipeline_state(prim, fmt).shaderInfo;
++  const gfx::StagingSizes demand{0, gfx::staging_uniform_bytes(info.uniformSize), 0, 0};
++  if (!gfx::staging_has_space(demand))
++    return DrawStep::BatchFull;
++
++  gfx::retain_staging_arrays(shape);
++  handle_draw_unmerged(prim, fmt, shape->vertexCount, {}, 0, 0, 0, false, shape.get());
++  s_preparedDraws.fetch_add(1, std::memory_order_relaxed);
++  return DrawStep::Next;
++}
++#endif
++
+ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
+                                  gfx::Range vertRange, uint16_t usedPnMtxMask,
+-                                 HashType matrixTopologySignature,
+-                                 HashType geometrySignature, bool interpolationIdentityActive) {
++                                 HashType matrixTopologySignature, HashType geometrySignature, bool interpolationIdentityActive
++#ifdef TWW_GXM_RUNTIME_SHADERS
++                                 , const PreparedShape* prepared
++#endif
++                                 ) {
+   // GX_CULL_ALL rasterizes nothing on hardware - no color, no depth.
+   if (g_gxState.cullMode == GX_CULL_ALL && prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS)
+       UNLIKELY {
+@@ -2881,10 +3076,18 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
+   // Callers hold the renderer GPU mutex for the whole drain (process() and submit_raw_draw); taking it again per draw only cost a recursive re-entry.
+   unsigned long long vprof = VPROF_NOW();
+   const unsigned long long vprofStart = vprof;
+-  const auto& indexTemplate = cached_index_template(prim, vtxCount);
+-  const u32 numIndices = indexTemplate.indexCount;
+-  const gfx::Range idxRange = gfx::push_indices(ArrayRef<u16>{
+-      indexTemplate.indices.data(), indexTemplate.indices.size()});
++  u32 numIndices;
++  gfx::Range idxRange{};
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  if (prepared) {
++    numIndices = prepared->indexCount;
++  } else
++#endif
++  {
++    const auto& indexTemplate = cached_index_template(prim, vtxCount);
++    numIndices = indexTemplate.indexCount;
++    idxRange = gfx::push_indices(ArrayRef<u16>{indexTemplate.indices.data(), indexTemplate.indices.size()});
++  }
+ 
+   // Build pipeline, bind groups, and push draw command
+   BindGroupRanges ranges{};
+@@ -3012,6 +3215,8 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
+       }(),
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+       .residentArrays = residentArrays,
++      .preparedVertices = prepared ? prepared->memory.data() : nullptr,
++      .preparedIndices = prepared ? static_cast<const u8*>(prepared->memory.data()) + prepared->indexOffset : nullptr,
+ #endif
+   });
+   g_gxState.stateDirty = false;
+diff --git a/aurora-main/lib/gx/pipeline.cpp b/aurora-main/lib/gx/pipeline.cpp
+index b0969af..038bae9 100644
+--- a/aurora-main/lib/gx/pipeline.cpp
++++ b/aurora-main/lib/gx/pipeline.cpp
+@@ -81,7 +81,8 @@ void render(const DrawData& data, DrawEncodeState& state, bool requireReadyPipel
+   }
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+-  gl::draw_indexed_with_arrays(data.indexCount, data.idxRange.offset, data.instanceCount, data.residentArrays);
++  gl::draw_indexed_with_arrays(data.indexCount, data.idxRange.offset, data.instanceCount, data.residentArrays,
++                               data.preparedVertices, data.preparedIndices);
+ #else
+   gl::draw_indexed(data.indexCount, data.idxRange.offset, data.instanceCount);
+ #endif
+diff --git a/aurora-main/lib/gx/pipeline.hpp b/aurora-main/lib/gx/pipeline.hpp
+index 8f062ed..352e886 100644
+--- a/aurora-main/lib/gx/pipeline.hpp
++++ b/aurora-main/lib/gx/pipeline.hpp
+@@ -21,6 +21,8 @@ struct DrawData {
+   gfx::port_capture::DrawState capture;
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+   const void* residentArrays = nullptr;
++  const void* preparedVertices = nullptr;
++  const void* preparedIndices = nullptr;
+ #endif
+ };
+ 
+diff --git a/aurora-main/lib/gxm/draw_memory.cpp b/aurora-main/lib/gxm/draw_memory.cpp
+index 4a11405..ae36fb2 100644
+--- a/aurora-main/lib/gxm/draw_memory.cpp
++++ b/aurora-main/lib/gxm/draw_memory.cpp
+@@ -99,25 +99,29 @@ void DrawMemory::bind_uniform_range(uint32_t offset, uint32_t bytes) {
+ 
+ extern std::atomic<unsigned> g_vitaDraws; // device.cpp, GPU TIMING
+ 
+-void DrawMemory::draw(uint32_t indexCount, uint32_t indexOffset, uint32_t instances, [[maybe_unused]] const void* arrays) {
++void DrawMemory::draw(uint32_t indexCount, uint32_t indexOffset, uint32_t instances,
++                      [[maybe_unused]] const void* arrays, [[maybe_unused]] const void* vertices,
++                      const void* preparedIndices) {
+   g_vitaDraws.fetch_add(1, std::memory_order_relaxed);
+   if (!indexCount || !instances)
+     return;
+ 
+-  if (!m_indices || (indexOffset & (IndexAlignment - 1)) || uint64_t(indexOffset) + uint64_t(indexCount) * sizeof(uint16_t) > m_indexBytes || instances > 65536 ||
+-      uint64_t(indexCount) * instances > std::numeric_limits<uint32_t>::max())
++  const bool invalidStaged = !preparedIndices &&
++      (!m_indices || (indexOffset & (IndexAlignment - 1)) ||
++       uint64_t(indexOffset) + uint64_t(indexCount) * sizeof(uint16_t) > m_indexBytes);
++  if (invalidStaged || instances > 65536 || uint64_t(indexCount) * instances > std::numeric_limits<uint32_t>::max())
+     AURORA_THROW(std::runtime_error("Native indexed draw exceeds active draw slot"));
+   m_lastUse = m_device.current_fence();
+   auto* context = m_device.context();
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+-  if (!m_gxVertices)
++  if (!vertices && !m_gxVertices)
+     AURORA_THROW(std::runtime_error("Recorded GX draw has no staged vertex data"));
+-  check(sceGxmSetVertexUniformBuffer(context, 1, m_gxVertices), "bind recorded GX vertices");
++  check(sceGxmSetVertexUniformBuffer(context, 1, vertices ? vertices : m_gxVertices), "bind recorded GX vertices");
+   check(sceGxmSetVertexUniformBuffer(context, 2, arrays ? arrays : m_gxArrays), "bind recorded GX arrays");
+ #endif
+   check(sceGxmSetVertexStream(context, 0, m_ids.data()), "bind vertex IDs");
+   check(sceGxmSetVertexStream(context, 1, m_ids.data()), "bind instance IDs");
+-  const void* indices = static_cast<const char*>(m_indices) + indexOffset;
++  const void* indices = preparedIndices ? preparedIndices : static_cast<const char*>(m_indices) + indexOffset;
+ 
+   if (instances == 1)
+     check(sceGxmDraw(context, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices, indexCount), "draw recorded GX indices");
+diff --git a/aurora-main/lib/gxm/draw_memory.hpp b/aurora-main/lib/gxm/draw_memory.hpp
+index 57c70fc..7474d64 100644
+--- a/aurora-main/lib/gxm/draw_memory.hpp
++++ b/aurora-main/lib/gxm/draw_memory.hpp
+@@ -35,7 +35,8 @@ public:
+ 
+   ShadedBuffers shaded_buffers(const void* draw, uint32_t drawBytes, uint32_t shadeOffset, uint32_t shadeBytes, uint32_t paletteOffset, uint32_t paletteBytes, const void* scene,
+                                uint32_t sceneBytes, const void* view, uint32_t viewBytes);
+-  void draw(uint32_t indexCount, uint32_t indexOffset, uint32_t instances, const void* arrays);
++  void draw(uint32_t indexCount, uint32_t indexOffset, uint32_t instances,
++            const void* arrays, const void* vertices, const void* indices);
+ 
+ private:
+   Device& m_device;
+diff --git a/aurora-main/lib/gxm/renderer.cpp b/aurora-main/lib/gxm/renderer.cpp
+index 4e9881c..2439d3c 100644
+--- a/aurora-main/lib/gxm/renderer.cpp
++++ b/aurora-main/lib/gxm/renderer.cpp
+@@ -1894,7 +1894,8 @@ void draw_indexed(uint32_t indexCount, uint32_t indexOffset, uint32_t instances)
+   draw_indexed_with_arrays(indexCount, indexOffset, instances, nullptr);
+ }
+ 
+-void draw_indexed_with_arrays(uint32_t indexCount, uint32_t indexOffset, uint32_t instances, const void* arrays) noexcept {
++void draw_indexed_with_arrays(uint32_t indexCount, uint32_t indexOffset, uint32_t instances, const void* arrays,
++                              const void* vertices, const void* indices) noexcept {
+   if (!aurora::native_frame_drawing_allowed())
+     return;
+ 
+@@ -1904,7 +1905,7 @@ void draw_indexed_with_arrays(uint32_t indexCount, uint32_t indexOffset, uint32_
+ 
+     auto& r = renderer();
+     r.prepare(r.state.program);
+-    r.draws.draw(indexCount, indexOffset, instances, arrays);
++    r.draws.draw(indexCount, indexOffset, instances, arrays, vertices, indices);
+     r.capture_draw("indexed", r.state.program, 0, indexCount, instances);
+   });
+ }

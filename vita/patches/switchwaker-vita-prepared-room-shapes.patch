@@ -1,0 +1,65 @@
+diff --git a/game/src/d/actor/d_a_bg.cpp b/game/src/d/actor/d_a_bg.cpp
+index d86f5f5..7ff9113 100644
+--- a/game/src/d/actor/d_a_bg.cpp
++++ b/game/src/d/actor/d_a_bg.cpp
+@@ -25,8 +25,43 @@
+ #include "stdio.h"
+ 
+ #if defined(TWW_VITA_BOOT)
++#include "JSystem/J3DGraphBase/J3DShapeDraw.h"
++extern "C" void aurora_vita_register_prepared_shape(const void* owner, const u8* original, u32 size, u32 stride);
++extern "C" void aurora_vita_unregister_prepared_shapes(const void* owner);
+ extern "C" void aurora_vita_register_room_arrays(const void* owner, const void* const* arrays, const u32* sizes);
+ extern "C" void aurora_vita_unregister_room_arrays(const void* owner);
++
++static void prepare_room_shapes(const void* owner, J3DModelData& model) {
++    for (u16 i = 0; i < model.getShapeNum(); ++i) {
++        const auto* shape = model.getShapeNodePointer(i);
++        if (!shape || shape->getNBTFlag())
++            continue;
++
++        u32 stride = 0;
++        bool supported = true;
++        for (const auto* attr = shape->getVtxDesc(); attr->attr != GX_VA_NULL; ++attr) {
++            if (attr->type == GX_NONE)
++                continue;
++            if (attr->attr < GX_VA_POS && attr->type == GX_DIRECT)
++                stride += 1; // GX matrix indices are single bytes.
++            else if (attr->attr >= GX_VA_POS && attr->attr <= GX_VA_TEX7 && attr->type == GX_INDEX8)
++                stride += 1;
++            else if (attr->attr >= GX_VA_POS && attr->attr <= GX_VA_TEX7 && attr->type == GX_INDEX16)
++                stride += 2;
++            else {
++                supported = false;
++                break;
++            }
++        }
++
++        if (!supported || !stride)
++            continue;
++        for (u32 j = 0; j < shape->getMtxGroupNum(); ++j) {
++            if (const auto* draw = shape->getShapeDraw(j))
++                aurora_vita_register_prepared_shape(owner, draw->getDisplayList(), draw->getDisplayListSize(), stride);
++        }
++    }
++}
+ #endif
+ 
+ /* 800D8434-800D8478       .text setArcName__6daBg_cFv */
+@@ -240,6 +275,7 @@ static void escapeRestart() {
+ /* 800D8C50-800D8DB8       .text __dt__6daBg_cFv */
+ daBg_c::~daBg_c() {
+ #if defined(TWW_VITA_BOOT)
++    aurora_vita_unregister_prepared_shapes(this);
+     aurora_vita_unregister_room_arrays(this);
+ #endif
+     s32 roomNo = fopAcM_GetParam(this);
+@@ -464,6 +500,8 @@ cPhs_State daBg_c::create() {
+             if (arrays[i])
+                 sizes[i] = vertices.getVtxArraySize(arrays[i]);
+         aurora_vita_register_room_arrays(this, arrays, sizes);
++        if (strcmp(dComIfGp_getStartStageName(), "MajyuE") == 0)
++            prepare_room_shapes(this, *bg[0].model->getModelData());
+     }
+ #endif
+     dComIfGp_roomControl_onStatusFlag(roomNo, 0x10);
