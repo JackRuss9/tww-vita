@@ -28,6 +28,7 @@ extern "C" void aurora_vita_depth_peek_stats(uint32_t* mode, uint32_t* sync, uin
 extern "C" void aurora_vita_material_coverage_stats(uint32_t* stats);
 extern "C" void aurora_vita_prepared_material_stats(uint32_t* mode, uint32_t* packets, uint32_t* fallback,
                                                     uint32_t* registers, uint32_t* savedBytes, uint32_t* entries);
+extern "C" void aurora_vita_native_room_stats(uint32_t* stats);
 extern "C" void aurora_vita_prepared_shape_stats(uint32_t* mode, uint32_t* draws, uint32_t* fallback, uint32_t* bytes,
                                                  uint32_t* cdram_mode, uint32_t* cdram_draws, uint32_t* cdram_bytes);
 extern "C" void tww_vita_perf_totals(unsigned long long *out, unsigned int count);
@@ -295,6 +296,11 @@ extern "C" void pc_frame_end()
                   unsigned(material_coverage[0]), unsigned(material_coverage[1]), unsigned(material_coverage[2]),
                   unsigned(material_coverage[3]), unsigned(material_coverage[4]), unsigned(material_coverage[5]),
                   unsigned(material_coverage[6]));
+        uint32_t native_room[7];
+        aurora_vita_native_room_stats(native_room);
+        probe_log(boot_log, "vita-native-room mode=%u native=%u shader_gx=%u state_gx=%u material_gx=%u geometry_gx=%u native_bytes=%u\n",
+                  unsigned(native_room[0]), unsigned(native_room[1]), unsigned(native_room[2]), unsigned(native_room[3]),
+                  unsigned(native_room[4]), unsigned(native_room[5]), unsigned(native_room[6]));
         uint32_t shape_mode, shape_draws, shape_fallback, shape_bytes;
         uint32_t cdram_mode, cdram_draws, cdram_bytes;
         aurora_vita_prepared_shape_stats(&shape_mode, &shape_draws, &shape_fallback, &shape_bytes,

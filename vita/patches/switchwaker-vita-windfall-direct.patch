@@ -1,0 +1,71 @@
+diff --git a/game/src/d/actor/d_a_bg.cpp b/game/src/d/actor/d_a_bg.cpp
+index 69f651b..c5ebfe8 100644
+--- a/game/src/d/actor/d_a_bg.cpp
++++ b/game/src/d/actor/d_a_bg.cpp
+@@ -26,13 +26,13 @@
+ 
+ #if defined(TWW_VITA_BOOT)
+ #include "JSystem/J3DGraphBase/J3DShapeDraw.h"
+-extern "C" void aurora_vita_register_prepared_shape(const void* owner, const u8* original, u32 size, u32 stride);
++extern "C" void aurora_vita_register_prepared_shape(const void* owner, const u8* original, u32 size, u32 stride, bool windfall);
+ extern "C" void aurora_vita_unregister_prepared_shapes(const void* owner);
+ extern "C" void aurora_vita_register_room_arrays(const void* owner, const void* const* arrays, const u32* sizes);
+ extern "C" void aurora_vita_unregister_room_arrays(const void* owner);
+ extern "C" void pc_milestone(const char* name);
+ 
+-static void prepare_room_shapes(const void* owner, J3DModelData& model) {
++static void prepare_room_shapes(const void* owner, J3DModelData& model, bool windfall) {
+     for (u16 i = 0; i < model.getShapeNum(); ++i) {
+         const auto* shape = model.getShapeNodePointer(i);
+         if (!shape || shape->getNBTFlag())
+@@ -59,7 +59,7 @@ static void prepare_room_shapes(const void* owner, J3DModelData& model) {
+             continue;
+         for (u32 j = 0; j < shape->getMtxGroupNum(); ++j) {
+             if (const auto* draw = shape->getShapeDraw(j))
+-                aurora_vita_register_prepared_shape(owner, draw->getDisplayList(), draw->getDisplayListSize(), stride);
++                aurora_vita_register_prepared_shape(owner, draw->getDisplayList(), draw->getDisplayListSize(), stride, windfall);
+         }
+     }
+ }
+@@ -484,10 +484,20 @@ cPhs_State daBg_c::create() {
+ #endif
+ 
+ #if defined(TWW_VITA_BOOT)
+-    // The base room model owns immutable VTX1 data. Animated replacement arrays
+-    // still use GX staging because the renderer validates every source and size.
+-    if (bg[0].model != NULL) {
+-        auto& vertices = bg[0].model->getModelData()->getVertexData();
++    const char* stage = dComIfGp_getStartStageName();
++    // Several rooms can coexist while the sea is streaming.
++    const bool windfall = roomNo == 11 && strcmp(stage, "sea") == 0;
++    if (windfall)
++        pc_milestone("vita-prepare-room-shapes-windfall");
++
++    // Windfall can have several background models. Register their immutable
++    // VTX1 arrays and leave the opaque/depth-write check to the GX worker.
++    const unsigned modelCount = windfall ? 4 : 1;
++    for (unsigned modelIndex = 0; modelIndex < modelCount; ++modelIndex) {
++        if (!bg[modelIndex].model)
++            continue;
++        auto& model = *bg[modelIndex].model->getModelData();
++        auto& vertices = model.getVertexData();
+         constexpr unsigned arrayCount = GX_VA_TEX7 - GX_VA_POS + 1;
+         const void* arrays[arrayCount] = {
+             vertices.getVtxPosArray(), vertices.getVtxNrmArray(),
+@@ -501,15 +511,8 @@ cPhs_State daBg_c::create() {
+             if (arrays[i])
+                 sizes[i] = vertices.getVtxArraySize(arrays[i]);
+         aurora_vita_register_room_arrays(this, arrays, sizes);
+-        const char* stage = dComIfGp_getStartStageName();
+-        // Sea room 11 is Windfall. Use this background actor's room number,
+-        // since several rooms can coexist while the sea is streaming.
+-        constexpr int windfallRoom = 11;
+-        const bool windfall = roomNo == windfallRoom && strcmp(stage, "sea") == 0;
+-        if (windfall)
+-            pc_milestone("vita-prepare-room-shapes-windfall");
+         if (windfall || strcmp(stage, "MajyuE") == 0)
+-            prepare_room_shapes(this, *bg[0].model->getModelData());
++            prepare_room_shapes(this, model, windfall);
+     }
+ #endif
+     dComIfGp_roomControl_onStatusFlag(roomNo, 0x10);

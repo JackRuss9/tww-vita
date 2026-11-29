@@ -39,6 +39,7 @@ y los [ensayos 01.75–01.99](README.md#0175) de shaders, CPU, GPU, EFB y PGO.
 | 02.09 | Límite de dos sombras proyectadas | VPK compilada. La prueba FULL frente a LIMIT 2 queda pendiente. | — |
 | 02.10 | Materiales J3D preparados, Windfall al 100 % | El menú activó la opción, pero no hubo materiales preparados, descartes ni ahorro de FIFO. Los FPS no miden el efecto de la ruta nueva. | `boot(20261128-214133).log` |
 | 02.11 | Carga de materiales J3D parcheados y bloqueados | VPK compilada. Pendiente verificar la cobertura y el tiempo del hilo GX en Windfall. | — |
+| 02.12 | Dibujo GXM directo de fondos opacos compatibles en Windfall | Conversión de atributos comprobada con un caso sintético. Pendiente medir cobertura, imagen y FPS en Vita. | — |
 
 ## 02.10 en detalle
 

@@ -39,6 +39,7 @@ extern "C" void aurora_vita_set_material_bindings(int enabled);
 extern "C" void aurora_vita_set_static_texture_reuse(int enabled);
 extern "C" void aurora_vita_set_async_depth_peek(int enabled);
 extern "C" void aurora_vita_set_prepared_materials(int enabled);
+extern "C" void aurora_vita_set_native_room(int enabled);
 extern "C" void aurora_vita_set_prepared_shapes(int enabled);
 extern "C" void aurora_vita_set_prepared_shape_cdram(int enabled);
 extern "C" void aurora_vita_set_extra_staging(int enabled);
@@ -82,6 +83,7 @@ volatile int g_materialBindings = 0;
 volatile int g_staticTextureReuse = 0;
 volatile int g_asyncDepthPeek = 0;
 volatile int g_preparedMaterials;
+volatile int g_nativeRoom;
 int g_preparedShapes = 0;
 volatile int g_preparedShapeCdram = 0;
 volatile int g_extraStaging = 0;
@@ -151,6 +153,7 @@ const Item kItems[] = {
     {"static_texture_reuse", "STATIC TEXTURE REUSE", &g_staticTextureReuse, kOnOff, 2, ON_OFF, 0},
     {"async_depth_peek", "ASYNC DEPTH READBACK", &g_asyncDepthPeek, kOnOff, 2, ON_OFF, 0},
     {"prepared_materials", "PREPARED MODEL MATERIALS", &g_preparedMaterials, kOnOff, 2, ON_OFF, 0},
+    {"native_room", "WINDFALL GXM DIRECT", &g_nativeRoom, kOnOff, 2, ON_OFF, 0},
     {"prepared_shapes", "PREPARED ROOM SHAPES", &g_preparedShapes, kOnOff, 2, ON_OFF, 0},
     {"prepared_shape_cdram", "ROOM SHAPES CDRAM", &g_preparedShapeCdram, kOnOff, 2, ON_OFF, 0},
     {"extra_staging", "EXTRA DRAW BUFFER", &g_extraStaging, kOnOff, 2, ON_OFF, 0},
@@ -213,6 +216,8 @@ void step(const Item& it, int dir)
         aurora_vita_set_async_depth_peek(g_asyncDepthPeek);
     if (it.value == &g_preparedMaterials)
         aurora_vita_set_prepared_materials(g_preparedMaterials);
+    if (it.value == &g_nativeRoom)
+        aurora_vita_set_native_room(g_nativeRoom);
     if (it.value == &g_preparedShapes)
         aurora_vita_set_prepared_shapes(g_preparedShapes);
     if (it.value == &g_preparedShapeCdram)
@@ -428,6 +433,7 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_set_static_texture_reuse(g_staticTextureReuse);
     aurora_vita_set_async_depth_peek(g_asyncDepthPeek);
     aurora_vita_set_prepared_materials(g_preparedMaterials);
+    aurora_vita_set_native_room(g_nativeRoom);
     aurora_vita_set_prepared_shapes(g_preparedShapes);
     aurora_vita_set_prepared_shape_cdram(g_preparedShapeCdram);
     aurora_vita_set_extra_staging(g_extraStaging);
