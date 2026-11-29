@@ -40,6 +40,8 @@ y los [ensayos 01.75–01.99](README.md#0175) de shaders, CPU, GPU, EFB y PGO.
 | 02.10 | Materiales J3D preparados, Windfall al 100 % | El menú activó la opción, pero no hubo materiales preparados, descartes ni ahorro de FIFO. Los FPS no miden el efecto de la ruta nueva. | `boot(20261128-214133).log` |
 | 02.11 | Carga de materiales J3D parcheados y bloqueados | VPK compilada. Pendiente verificar la cobertura y el tiempo del hilo GX en Windfall. | — |
 | 02.12 | Dibujo GXM directo de fondos opacos compatibles en Windfall | 16,00 frente a 15,18 FPS y 13,93 frente a 13,43 FPS (ON frente a OFF final). 28 y 27 dibujos nativos por fotograma, respectivamente. | `boot(20261129-092143).log` |
+| 02.13 | Ampliación de GXM directo en Windfall | El VPK salió sin memoria ampliada y falló al reservar los 128 MiB de MEM1. | `boot(20261129-113941).log` |
+| 02.14 | Memoria ampliada restaurada. BACKGROUNDS frente a COMBINED, Windfall al 100 % | MEM1 se reservó correctamente. COMBINED pasó de 27 a 34 dibujos directos por fotograma. El hilo GX se mantuvo en unos 91 ms y no se observó mejora de FPS. | `boot(20261129-115251).log` |
 
 ## 02.10 en detalle
 
@@ -106,6 +108,26 @@ y la travesía aparecen en el paquete con su hash de fuente indexado,
 incluidos los tres shaders de vértice de GXM directo de Windfall. Se
 comprobaron la integridad del ZIP y las referencias del índice. Queda
 pendiente reproducir la ruta en Vita con el banco instalado desde cero.
+
+## 02.14 en detalle
+
+Windfall, resolución al 100 %, GX THREAD FULL y CORE LAYOUT CLASSIC por el
+arranque de recuperación de la 02.13. La comparación usa ventanas completas
+con 18 escenas GXM y siete copias de textura por fotograma. Se omite la
+primera ventana tras cada cambio y el tramo final BACKGROUNDS porque la
+carga registrada pasó a 16–16,5 escenas y 6–6,2 copias.
+
+| Modo | Ventanas | Presentados | Tiempo | FPS | Hilo GX por fotograma | Dibujos GXM directos por fotograma |
+|---|---:|---:|---:|---:|---:|---:|
+| BACKGROUNDS | 2 | 188 | 20,159 s | 9,33 | 91,2 ms | 27 |
+| COMBINED | 3 | 267 | 30,201 s | 8,84 | 91,4 ms | 34 |
+
+COMBINED registró siete dibujos adicionales y 25 reutilizaciones de
+enlaces de textura y sampler por fotograma. Las listas que siguieron
+por GX fueron 12 y 17 por fotograma, respectivamente, todas por el modo
+de mezcla. El retorno por shaders pendientes fue cero en ambos tramos.
+El resultado valida la cobertura adicional, con el tiempo del hilo GX
+prácticamente igual.
 
 Para registrar una prueba nueva, apunta la versión, escena, configuración
 fija, ventanas comparadas, cobertura, resultado visual y log de origen.

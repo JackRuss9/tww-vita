@@ -1342,3 +1342,38 @@ presented FPS, GX worker time and native draws. The log's
 `vita-native-room-coverage` line reports actual extra GXM submissions as
 `objects`, cross-frame binding hits as `material_reuses` and the first
 applicable reason for GX fallback per prepared list.
+
+### 02.14: extended memory for the game VPK
+
+The 02.13 VPK had `ATTRIBUTE2=0` and failed to allocate its 128 MiB MEM1
+block. Game packaging now sets `ATTRIBUTE2=12` explicitly, matching the
+verified 02.12 package. The 02.14 hardware run allocated MEM1 and reached
+Windfall. See the [comparison](TEST_RESULTS.md#0214-en-detalle).
+
+### 02.15: performance defaults
+
+Settings now defaults to DRAW DISTANCE 35%, GRASS DENSITY 25%, and REAL
+SHADOWS OFF (round shadows where the game provides them). These are
+quality tradeoffs. The 01.94 Outset trial measured about 8.5 to 10.3 FPS
+with draw distance reduced and about 0.3 FPS gained with projected shadows
+off. The 01.87 grass trial measured about 8.5 to 9 FPS at 25% density.
+
+RESIDENT ROOM GEOMETRY, REUSE MATERIAL BINDINGS, PREPARED ROOM SHAPES and
+ROOM SHAPES CDRAM default to ON. WINDFALL GXM DIRECT defaults to
+BACKGROUNDS. These choices carry forward the 02.00/02.01 work reductions,
+the 02.05 CDRAM result and the 02.12 Windfall result. COMBINED remains
+selectable for comparisons. RESOLUTION remains AUTO and GX THREAD
+remains FULL. The combined effect of the new defaults is pending a
+hardware run.
+
+On the first launch, values matching the old defaults for these rows
+move to the new defaults. Other saved values carry over. The settings
+file is marked so subsequent selections are restored as saved. Settings
+shows default values in grey.
+
+For the next renderer test, compare projected-shadow FULL, LIMIT 2 and
+OFF at the same Windfall viewpoint and fixed resolution. Record the
+scene and texture-copy counts, GX worker time and presented FPS. The
+02.14 comparison held at 18 scenes and seven copies per frame. The
+shadow comparison can establish how much of that work belongs to
+projected shadows before changing the EFB copy path.

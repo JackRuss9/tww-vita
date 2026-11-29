@@ -58,6 +58,7 @@ void writef(int, const char* format, ...);
 
 namespace {
 constexpr char kFile[] = "ux0:data/tww/settings.txt";
+constexpr char kDefaultsTag[] = "# perf_defaults=1\n";
 
 volatile int g_showFps = 1;
 volatile int g_resolution = 0;   // percent of the GX frame in each dimension (live); 0: AUTO
@@ -114,6 +115,7 @@ struct Item {
     int count;
     Shown shown;
     int def;
+    int legacyDefault = -1;
 };
 const int kOnOff[] = {1, 0};
 const int kShadowModes[] = {1, 2, 0};
@@ -137,9 +139,9 @@ const Item kItems[] = {
     {"skip_intro", "SKIP INTRO (NEXT START)", &g_skipIntro, kOnOff, 2, ON_OFF, 0},
     {"title_sparkle", "TITLE SPARKLE", &g_titleSparkle, kOnOff, 2, ON_OFF, 1},
     {"aspect", "SCREEN (NEXT START)", &g_aspect, kOnOff, 2, ASPECT, 1},
-    {"draw_distance", "DRAW DISTANCE", &tww_vita_draw_distance, kDistances, 4, PERCENT, 100},
+    {"draw_distance", "DRAW DISTANCE", &tww_vita_draw_distance, kDistances, 4, PERCENT, 35, 100},
     {"fast_grass", "FAST GRASS", &tww_vita_fast_grass_enabled, kOnOff, 2, ON_OFF, 1},
-    {"grass_density", "GRASS DENSITY", &tww_vita_grass_density, kDensities, 3, PERCENT, 100},
+    {"grass_density", "GRASS DENSITY", &tww_vita_grass_density, kDensities, 3, PERCENT, 25, 100},
     {"async_shaders", "BACKGROUND SHADERS", &g_asyncShaders, kOnOff, 2, ON_OFF, 1},
     {"core_layout", "CORE LAYOUT (NEXT START)", &tww_vita_core_layout, kOnOff, 2, CORES, 1},
     {"gx_thread", "GX THREAD (NEXT START)", &g_gxThread, kGxThread, 3, GX_MODE, 2},
@@ -148,17 +150,17 @@ const Item kItems[] = {
     {"merge_runs", "FAST STRIPS", &g_mergeRuns, kOnOff, 2, ON_OFF, 1},
     {"gx_batch", "GX BATCH", &g_gxBatch, kBatch, 3, KBYTES, 16},
     {"fast_arrays", "FAST ARRAYS", &g_fastArrays, kOnOff, 2, ON_OFF, 1},
-    {"room_arrays", "RESIDENT ROOM GEOMETRY", &g_roomArrays, kOnOff, 2, ON_OFF, 0},
-    {"material_bindings", "REUSE MATERIAL BINDINGS", &g_materialBindings, kOnOff, 2, ON_OFF, 0},
+    {"room_arrays", "RESIDENT ROOM GEOMETRY", &g_roomArrays, kOnOff, 2, ON_OFF, 1, 0},
+    {"material_bindings", "REUSE MATERIAL BINDINGS", &g_materialBindings, kOnOff, 2, ON_OFF, 1, 0},
     {"static_texture_reuse", "STATIC TEXTURE REUSE", &g_staticTextureReuse, kOnOff, 2, ON_OFF, 0},
     {"async_depth_peek", "ASYNC DEPTH READBACK", &g_asyncDepthPeek, kOnOff, 2, ON_OFF, 0},
     {"prepared_materials", "PREPARED MODEL MATERIALS", &g_preparedMaterials, kOnOff, 2, ON_OFF, 0},
-    {"native_room", "WINDFALL GXM DIRECT", &g_nativeRoom, kGxThread, 3, WINDFALL_GXM, 0},
-    {"prepared_shapes", "PREPARED ROOM SHAPES", &g_preparedShapes, kOnOff, 2, ON_OFF, 0},
-    {"prepared_shape_cdram", "ROOM SHAPES CDRAM", &g_preparedShapeCdram, kOnOff, 2, ON_OFF, 0},
+    {"native_room", "WINDFALL GXM DIRECT", &g_nativeRoom, kGxThread, 3, WINDFALL_GXM, 1, 0},
+    {"prepared_shapes", "PREPARED ROOM SHAPES", &g_preparedShapes, kOnOff, 2, ON_OFF, 1, 0},
+    {"prepared_shape_cdram", "ROOM SHAPES CDRAM", &g_preparedShapeCdram, kOnOff, 2, ON_OFF, 1, 0},
     {"extra_staging", "EXTRA DRAW BUFFER", &g_extraStaging, kOnOff, 2, ON_OFF, 0},
     {"early_staging", "EARLY DRAW BUFFER RETURN", &g_earlyStaging, kOnOff, 2, ON_OFF, 0},
-    {"real_shadows", "REAL SHADOWS", &tww_vita_real_shadows, kShadowModes, 3, SHADOWS, 1},
+    {"real_shadows", "REAL SHADOWS", &tww_vita_real_shadows, kShadowModes, 3, SHADOWS, 0, 1},
 };
 constexpr int kCount = int(sizeof kItems / sizeof kItems[0]);
 
@@ -175,7 +177,8 @@ void save()
         return;
     char text[1024];
     int length = std::snprintf(text, sizeof text,
-        "# SwitchWaker Vita settings. The in-game menu (D-pad right + Square) writes this file.\n");
+        "%s# SwitchWaker Vita settings. The in-game menu (D-pad right + Square) writes this file.\n",
+        kDefaultsTag);
     for (const Item& it : kItems)
         length += std::snprintf(text + length, sizeof text - length, "%s=%d\n", it.key, *it.value);
     sceIoWrite(file, text, static_cast<SceSize>(length));
@@ -386,12 +389,17 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
 // Start-up: the saved choices, applied before Aurora creates its targets.
 extern "C" void tww_vita_settings_load()
 {
+    for (const Item& it : kItems)
+        *it.value = it.def;
+
     const SceUID file = sceIoOpen(kFile, SCE_O_RDONLY, 0);
     if (file >= 0) {
         char text[2048];
         const int length = sceIoRead(file, text, sizeof text - 1);
         sceIoClose(file);
         text[length > 0 ? length : 0] = '\0';
+        // Older versions saved every row, including untouched defaults.
+        const bool legacy = std::strncmp(text, kDefaultsTag, sizeof kDefaultsTag - 1) != 0;
         for (char* line = text; line && *line;) {
             char* next = std::strchr(line, '\n');
             if (next)
@@ -403,6 +411,8 @@ extern "C" void tww_vita_settings_load()
                 int value = 0;
                 if (std::sscanf(line + n + 1, "%d", &value) != 1)
                     continue;
+                if (legacy && it.legacyDefault >= 0 && value == it.legacyDefault)
+                    value = it.def;
                 if (it.shown == PERCENT)  // 0 (AUTO) or any percent from a hand-edited file
                     *it.value = value <= 0 ? 0 : value < 25 ? 25 : value > 100 ? 100 : value;
                 else {
@@ -443,6 +453,9 @@ extern "C" void tww_vita_settings_load()
     g_appliedResolution = g_resolution ? g_resolution : g_autoPercent;
     aurora_vita_overlay_hook = draw_menu;
     pc::writef(2, "vita-settings resolution=%d audio=%d aspect=%s float_tev=%d gx_thread=%d async_shaders=%d skip_intro=%d cmpr_bc1=%d fog=%d fast_tex=%d shader_test=%d show_fps=%d fast_strips=%d gx_queue=%d gx_batch=%d fast_arrays=%d real_shadows=%d grass=%d core_layout=%d\n", g_resolution, g_audio, g_aspect ? "16:9" : "4:3", g_floatTev, g_gxThread, g_asyncShaders, g_skipIntro, g_cmprBc1, g_fog, g_fastTex, g_shaderTest, g_showFps, g_mergeRuns, g_gxQueue, g_gxBatch, g_fastArrays, tww_vita_real_shadows, tww_vita_grass_density, tww_vita_core_layout);
+    pc::writef(2, "vita-settings-perf draw_distance=%d room_arrays=%d material_bindings=%d prepared_shapes=%d room_cdram=%d native_room=%d\n",
+               tww_vita_draw_distance, g_roomArrays, g_materialBindings, g_preparedShapes,
+               g_preparedShapeCdram, g_nativeRoom);
 }
 
 // Each frame's wait for a free GPU slot (game thread, after admission).
