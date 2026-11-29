@@ -1,0 +1,167 @@
+diff --git a/game/src/d/actor/d_a_bg.cpp b/game/src/d/actor/d_a_bg.cpp
+index c5ebfe89..bbfd68c9 100644
+--- a/game/src/d/actor/d_a_bg.cpp
++++ b/game/src/d/actor/d_a_bg.cpp
+@@ -26,13 +26,13 @@
+ 
+ #if defined(TWW_VITA_BOOT)
+ #include "JSystem/J3DGraphBase/J3DShapeDraw.h"
+-extern "C" void aurora_vita_register_prepared_shape(const void* owner, const u8* original, u32 size, u32 stride, bool windfall);
++extern "C" void aurora_vita_register_prepared_shape(const void* owner, const u8* original, u32 size, u32 stride, unsigned nativeMode);
+ extern "C" void aurora_vita_unregister_prepared_shapes(const void* owner);
+-extern "C" void aurora_vita_register_room_arrays(const void* owner, const void* const* arrays, const u32* sizes);
++extern "C" void aurora_vita_register_room_arrays(const void* owner, const void* const* arrays, const u32* sizes, bool extraGeometry);
+ extern "C" void aurora_vita_unregister_room_arrays(const void* owner);
+ extern "C" void pc_milestone(const char* name);
+ 
+-static void prepare_room_shapes(const void* owner, J3DModelData& model, bool windfall) {
++static void prepare_room_shapes(const void* owner, J3DModelData& model, unsigned nativeMode) {
+     for (u16 i = 0; i < model.getShapeNum(); ++i) {
+         const auto* shape = model.getShapeNodePointer(i);
+         if (!shape || shape->getNBTFlag())
+@@ -59,10 +59,39 @@ static void prepare_room_shapes(const void* owner, J3DModelData& model, bool win
+             continue;
+         for (u32 j = 0; j < shape->getMtxGroupNum(); ++j) {
+             if (const auto* draw = shape->getShapeDraw(j))
+-                aurora_vita_register_prepared_shape(owner, draw->getDisplayList(), draw->getDisplayListSize(), stride, windfall);
++                aurora_vita_register_prepared_shape(owner, draw->getDisplayList(), draw->getDisplayListSize(), stride, nativeMode);
+         }
+     }
+ }
++
++static void register_vita_model_arrays(const void* owner, J3DModelData& model, bool extraGeometry) {
++    auto& vertices = model.getVertexData();
++    constexpr unsigned arrayCount = GX_VA_TEX7 - GX_VA_POS + 1;
++    const void* arrays[arrayCount] = {
++        vertices.getVtxPosArray(), vertices.getVtxNrmArray(),
++        vertices.getVtxColorArray(0), vertices.getVtxColorArray(1),
++        vertices.getVtxTexCoordArray(0), vertices.getVtxTexCoordArray(1),
++        vertices.getVtxTexCoordArray(2), vertices.getVtxTexCoordArray(3),
++        vertices.getVtxTexCoordArray(4), vertices.getVtxTexCoordArray(5),
++        vertices.getVtxTexCoordArray(6), vertices.getVtxTexCoordArray(7),
++    };
++    u32 sizes[arrayCount] = {};
++    for (unsigned i = 0; i < arrayCount; ++i) {
++        if (arrays[i])
++            sizes[i] = vertices.getVtxArraySize(arrays[i]);
++    }
++    aurora_vita_register_room_arrays(owner, arrays, sizes, extraGeometry);
++}
++
++void tww_vita_register_windfall_object(const void* owner, J3DModelData& model) {
++    register_vita_model_arrays(owner, model, true);
++    prepare_room_shapes(owner, model, 2);
++}
++
++void tww_vita_unregister_windfall_objects(const void* owner) {
++    aurora_vita_unregister_prepared_shapes(owner);
++    aurora_vita_unregister_room_arrays(owner);
++}
+ #endif
+ 
+ /* 800D8434-800D8478       .text setArcName__6daBg_cFv */
+@@ -497,22 +526,9 @@ cPhs_State daBg_c::create() {
+         if (!bg[modelIndex].model)
+             continue;
+         auto& model = *bg[modelIndex].model->getModelData();
+-        auto& vertices = model.getVertexData();
+-        constexpr unsigned arrayCount = GX_VA_TEX7 - GX_VA_POS + 1;
+-        const void* arrays[arrayCount] = {
+-            vertices.getVtxPosArray(), vertices.getVtxNrmArray(),
+-            vertices.getVtxColorArray(0), vertices.getVtxColorArray(1),
+-        };
+-        for (unsigned i = 0; i < 8; ++i)
+-            arrays[GX_VA_TEX0 - GX_VA_POS + i] = vertices.getVtxTexCoordArray(i);
+-
+-        u32 sizes[arrayCount]{};
+-        for (unsigned i = 0; i < arrayCount; ++i)
+-            if (arrays[i])
+-                sizes[i] = vertices.getVtxArraySize(arrays[i]);
+-        aurora_vita_register_room_arrays(this, arrays, sizes);
++        register_vita_model_arrays(this, model, false);
+         if (windfall || strcmp(stage, "MajyuE") == 0)
+-            prepare_room_shapes(this, model, windfall);
++            prepare_room_shapes(this, model, windfall ? 1 : 0);
+     }
+ #endif
+     dComIfGp_roomControl_onStatusFlag(roomNo, 0x10);
+diff --git a/game/src/d/actor/d_a_lod_bg.cpp b/game/src/d/actor/d_a_lod_bg.cpp
+index eb4b1d8b..c029d13f 100644
+--- a/game/src/d/actor/d_a_lod_bg.cpp
++++ b/game/src/d/actor/d_a_lod_bg.cpp
+@@ -14,6 +14,11 @@
+ #include "JSystem/J3DGraphLoader/J3DModelLoader.h"
+ #include <stdio.h>
+ 
++#if defined(TWW_VITA_BOOT)
++void tww_vita_register_windfall_object(const void* owner, J3DModelData& model);
++void tww_vita_unregister_windfall_objects(const void* owner);
++#endif
++
+ #if VERSION == VERSION_DEMO
+ inline daLodbg_c::daLodbg_c() {
+     setExecute(&daLodbg_c::execCreateWait);
+@@ -218,6 +223,10 @@ s32 daLodbg_c::getRoomNo() {
+ 
+ /* 0000031C-0000046C       .text deleteModelData__9daLodbg_cFv */
+ void daLodbg_c::deleteModelData() {
++#if defined(TWW_VITA_BOOT)
++    if (getRoomNo() == dIsleRoom_WindfallIsland_e && mModelData != NULL)
++        tww_vita_unregister_windfall_objects(this);
++#endif
+     if (mMountCommand != NULL) {
+         OSReport_Warning("LOD読み込み中に削除処理ですか?\n");
+         bool sync = mMountCommand->sync();
+@@ -334,6 +343,12 @@ BOOL daLodbg_c::createModelData() {
+     }
+ #endif
+ 
++#if defined(TWW_VITA_BOOT)
++    if (getRoomNo() == dIsleRoom_WindfallIsland_e) {
++        tww_vita_register_windfall_object(this, *mModelData);
++        tww_vita_register_windfall_object(this, *mModelData2);
++    }
++#endif
+     return TRUE;
+ }
+ #endif
+diff --git a/game/src/d/actor/d_a_obj_ferris.cpp b/game/src/d/actor/d_a_obj_ferris.cpp
+index e75c587c..a47cf8d6 100644
+--- a/game/src/d/actor/d_a_obj_ferris.cpp
++++ b/game/src/d/actor/d_a_obj_ferris.cpp
+@@ -12,6 +12,11 @@
+ #include "m_Do/m_Do_ext.h"
+ #include "m_Do/m_Do_mtx.h"
+ 
++#if defined(TWW_VITA_BOOT)
++void tww_vita_register_windfall_object(const void* owner, J3DModelData& model);
++void tww_vita_unregister_windfall_objects(const void* owner);
++#endif
++
+ namespace daObjFerris {
+     namespace {
+         static const Attr_c L_attr = { 45, 0x01, 50.0f, 195.0f, { 0.0f, -100.0f, -135.0f }, 1820.0f, 0.0f, 30.0f };
+@@ -172,6 +177,13 @@ cPhs_State daObjFerris::Act_c::_create() {
+     int i;
+     if (ret == cPhs_COMPLEATE_e) {
+         if (fopAcM_entrySolidHeap(this, solidHeapCB, 0x11a00)) {
++#if defined(TWW_VITA_BOOT)
++            // The wheel and gondolas move by matrix updates. Their VTX1 data are shared and immutable.
++            if (mpModel[0] != NULL && mpModel[5] != NULL) {
++                tww_vita_register_windfall_object(this, *mpModel[0]->getModelData());
++                tww_vita_register_windfall_object(this, *mpModel[5]->getModelData());
++            }
++#endif
+             fopAcM_SetMtx(this, mpModel[5]->getBaseTRMtx());
+             for (i = 0; i < 6; i++) {
+                 dComIfG_Bgsp()->Regist(mpBgW[i], this);
+@@ -241,6 +253,9 @@ bool daObjFerris::Act_c::_delete() {
+     }
+ #endif
+ 
++#if defined(TWW_VITA_BOOT)
++    tww_vita_unregister_windfall_objects(this);
++#endif
+     dComIfG_resDelete(&mPhs, M_arcname);
+     return true;
+ }

@@ -1,0 +1,457 @@
+diff --git a/aurora-main/lib/gl/gl.hpp b/aurora-main/lib/gl/gl.hpp
+index 74b01f5..7aebde7 100644
+--- a/aurora-main/lib/gl/gl.hpp
++++ b/aurora-main/lib/gl/gl.hpp
+@@ -397,7 +397,8 @@ void draw_indexed(uint32_t indexCount, uint32_t indexOffset, uint32_t instances)
+ void draw_indexed_with_arrays(uint32_t indexCount, uint32_t indexOffset, uint32_t instances, const void* arrays,
+                               const void* vertices = nullptr, const void* indices = nullptr) noexcept;
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+-void draw_indexed_native_room(uint32_t indexCount, const void* vertices, const void* indices) noexcept;
++void draw_indexed_native_room(uint32_t indexCount, const void* vertices, const void* indices,
++                              bool object) noexcept;
+ #endif
+ #endif
+ 
+diff --git a/aurora-main/lib/gx/command_processor.cpp b/aurora-main/lib/gx/command_processor.cpp
+index 2995b9b..8ae6087 100644
+--- a/aurora-main/lib/gx/command_processor.cpp
++++ b/aurora-main/lib/gx/command_processor.cpp
+@@ -2152,12 +2152,14 @@ static u32 calculate_last_vtx_size(GXVtxFmt fmt) {
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ struct PreparedShape;
++namespace { struct RoomArrays; }
+ #endif
+ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
+                                  gfx::Range vertRange, uint16_t usedPnMtxMask,
+                                  HashType matrixTopologySignature, HashType geometrySignature, bool interpolationIdentityActive
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+-                                 , PreparedShape* prepared = nullptr
++                                 , PreparedShape* prepared = nullptr,
++                                 const std::shared_ptr<RoomArrays>* preparedArrays = nullptr
+ #endif
+                                  );
+ 
+@@ -2684,16 +2686,22 @@ std::atomic<uint32_t> s_roomBytes{};
+ std::atomic<uint32_t> s_residentDraws{};
+ std::atomic<uint32_t> s_stagedArrayBytes{};
+ std::atomic<bool> s_roomArraysEnabled{false};
++std::atomic<u32> s_nativeRoomMode{};
++constexpr u32 WindfallIntegrated = 2;
++std::atomic<u32> s_extraRoomArrayBytes{};
++constexpr u32 ExtraRoomArrayBudget = 1024 * 1024;
+ 
+ struct RoomArrays {
+   gxm::MappedMemory memory;
+   std::array<const void*, RoomArrayCount> sources{};
+   std::array<gfx::Range, RoomArrayCount> ranges{};
+   uint32_t allocatedBytes = 0;
++  bool extraGeometry = false;
+ 
+   ~RoomArrays() {
+     memory = {};
+-    s_roomBytes.fetch_sub(allocatedBytes, std::memory_order_relaxed);
++    auto& budget = extraGeometry ? s_extraRoomArrayBytes : s_roomBytes;
++    budget.fetch_sub(allocatedBytes, std::memory_order_relaxed);
+   }
+ };
+ 
+@@ -2714,6 +2722,8 @@ const std::shared_ptr<RoomArrays>* find_room_arrays() {
+     return nullptr;
+ 
+   const auto& arrays = it->second.arrays;
++  if (arrays->extraGeometry && s_nativeRoomMode.load(std::memory_order_relaxed) != WindfallIntegrated)
++    return nullptr;
+   for (unsigned i = GX_VA_POS; i <= GX_VA_TEX7; ++i) {
+     if (g_gxState.vtxDesc[i] != GX_INDEX8 && g_gxState.vtxDesc[i] != GX_INDEX16)
+       continue;
+@@ -2726,7 +2736,8 @@ const std::shared_ptr<RoomArrays>* find_room_arrays() {
+ }
+ } // namespace
+ 
+-extern "C" void aurora_vita_register_room_arrays(const void* owner, const void* const* sources, const uint32_t* sizes) {
++extern "C" void aurora_vita_register_room_arrays(const void* owner, const void* const* sources,
++                                               const uint32_t* sizes, bool extraGeometry) {
+   if (!sources[0] || !sizes[0])
+     return;
+ 
+@@ -2747,7 +2758,9 @@ extern "C" void aurora_vita_register_room_arrays(const void* owner, const void*
+   }
+ 
+   const uint32_t allocatedBytes = (bytes + MainPageBytes - 1) & ~(MainPageBytes - 1);
+-  if (allocatedBytes > RoomArrayBudget - s_roomBytes.load(std::memory_order_relaxed))
++  auto& allocated = extraGeometry ? s_extraRoomArrayBytes : s_roomBytes;
++  const auto budget = extraGeometry ? ExtraRoomArrayBudget : RoomArrayBudget;
++  if (allocatedBytes > budget - allocated.load(std::memory_order_relaxed))
+     return;
+ 
+   // Same memory type as the existing GX attribute staging; keep CDRAM available for textures.
+@@ -2759,7 +2772,8 @@ extern "C" void aurora_vita_register_room_arrays(const void* owner, const void*
+   arrays->memory = std::move(memory);
+   arrays->allocatedBytes = allocatedBytes;
+   arrays->ranges = ranges;
+-  s_roomBytes.fetch_add(allocatedBytes, std::memory_order_relaxed);
++  arrays->extraGeometry = extraGeometry;
++  allocated.fetch_add(allocatedBytes, std::memory_order_relaxed);
+   for (unsigned i = 0; i < RoomArrayCount; ++i) {
+     arrays->sources[i] = sources[i];
+     if (ranges[i].size)
+@@ -2914,11 +2928,11 @@ struct PreparedCdramBlock {
+   }
+ };
+ 
+-static std::atomic<bool> s_nativeRoomEnabled{};
+ static std::atomic<u32> s_nativeRoomBytes{};
+ static std::atomic<u32> s_nativeRoomMaterialFallback{};
+ static std::atomic<u32> s_nativeRoomGeometryFallback{};
+-static std::atomic<u32> s_nativeRoomStateFallback{};
++enum class NativeRoomReject { Stride, Blend, Depth, Arrays, Capture, Count };
++static std::array<std::atomic<u32>, static_cast<size_t>(NativeRoomReject::Count)> s_nativeRoomRejects{};
+ 
+ struct PreparedShape {
+   const void* owner;
+@@ -2933,7 +2947,7 @@ struct PreparedShape {
+   std::shared_ptr<PreparedCdramBlock> cdram;
+   u32 cdramOffset = 0;
+ 
+-  bool windfall = false;
++  unsigned nativeMode = 0;
+   bool nativeAttempted = false;
+   gxm::MappedMemory nativeMemory;
+   gl::MeshLayout nativeLayout;
+@@ -2960,8 +2974,10 @@ static std::atomic<u32> s_preparedFallbacks{};
+ static std::atomic<u32> s_preparedBytes{};
+ static FastMap<const void*, std::shared_ptr<PreparedShape>> s_preparedShapes;
+ constexpr u32 PreparedShapeBudget = 2 * 1024 * 1024;
++constexpr u32 ExtraPreparedShapeBudget = 512 * 1024;
++static std::atomic<u32> s_extraPreparedBytes{};
+ 
+-extern "C" void aurora_vita_register_prepared_shape(const void* owner, const u8* original, u32 size, u32 stride, bool windfall) {
++extern "C" void aurora_vita_register_prepared_shape(const void* owner, const u8* original, u32 size, u32 stride, unsigned nativeMode) {
+   if (!original || !size || !stride || size > gxm::NativeVertexBytes)
+     return;
+   VitaHostAllocScope hostAlloc;
+@@ -2999,17 +3015,21 @@ extern "C" void aurora_vita_register_prepared_shape(const void* owner, const u8*
+   const u32 mappedBytes = (bytes + 4095u) & ~4095u;
+   std::lock_guard gpuLock(aurora::renderer_gpu_mutex());
+   std::lock_guard lock(s_preparedShapeMutex);
++  const bool extra = nativeMode == WindfallIntegrated;
++  auto& allocated = extra ? s_extraPreparedBytes : s_preparedBytes;
++  const auto budget = extra ? ExtraPreparedShapeBudget : PreparedShapeBudget;
+   if (s_preparedShapes.find(original) != s_preparedShapes.end() ||
+-      mappedBytes > PreparedShapeBudget - s_preparedBytes.load(std::memory_order_relaxed))
++      mappedBytes > budget - allocated.load(std::memory_order_relaxed))
+     return;
+   auto memory = gxm::MappedMemory::try_allocate(mappedBytes, gxm::MappedMemory::Kind::Main, "TWW prepared shape");
+   if (!memory.data())
+     return;
+ 
+-  auto shape = std::shared_ptr<PreparedShape>(new PreparedShape{}, [](PreparedShape* p) {
++  auto shape = std::shared_ptr<PreparedShape>(new PreparedShape{}, [extra](PreparedShape* p) {
+     const auto bytes = static_cast<u32>(p->memory.size());
+     delete p;
+-    s_preparedBytes.fetch_sub(bytes, std::memory_order_relaxed);
++    auto& allocated = extra ? s_extraPreparedBytes : s_preparedBytes;
++    allocated.fetch_sub(bytes, std::memory_order_relaxed);
+   });
+   auto* dst = static_cast<u8*>(memory.data());
+   std::memcpy(dst, vertices.data(), vertices.size());
+@@ -3019,13 +3039,13 @@ extern "C" void aurora_vita_register_prepared_shape(const void* owner, const u8*
+   shape->original = original;
+   shape->originalBytes = size;
+   shape->stride = stride;
+-  shape->windfall = windfall;
++  shape->nativeMode = nativeMode;
+   shape->indexOffset = indexOffset;
+   shape->indexCount = static_cast<u32>(indices.size());
+   shape->vertexCount = static_cast<u16>(vertexCount);
+   // Pack a second copy in a shared CDRAM allocation. Individual GXM
+   // memblocks would waste 256 KiB of alignment per shape.
+-  if (bytes <= PreparedCdramBlockBytes) {
++  if (!extra && bytes <= PreparedCdramBlockBytes) {
+     auto block = s_preparedCdramLoadBlock.lock();
+     if ((!block || block->owner != owner) &&
+         s_preparedCdramBytes.load(std::memory_order_relaxed) <= PreparedCdramBudget - PreparedCdramBlockBytes) {
+@@ -3045,7 +3065,7 @@ extern "C" void aurora_vita_register_prepared_shape(const void* owner, const u8*
+       shape->cdram = std::move(block);
+     }
+   }
+-  s_preparedBytes.fetch_add(static_cast<u32>(memory.size()), std::memory_order_relaxed);
++  allocated.fetch_add(static_cast<u32>(memory.size()), std::memory_order_relaxed);
+   shape->memory = std::move(memory);
+   s_preparedShapes.emplace(original, std::move(shape));
+ }
+@@ -3285,7 +3305,9 @@ extern "C" bool aurora_vita_queue_prepared_shape(const void* original, u32 size)
+   {
+     std::lock_guard lock(s_preparedShapeMutex);
+     const auto it = s_preparedShapes.find(original);
+-    if (it == s_preparedShapes.end() || it->second->originalBytes != size)
++    if (it == s_preparedShapes.end() || it->second->originalBytes != size ||
++        (it->second->nativeMode == WindfallIntegrated &&
++         s_nativeRoomMode.load(std::memory_order_relaxed) != WindfallIntegrated))
+       return false;
+   }
+   std::array<u8, 11> packet{GX_LOAD_AURORA};
+@@ -3494,7 +3516,7 @@ static bool native_room_supports_material(const ShaderConfig& shader, const Shad
+ }
+ 
+ static gfx::PipelineRef native_room_pipeline(PreparedShape& shape, const CachedPipelineState& gx) {
+-  if (!shape.windfall || !s_nativeRoomEnabled.load(std::memory_order_relaxed))
++  if (shape.nativeMode == 0 || shape.nativeMode > s_nativeRoomMode.load(std::memory_order_relaxed))
+     return 0;
+   const auto& config = *gx.config;
+   const auto& shader = config.shaderConfig;
+@@ -3539,20 +3561,25 @@ static gfx::PipelineRef native_room_pipeline(PreparedShape& shape, const CachedP
+ 
+ 
+ extern "C" u32 aurora_vita_native_room_take_submissions();
++extern "C" u32 aurora_vita_native_room_take_object_submissions();
++extern "C" u32 aurora_vita_native_room_take_material_reuses();
+ extern "C" u32 aurora_vita_native_room_take_shader_fallbacks();
+ 
+-extern "C" void aurora_vita_set_native_room(int enabled) {
+-  s_nativeRoomEnabled.store(enabled != 0, std::memory_order_relaxed);
++extern "C" void aurora_vita_set_native_room(int mode) {
++  s_nativeRoomMode.store(std::clamp(mode, 0, static_cast<int>(WindfallIntegrated)), std::memory_order_relaxed);
+ }
+ 
+ extern "C" void aurora_vita_native_room_stats(u32* stats) {
+-  stats[0] = s_nativeRoomEnabled.load(std::memory_order_relaxed);
++  stats[0] = s_nativeRoomMode.load(std::memory_order_relaxed);
+   stats[1] = aurora_vita_native_room_take_submissions();
+   stats[2] = aurora_vita_native_room_take_shader_fallbacks();
+-  stats[3] = s_nativeRoomStateFallback.exchange(0, std::memory_order_relaxed);
+-  stats[4] = s_nativeRoomMaterialFallback.exchange(0, std::memory_order_relaxed);
+-  stats[5] = s_nativeRoomGeometryFallback.exchange(0, std::memory_order_relaxed);
+-  stats[6] = s_nativeRoomBytes.load(std::memory_order_relaxed);
++  stats[3] = s_nativeRoomMaterialFallback.exchange(0, std::memory_order_relaxed);
++  stats[4] = s_nativeRoomGeometryFallback.exchange(0, std::memory_order_relaxed);
++  stats[5] = s_nativeRoomBytes.load(std::memory_order_relaxed);
++  stats[6] = aurora_vita_native_room_take_object_submissions();
++  stats[7] = aurora_vita_native_room_take_material_reuses();
++  for (size_t i = 0; i < s_nativeRoomRejects.size(); ++i)
++    stats[8 + i] = s_nativeRoomRejects[i].exchange(0, std::memory_order_relaxed);
+ }
+ 
+ static DrawStep handle_prepared_shape(const void* original) {
+@@ -3567,8 +3594,24 @@ static DrawStep handle_prepared_shape(const void* original) {
+   constexpr auto fmt = GX_VTXFMT0;
+   constexpr auto prim = GX_TRIANGLES; // The resident index stream is a triangle list.
+   const u32 stride = g_gxState.lastVtxFmt == fmt ? g_gxState.lastVtxSize : calculate_last_vtx_size(fmt);
+-  if (shape->fallbackOffset || stride != shape->stride || !find_room_arrays() ||
+-      frame_interpolation_identity_needed() || gfx::port_capture::enabled()) {
++  const auto* arrays = find_room_arrays();
++  const auto reject = [&] {
++    if (stride != shape->stride)
++      return NativeRoomReject::Stride;
++    if (g_gxState.blendMode != GX_BM_NONE)
++      return NativeRoomReject::Blend;
++    if (!g_gxState.depthUpdate)
++      return NativeRoomReject::Depth;
++    if (!arrays)
++      return NativeRoomReject::Arrays;
++    if (frame_interpolation_identity_needed() || gfx::port_capture::enabled())
++      return NativeRoomReject::Capture;
++    return NativeRoomReject::Count;
++  }();
++  if (shape->fallbackOffset || reject != NativeRoomReject::Count) {
++    if (reject != NativeRoomReject::Count && shape->fallbackOffset == 0 && shape->nativeMode != 0 &&
++        shape->nativeMode <= s_nativeRoomMode.load(std::memory_order_relaxed))
++      s_nativeRoomRejects[static_cast<size_t>(reject)].fetch_add(1, std::memory_order_relaxed);
+     const auto consumed = process(shape->original + shape->fallbackOffset,
+                                   shape->originalBytes - shape->fallbackOffset, true);
+     shape->fallbackOffset += consumed;
+@@ -3576,8 +3619,6 @@ static DrawStep handle_prepared_shape(const void* original) {
+       return DrawStep::BatchFull;
+     shape->fallbackOffset = 0;
+     s_preparedFallbacks.fetch_add(1, std::memory_order_relaxed);
+-    if (shape->windfall && s_nativeRoomEnabled.load(std::memory_order_relaxed))
+-      s_nativeRoomStateFallback.fetch_add(1, std::memory_order_relaxed);
+     return DrawStep::Next;
+   }
+ 
+@@ -3588,7 +3629,7 @@ static DrawStep handle_prepared_shape(const void* original) {
+     return DrawStep::BatchFull;
+ 
+   gfx::retain_staging_arrays(shape);
+-  handle_draw_unmerged(prim, fmt, shape->vertexCount, {}, 0, 0, 0, false, shape.get());
++  handle_draw_unmerged(prim, fmt, shape->vertexCount, {}, 0, 0, 0, false, shape.get(), arrays);
+   s_preparedDraws.fetch_add(1, std::memory_order_relaxed);
+   return DrawStep::Next;
+ }
+@@ -3598,7 +3639,8 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
+                                  gfx::Range vertRange, uint16_t usedPnMtxMask,
+                                  HashType matrixTopologySignature, HashType geometrySignature, bool interpolationIdentityActive
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+-                                 , PreparedShape* prepared
++                                 , PreparedShape* prepared,
++                                 const std::shared_ptr<RoomArrays>* preparedArrays
+ #endif
+                                  ) {
+   // GX_CULL_ALL rasterizes nothing on hardware - no color, no depth.
+@@ -3638,7 +3680,7 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
+     }
+   }
+   const void* residentArrays = nullptr;
+-  if (const auto* arrays = find_room_arrays()) {
++  if (const auto* arrays = prepared ? preparedArrays : find_room_arrays()) {
+     residentArrays = (*arrays)->memory.data();
+     ranges.vaRanges = (*arrays)->ranges;
+     gfx::retain_staging_arrays(*arrays);
+@@ -3676,14 +3718,18 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
+   trace_icon_draw(info, prim, vtxCount);
+ #endif
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  const auto nativePipeline = prepared ? native_room_pipeline(*prepared, pipelineState) : 0;
++  const bool integratedMaterial = nativePipeline &&
++      s_nativeRoomMode.load(std::memory_order_relaxed) == WindfallIntegrated;
++  const auto bindGroups = build_bind_groups(info, integratedMaterial);
++#else
+   const auto bindGroups = build_bind_groups(info);
++#endif
+   VPROF_ADD(16, vprof);
+   vprof = VPROF_NOW();
+ 
+   const auto pipeline = pipelineState.ref;
+-#ifdef TWW_GXM_RUNTIME_SHADERS
+-  const auto nativePipeline = prepared ? native_room_pipeline(*prepared, pipelineState) : 0;
+-#endif
+ 
+   // Draw-identity hashing only feeds frame interpolation, and only for perspective draws: build_uniform reads the identity exclusively past its `!perspective || frame_interpolation_fps() == 0` early-out.
+   FrameInterpolationDrawIdentity drawIdentity{};
+@@ -3766,6 +3812,7 @@ static void handle_draw_unmerged(GXPrimitive prim, GXVtxFmt fmt, u16 vtxCount,
+       .preparedIndices = preparedBacking ? preparedBacking + prepared->indexOffset : nullptr,
+       .nativeRoomPipeline = nativePipeline,
+       .nativeRoomVertices = nativePipeline ? prepared->nativeMemory.data() : nullptr,
++      .nativeRoomObject = nativePipeline && prepared->nativeMode == WindfallIntegrated,
+ #endif
+   });
+   g_gxState.stateDirty = false;
+diff --git a/aurora-main/lib/gx/gx.cpp b/aurora-main/lib/gx/gx.cpp
+index a691b2c..cec5d1b 100644
+--- a/aurora-main/lib/gx/gx.cpp
++++ b/aurora-main/lib/gx/gx.cpp
+@@ -2148,6 +2148,11 @@ namespace {
+ std::atomic<bool> s_reuseMaterialBindings{false};
+ std::atomic<uint32_t> s_reusedMaterialBindings{};
+ std::atomic<uint32_t> s_builtMaterialBindings{};
++std::atomic<uint32_t> s_reusedNativeMaterials{};
++}
++
++extern "C" uint32_t aurora_vita_native_room_take_material_reuses() {
++  return s_reusedNativeMaterials.exchange(0, std::memory_order_relaxed);
+ }
+ 
+ extern "C" void aurora_vita_set_material_bindings(int enabled) {
+@@ -2161,7 +2166,11 @@ extern "C" void aurora_vita_material_binding_stats(uint32_t* mode, uint32_t* reu
+ }
+ #endif
+ 
+-GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept {
++GXBindGroups build_bind_groups(const ShaderInfo& info
++#ifdef TWW_GXM_RUNTIME_SHADERS
++                               , bool nativeMaterial
++#endif
++                               ) noexcept {
+ 
+   if (!info.sampledTextures.any() && !info.sampledIndTextures.any()) {
+     return {};
+@@ -2191,13 +2200,16 @@ GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept {
+   // Arbitrary mip chains can have a viewport-dependent sampler LOD bias.
+   // EFB targets, expired groups and invalidated groups are rejected by gfx.
+   constexpr u32 ArbitraryMipsBit = 2;
+-  if (s_reuseMaterialBindings.load(std::memory_order_relaxed) && entry.valid && entry.hash == hash &&
++  if ((nativeMaterial || s_reuseMaterialBindings.load(std::memory_order_relaxed)) &&
++      entry.valid && entry.hash == hash &&
+       entry.key == key && std::none_of(key.refState.begin(), key.refState.end(),
+                                      [](u32 state) { return state & ArbitraryMipsBit; })) {
+     if (const auto* group = gfx::reuse_static_bind_group(entry.bindGroups.textureBindGroup)) {
+       entry.frame = frame;
+       entry.bindGroups.resolvedTextureBindGroup = group;
+       s_reusedMaterialBindings.fetch_add(1, std::memory_order_relaxed);
++      if (nativeMaterial)
++        s_reusedNativeMaterials.fetch_add(1, std::memory_order_relaxed);
+       return entry.bindGroups;
+     }
+   }
+diff --git a/aurora-main/lib/gx/gx.hpp b/aurora-main/lib/gx/gx.hpp
+index 14eec66..4a8256f 100644
+--- a/aurora-main/lib/gx/gx.hpp
++++ b/aurora-main/lib/gx/gx.hpp
+@@ -843,7 +843,11 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
+                                         const gl::MeshLayout* nativeMeshLayout=nullptr,
+                                         u8 nativeNonzeroProjectiveMask=0,
+                                         u8 nativeZeroProjectiveMask=0, bool nativeGxCoordinates=false) noexcept;
+-GXBindGroups build_bind_groups(const ShaderInfo& info) noexcept;
++GXBindGroups build_bind_groups(const ShaderInfo& info
++#ifdef TWW_GXM_RUNTIME_SHADERS
++                               , bool nativeMaterial = false
++#endif
++                               ) noexcept;
+ void notify_copy_texture_created() noexcept;
+ 
+ u8 comp_type_size(GXAttr attr, GXCompType type) noexcept;
+diff --git a/aurora-main/lib/gx/pipeline.cpp b/aurora-main/lib/gx/pipeline.cpp
+index 9695407..3e7d77c 100644
+--- a/aurora-main/lib/gx/pipeline.cpp
++++ b/aurora-main/lib/gx/pipeline.cpp
+@@ -99,7 +99,8 @@ void render(const DrawData& data, DrawEncodeState& state, bool requireReadyPipel
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+   if (nativeRoom)
+-    gl::draw_indexed_native_room(data.indexCount, data.nativeRoomVertices, data.preparedIndices);
++    gl::draw_indexed_native_room(data.indexCount, data.nativeRoomVertices, data.preparedIndices,
++                                 data.nativeRoomObject);
+   else
+     gl::draw_indexed_with_arrays(data.indexCount, data.idxRange.offset, data.instanceCount, data.residentArrays,
+                                  data.preparedVertices, data.preparedIndices);
+diff --git a/aurora-main/lib/gx/pipeline.hpp b/aurora-main/lib/gx/pipeline.hpp
+index c0d5b4c..59d311d 100644
+--- a/aurora-main/lib/gx/pipeline.hpp
++++ b/aurora-main/lib/gx/pipeline.hpp
+@@ -25,6 +25,7 @@ struct DrawData {
+   const void* preparedIndices = nullptr;
+   gfx::PipelineRef nativeRoomPipeline = 0;
+   const void* nativeRoomVertices = nullptr;
++  bool nativeRoomObject = false;
+ #endif
+ };
+ 
+diff --git a/aurora-main/lib/gxm/renderer.cpp b/aurora-main/lib/gxm/renderer.cpp
+index 5e5e6a5..aab12a4 100644
+--- a/aurora-main/lib/gxm/renderer.cpp
++++ b/aurora-main/lib/gxm/renderer.cpp
+@@ -1929,13 +1929,21 @@ void draw_indexed_with_arrays(uint32_t indexCount, uint32_t indexOffset, uint32_
+ }
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+-namespace { std::atomic<u32> s_nativeRoomSubmitted{}; }
++namespace {
++std::atomic<u32> s_nativeRoomSubmitted{};
++std::atomic<u32> s_nativeRoomObjectsSubmitted{};
++}
+ 
+ extern "C" u32 aurora_vita_native_room_take_submissions() {
+   return s_nativeRoomSubmitted.exchange(0, std::memory_order_relaxed);
+ }
+ 
+-void draw_indexed_native_room(uint32_t indexCount, const void* vertices, const void* indices) noexcept {
++extern "C" u32 aurora_vita_native_room_take_object_submissions() {
++  return s_nativeRoomObjectsSubmitted.exchange(0, std::memory_order_relaxed);
++}
++
++void draw_indexed_native_room(uint32_t indexCount, const void* vertices, const void* indices,
++                              bool object) noexcept {
+   if (!indexCount || !aurora::native_frame_drawing_allowed())
+     return;
+   guarded([&] {
+@@ -1946,6 +1954,8 @@ void draw_indexed_native_room(uint32_t indexCount, const void* vertices, const v
+     check(sceGxmDraw(context, SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16,
+                      indices, indexCount), "draw Windfall native triangles");
+     s_nativeRoomSubmitted.fetch_add(1, std::memory_order_relaxed);
++    if (object)
++      s_nativeRoomObjectsSubmitted.fetch_add(1, std::memory_order_relaxed);
+     gxm::g_vitaDraws.fetch_add(1, std::memory_order_relaxed);
+   });
+ }

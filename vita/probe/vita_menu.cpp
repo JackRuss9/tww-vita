@@ -105,7 +105,7 @@ struct AutoRes {
     uint64_t blockedUntil = 0;
 } g_auto;
 
-enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS };
+enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS, WINDFALL_GXM };
 struct Item {
     const char* key;
     const char* label;
@@ -153,7 +153,7 @@ const Item kItems[] = {
     {"static_texture_reuse", "STATIC TEXTURE REUSE", &g_staticTextureReuse, kOnOff, 2, ON_OFF, 0},
     {"async_depth_peek", "ASYNC DEPTH READBACK", &g_asyncDepthPeek, kOnOff, 2, ON_OFF, 0},
     {"prepared_materials", "PREPARED MODEL MATERIALS", &g_preparedMaterials, kOnOff, 2, ON_OFF, 0},
-    {"native_room", "WINDFALL GXM DIRECT", &g_nativeRoom, kOnOff, 2, ON_OFF, 0},
+    {"native_room", "WINDFALL GXM DIRECT", &g_nativeRoom, kGxThread, 3, WINDFALL_GXM, 0},
     {"prepared_shapes", "PREPARED ROOM SHAPES", &g_preparedShapes, kOnOff, 2, ON_OFF, 0},
     {"prepared_shape_cdram", "ROOM SHAPES CDRAM", &g_preparedShapeCdram, kOnOff, 2, ON_OFF, 0},
     {"extra_staging", "EXTRA DRAW BUFFER", &g_extraStaging, kOnOff, 2, ON_OFF, 0},
@@ -363,6 +363,8 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
             std::snprintf(v, sizeof v, *it.value ? "%d KB" : "OFF", *it.value);
         else if (it.shown == FRAMES)
             std::snprintf(v, sizeof v, "%d FRAME%s", *it.value, *it.value == 1 ? "" : "S");
+        else if (it.shown == WINDFALL_GXM)
+            std::snprintf(v, sizeof v, "%s", *it.value == 2 ? "COMBINED" : *it.value == 1 ? "BACKGROUNDS" : "OFF");
         else if (it.shown == GX_MODE)
             std::snprintf(v, sizeof v, "%s", *it.value == 2 ? "FULL" : *it.value ? "ON" : "OFF");
         else if (*it.value == 0)
