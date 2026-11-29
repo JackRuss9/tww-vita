@@ -1,0 +1,283 @@
+diff --git a/aurora-main/cmake/aurora_core.cmake b/aurora-main/cmake/aurora_core.cmake
+index 429b394..70a9443 100644
+--- a/aurora-main/cmake/aurora_core.cmake
++++ b/aurora-main/cmake/aurora_core.cmake
+@@ -69,6 +69,10 @@ if (AURORA_ENABLE_GX)
+           CONTENT "@tww_gxm_utility@" @ONLY)
+         target_include_directories(aurora_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+         target_compile_definitions(aurora_core PUBLIC TWW_GXM_RUNTIME_SHADERS=1)
++        option(TWW_GXM_TEV_SURVEY "Log Wind Waker shader use during rendered frames" OFF)
++        if(TWW_GXM_TEV_SURVEY)
++          target_compile_definitions(aurora_core PUBLIC TWW_GXM_TEV_SURVEY=1)
++        endif()
+         target_sources(aurora_core PRIVATE lib/gxm/tww_empty_shader_bank.cpp)
+       endif()
+       target_compile_options(aurora_core PRIVATE $<$<COMPILE_LANG_AND_ID:CXX,Clang>:-gline-tables-only>)
+diff --git a/aurora-main/lib/gfx/common.cpp b/aurora-main/lib/gfx/common.cpp
+index b6a33c7..fdeba8b 100644
+--- a/aurora-main/lib/gfx/common.cpp
++++ b/aurora-main/lib/gfx/common.cpp
+@@ -1577,6 +1577,11 @@ static void render_impl(std::vector<RenderPass>& renderPasses, int32_t interpola
+ #endif
+   }
+
++#ifdef TWW_GXM_TEV_SURVEY
++  if (finalize && encodeTextureBakes)
++    gx::finish_tev_survey_frame(skipDraws);
++#endif
++
+   if (finalize) {
+     recycle_render_passes(renderPasses);
+   }
+@@ -1684,6 +1689,9 @@ static void render_pass_impl(const std::vector<RenderPass>& renderPasses, u32 id
+
+   // Per-invocation, not per-process: bindings do not carry across passes.
+   gx::DrawEncodeState encodeState{};
++#ifdef TWW_GXM_TEV_SURVEY
++  encodeState.survey = interpolatedFrame < 0;
++#endif
+   const auto& pass = renderPasses[idx];
+   const auto& size = pass.targetSize;
+   ClipRect scissor{0, 0, static_cast<int32_t>(size.width), static_cast<int32_t>(size.height)};
+diff --git a/aurora-main/lib/gfx/pipeline_cache.hpp b/aurora-main/lib/gfx/pipeline_cache.hpp
+index 61ebe25..7cb39a1 100644
+--- a/aurora-main/lib/gfx/pipeline_cache.hpp
++++ b/aurora-main/lib/gfx/pipeline_cache.hpp
+@@ -11,11 +11,23 @@ struct PipelineConfig;
+
+ namespace aurora::gfx {
+
++#ifdef TWW_GXM_TEV_SURVEY
++struct TevSurveyInfo {
++  uint64_t family;
++  uint32_t alphaTest, zTexture;
++  uint8_t stages, indStages, textures, texGens, fog;
++  uint8_t blend, blendSrc, blendDst, logic, depth, writes;
++};
++#endif
++
+ // A GX pipeline: its program (shared between pipelines with the same shader
+ // config) and the fixed-function state applied with it.
+ struct Pipeline {
+   gl::ProgramPtr program;
+   gl::RasterState raster;
++#ifdef TWW_GXM_TEV_SURVEY
++  TevSurveyInfo tevSurvey{};
++#endif
+ };
+
+ using PipelinePtr = std::shared_ptr<Pipeline>;
+diff --git a/aurora-main/lib/gx/pipeline.cpp b/aurora-main/lib/gx/pipeline.cpp
+index f604a3d..56a0cbd 100644
+--- a/aurora-main/lib/gx/pipeline.cpp
++++ b/aurora-main/lib/gx/pipeline.cpp
+@@ -9,6 +9,11 @@
+
+ #include <aurora/fast_map.h>
+
++#ifdef TWW_GXM_TEV_SURVEY
++#include <aurora/native_frame_gate.hpp>
++#include <psp2/kernel/threadmgr.h>
++#endif
++
+ namespace aurora::gx {
+ static Module Log("aurora::gx");
+
+@@ -35,8 +40,119 @@ gl::ProgramPtr cached_program(const ShaderConfig& config) {
+ }
+ } // namespace
+
++#ifdef TWW_GXM_TEV_SURVEY
++namespace {
++Module SurveyLog("tww-tev");
++
++// The family describes the active combiner stages. Vertex attributes, raster
++// state, fog, and alpha/depth tests are recorded separately as variants.
++gfx::TevSurveyInfo describe_tev(const PipelineConfig& pipeline) {
++  const auto& shader = pipeline.shaderConfig;
++  const auto info = build_shader_info(shader);
++  Hasher hash;
++  hash.update(shader.tevStageCount);
++  for (u32 i = 0; i < shader.tevStageCount; ++i) {
++    const auto& stage = shader.tevStages[i];
++    hash.update(stage);
++    hash.update(shader.tevSwapTable[stage.tevSwapRas]);
++    hash.update(shader.tevSwapTable[stage.tevSwapTex]);
++  }
++  hash.update(shader.numIndStages);
++  for (u32 i = 0; i < shader.numIndStages; ++i)
++    hash.update(shader.indStages[i]);
++  const auto& alpha = shader.alphaCompare;
++  return {
++      .family = hash.digest(),
++      .alphaTest = alpha.ref0 | (alpha.ref1 << 8) | (u32(alpha.comp0) << 16) |
++                   (u32(alpha.comp1) << 19) | (u32(alpha.op) << 22),
++      .zTexture = shader.zTexture,
++      .stages = u8(shader.tevStageCount),
++      .indStages = u8(shader.numIndStages),
++      .textures = u8((info.sampledTextures | info.sampledIndTextures).to_ulong()),
++      .texGens = u8(info.sampledTexCoords.to_ulong()),
++      .fog = shader.fogType,
++      .blend = u8(pipeline.blendMode),
++      .blendSrc = u8(pipeline.blendFacSrc),
++      .blendDst = u8(pipeline.blendFacDst),
++      .logic = u8(pipeline.blendOp),
++      .depth = u8((u32(pipeline.depthFunc) << 1) | pipeline.depthCompare),
++      .writes = u8((pipeline.depthUpdate << 2) | (pipeline.alphaUpdate << 1) | pipeline.colorUpdate),
++  };
++}
++
++// One owner (the GXM render thread). Keep bounded storage and do no logging,
++// allocation, or pipeline-cache lookups on repeated draws.
++struct SurveyRow {
++  gfx::PipelineRef gx = 0, actual = 0;
++  u32 draws = 0, binds = 0, route = 0;
++  uint64_t indices = 0;
++};
++std::array<SurveyRow, 2048> sSurveyRows{};
++u32 sSurveyFrames = 0, sSurveySkipped = 0, sSurveyUnbound = 0, sSurveyOverflow = 0;
++u32 sSurveyWindow = 0;
++
++void count_tev_draw(const DrawData& data, gfx::PipelineRef selected, bool bound) noexcept {
++  const u32 route = selected == data.pipeline ? (data.nativeRoomPipeline ? 1 : 0)
++                    : data.nativeWorldGeometry ? 4 : data.nativeRoomObject ? 3 : 2;
++  static_assert((sSurveyRows.size() & (sSurveyRows.size() - 1)) == 0);
++  constexpr auto mask = sSurveyRows.size() - 1;
++  const size_t first = (data.pipeline ^ (selected * 0x9e3779b9u) ^ route) & mask;
++  // Bound the cost even when the table fills. The window reports dropped draws.
++  for (size_t probe = 0; probe < 32; ++probe) {
++    auto& row = sSurveyRows[(first + probe) & mask];
++    if (!row.draws) {
++      row.gx = data.pipeline;
++      row.actual = selected;
++      row.route = route;
++    } else if (row.gx != data.pipeline || row.actual != selected || row.route != route) {
++      continue;
++    }
++    ++row.draws;
++    row.binds += bound;
++    row.indices += uint64_t(data.indexCount) * data.instanceCount;
++    return;
++  }
++  ++sSurveyOverflow;
++}
++} // namespace
++
++void finish_tev_survey_frame(bool skipped) {
++  const uint64_t now = sceKernelGetSystemTimeWide() / 1000;
++  static uint64_t start = now;
++  ++sSurveyFrames;
++  sSurveySkipped += skipped;
++  if (now - start < 10000)
++    return;
++
++  ++sSurveyWindow;
++  SurveyLog.info("window={} start_ms={} end_ms={} frames={} skipped={} unbound={} overflow={}",
++                 sSurveyWindow, start, now, sSurveyFrames, sSurveySkipped, sSurveyUnbound, sSurveyOverflow);
++  for (auto& row : sSurveyRows) {
++    if (!row.draws)
++      continue;
++    const auto* gx = gfx::find_pipeline_object(row.gx);
++    const auto* actual = row.actual == row.gx ? gx : gfx::find_pipeline_object(row.actual);
++    if (gx && gx->program && actual && actual->program) {
++      const auto& tev = gx->tevSurvey;
++      SurveyLog.info("use w={} family={:016x} vs={:016x} fs={:016x} route={} draws={} binds={} indices={} tev={} ind={} tex={:02x} uv={:02x} fog={} alpha={:06x} ztex={:08x} blend={}/{}/{}/{} depth={} writes={}",
++                     sSurveyWindow, tev.family, actual->program->vertex_hash(), actual->program->fragment_hash(),
++                     row.route, row.draws, row.binds, row.indices, tev.stages, tev.indStages, tev.textures, tev.texGens, tev.fog,
++                     tev.alphaTest, tev.zTexture, tev.blend, tev.blendSrc, tev.blendDst, tev.logic, tev.depth, tev.writes);
++    }
++    row = {};
++  }
++  sSurveyFrames = sSurveySkipped = sSurveyUnbound = sSurveyOverflow = 0;
++  start = now;
++}
++#endif
++
+ gfx::PipelinePtr create_pipeline(const PipelineConfig& config) {
+-  return build_pipeline(config, cached_program(config.shaderConfig));
++  auto pipeline = build_pipeline(config, cached_program(config.shaderConfig));
++#ifdef TWW_GXM_TEV_SURVEY
++  if (pipeline)
++    pipeline->tevSurvey = describe_tev(config);
++#endif
++  return pipeline;
+ }
+
+ void clear_shader_module_cache() {
+@@ -54,6 +170,11 @@ extern "C" uint32_t aurora_vita_native_room_take_shader_fallbacks() {
+
+ void render(const DrawData& data, DrawEncodeState& state, bool requireReadyPipeline,
+             const gfx::Range* uniformRangeOverride) {
++#ifdef TWW_GXM_TEV_SURVEY
++  const bool survey = state.survey && data.indexCount && data.instanceCount &&
++                      aurora::native_frame_drawing_allowed();
++  const auto previousPipeline = state.currentPipeline;
++#endif
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+   const bool nativeRoom = data.nativeRoomPipeline &&
+                          gfx::bind_pipeline(data.nativeRoomPipeline, state.currentPipeline, true);
+@@ -62,6 +183,10 @@ void render(const DrawData& data, DrawEncodeState& state, bool requireReadyPipel
+   if (!nativeRoom && !gfx::bind_pipeline(data.pipeline, state.currentPipeline, requireReadyPipeline)) {
+ #else
+   if (!gfx::bind_pipeline(data.pipeline, state.currentPipeline, requireReadyPipeline)) {
++#endif
++#ifdef TWW_GXM_TEV_SURVEY
++    if (survey)
++      ++sSurveyUnbound;
+ #endif
+     return;
+   }
+@@ -108,6 +233,11 @@ void render(const DrawData& data, DrawEncodeState& state, bool requireReadyPipel
+   gl::draw_indexed(data.indexCount, data.idxRange.offset, data.instanceCount);
+ #endif
+
++#ifdef TWW_GXM_TEV_SURVEY
++  if (survey)
++    count_tev_draw(data, state.currentPipeline, state.currentPipeline != previousPipeline);
++#endif
++
+   if (gfx::port_capture::enabled()) {
+     const auto* pipeline = gfx::find_pipeline_object(data.pipeline);
+     const auto& program = *pipeline->program;
+diff --git a/aurora-main/lib/gx/pipeline.hpp b/aurora-main/lib/gx/pipeline.hpp
+index 0d47dd9..26e6815 100644
+--- a/aurora-main/lib/gx/pipeline.hpp
++++ b/aurora-main/lib/gx/pipeline.hpp
+@@ -83,8 +83,15 @@ void clear_shader_module_cache();
+ struct DrawEncodeState {
+   gfx::PipelineRef currentPipeline = UINTPTR_MAX;
+   const gfx::TextureBindGroup* boundTextureBindGroup = nullptr;
++#ifdef TWW_GXM_TEV_SURVEY
++  bool survey = false;
++#endif
+ };
+
++#ifdef TWW_GXM_TEV_SURVEY
++void finish_tev_survey_frame(bool skipped);
++#endif
++
+ // Render thread.
+ void render(const DrawData& data, DrawEncodeState& state, bool requireReadyPipeline,
+             const gfx::Range* uniformRangeOverride = nullptr);
+diff --git a/aurora-main/lib/gxm/runtime_shader.cpp b/aurora-main/lib/gxm/runtime_shader.cpp
+index b16a528..4c14abc 100644
+--- a/aurora-main/lib/gxm/runtime_shader.cpp
++++ b/aurora-main/lib/gxm/runtime_shader.cpp
+@@ -449,9 +449,15 @@ void compile(Key key, const Prepared& p, const std::string& origin, Binary& cand
+                                                        fastMath, SHARK_DISABLE, SHARK_ENABLE);
+     if (compilerError[0] != '\0')
+       ShaderLog.report(LOG_ERROR, "Cg compiler error: {}", compilerError);
++    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
++        std::chrono::steady_clock::now() - begin).count();
++#ifdef TWW_GXM_TEV_SURVEY
++    ShaderLog.info("Compiler returned {} {} ok={} bytes={} elapsed_ms={} t_ms={}", shaderId, options,
++                   result != nullptr, compiledSize, elapsed, sceKernelGetSystemTimeWide() / 1000);
++#else
+     ShaderLog.info("Compiler returned {} {} ok={} bytes={} elapsed_ms={}", shaderId, options,
+-                   result != nullptr, compiledSize,
+-                   std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count());
++                   result != nullptr, compiledSize, elapsed);
++#endif
+     return result;
+   };
+   // GX vertex programs fault the Vita compiler at O3 ("fatal internal error",

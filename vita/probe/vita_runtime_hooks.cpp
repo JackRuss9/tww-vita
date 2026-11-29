@@ -4,6 +4,8 @@
 #include "pc/pc_controls.h"
 #include "pc_internal.h"
 
+#include "d/d_com_inf_game.h"
+
 #include <dolphin/mtx.h>
 #include <dolphin/os.h>
 #include <dolphin/si.h>
@@ -65,9 +67,25 @@ extern "C" void pc_opening_scene_called()
         pc_milestone("vita-opening-scene-requested");
     }
 }
+// Also follows room changes within a stage, such as sailing between islands.
+extern "C" void pc_tev_survey_location()
+{
+    static char previous_stage[9]{};
+    static int previous_room = -2;
+    const char *stage = dComIfGp_getStartStageName();
+    const int room = dComIfGp_roomControl_getStayNo();
+    if (room == previous_room && std::strncmp(previous_stage, stage, 8) == 0)
+        return;
+    std::snprintf(previous_stage, sizeof(previous_stage), "%.8s", stage);
+    previous_room = room;
+    pc::writef(2, "tev-location stage=%.8s room=%d t_ms=%llu\n", previous_stage, room,
+               static_cast<unsigned long long>(sceKernelGetSystemTimeWide() / 1000));
+}
+
 extern "C" void pc_stage_created(const char *stage, int room, int files, int dzs)
 {
-    pc::writef(2, "stage %.8s room=%d files=%d dzs=%d\n", stage, room, files, dzs);
+    pc::writef(2, "stage %.8s room=%d files=%d dzs=%d t_ms=%llu\n", stage, room, files, dzs,
+               static_cast<unsigned long long>(sceKernelGetSystemTimeWide() / 1000));
     pc_milestone("vita-stage-created");
 }
 
@@ -97,7 +115,8 @@ extern "C" void pc_name_scene_drawn(int main_proc, int card_proc, int draw_proc)
 
 extern "C" void pc_play_stage_started(const char *stage, int room, int point, int layer)
 {
-    pc::writef(2, "play stage %.8s room=%d point=%d layer=%d\n", stage, room, point, layer);
+    pc::writef(2, "play stage %.8s room=%d point=%d layer=%d t_ms=%llu\n", stage, room, point, layer,
+               static_cast<unsigned long long>(sceKernelGetSystemTimeWide() / 1000));
     pc_milestone("vita-play-stage-started");
 }
 

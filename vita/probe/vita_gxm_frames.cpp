@@ -220,10 +220,13 @@ extern "C" unsigned aurora_vita_fifo_forced();
 extern "C" unsigned int _newlib_heap_size_user;
 extern "C" void tww_vita_prof_report(int fd, unsigned int frames, void (*log)(int, const char *, ...));
 
+extern "C" void pc_tev_survey_location();
+
 extern "C" void pc_frame_end()
 {
     g_framesEnded.fetch_add(1);
     start_watchdog();
+    pc_tev_survey_location();
     aurora::VitaHostAllocScope host_alloc;
     if (!first_frame_submitted)
         pc_milestone("vita-first-frame-submit-begin");

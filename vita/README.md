@@ -116,8 +116,8 @@ SceShaccCgExt and taiHEN stubs. Use a VitaSDK with GNU ld support for
 ```sh
 git -C "$SW" apply "$PWD/vita/patches/switchwaker-vita-gcc.patch" "$PWD/vita/patches/switchwaker-vita-gx-ownership.patch" "$PWD/vita/patches/switchwaker-vita-title-log.patch" "$PWD/vita/patches/switchwaker-vita-first-painter.patch" "$PWD/vita/patches/switchwaker-vita-frame-tail.patch" "$PWD/vita/patches/switchwaker-vita-muted-opening.patch" "$PWD/vita/patches/switchwaker-vita-muted-waves.patch" "$PWD/vita/patches/switchwaker-vita-muted-listener.patch" "$PWD/vita/patches/switchwaker-vita-muted-ambience.patch" "$PWD/vita/patches/switchwaker-vita-muted-playback.patch" "$PWD/vita/patches/switchwaker-vita-muted-animation.patch" "$PWD/vita/patches/switchwaker-vita-title-sparkle.patch" "$PWD/vita/patches/switchwaker-vita-name-heap-trace.patch" "$PWD/vita/patches/switchwaker-vita-card-commit.patch" "$PWD/vita/patches/switchwaker-vita-card-poll.patch" "$PWD/vita/patches/switchwaker-vita-minimap-alpha.patch" "$PWD/vita/patches/switchwaker-vita-fast-grass.patch" "$PWD/vita/patches/switchwaker-vita-gx-sync.patch" "$PWD/vita/patches/switchwaker-vita-audio-option.patch" "$PWD/vita/patches/switchwaker-vita-title-sparkle-option.patch" "$PWD/vita/patches/switchwaker-vita-icon-draw-trace.patch" "$PWD/vita/patches/switchwaker-vita-draw-distance.patch" "$PWD/vita/patches/switchwaker-vita-cpu-profile.patch" "$PWD/vita/patches/switchwaker-vita-frame-heap.patch" "$PWD/vita/patches/switchwaker-vita-real-shadows.patch" "$PWD/vita/patches/switchwaker-vita-resident-room-arrays.patch" "$PWD/vita/patches/switchwaker-vita-prepared-room-shapes.patch" "$PWD/vita/patches/switchwaker-vita-prepared-shapes-windfall.patch" "$PWD/vita/patches/switchwaker-vita-limit-real-shadows.patch" "$PWD/vita/patches/switchwaker-vita-prepared-model-materials.patch" "$PWD/vita/patches/switchwaker-vita-material-coverage.patch" "$PWD/vita/patches/switchwaker-vita-windfall-direct.patch" "$PWD/vita/patches/switchwaker-vita-windfall-combined.patch" "$PWD/vita/patches/switchwaker-vita-world-geometry.patch"
 git -C "$AURORA" apply "$PWD/vita/patches/aurora-vita-dvd.patch"
-git -C "$GXM/.." apply "$PWD/vita/patches/mh3-aurora-vita-gxm.patch" "$PWD/vita/patches/mh3-aurora-public-gx.patch" "$PWD/vita/patches/mh3-aurora-public-gx-headers.patch" "$PWD/vita/patches/mh3-aurora-vita-fatal-log.patch" "$PWD/vita/patches/mh3-aurora-vita-recorded-gx.patch" "$PWD/vita/patches/mh3-aurora-vita-packed-shader-fetch.patch" "$PWD/vita/patches/mh3-aurora-vita-host-alloc.patch" "$PWD/vita/patches/mh3-aurora-vita-present-probe.patch" "$PWD/vita/patches/mh3-aurora-vita-present-efb.patch" "$PWD/vita/patches/mh3-aurora-vita-title-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-copy-host-alloc.patch" "$PWD/vita/patches/mh3-aurora-vita-outset-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-fractional-dst-alpha.patch" "$PWD/vita/patches/mh3-aurora-vita-fps-and-swim-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-palette-and-efb.patch" "$PWD/vita/patches/mh3-aurora-vita-toon-float-tev-and-scale.patch" "$PWD/vita/patches/mh3-aurora-vita-settings-menu.patch" "$PWD/vita/patches/mh3-aurora-vita-safe-vertex-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-param-cache-and-icon-trace.patch" "$PWD/vita/patches/mh3-aurora-vita-icon-palette-trace.patch" "$PWD/vita/patches/mh3-aurora-vita-gx-thread.patch" "$PWD/vita/patches/mh3-aurora-vita-resident-room-arrays.patch" "$PWD/vita/patches/mh3-aurora-vita-material-bindings.patch" "$PWD/vita/patches/mh3-aurora-vita-static-texture-reuse.patch" "$PWD/vita/patches/mh3-aurora-vita-async-depth-peek.patch" "$PWD/vita/patches/mh3-aurora-vita-prepared-room-shapes.patch" "$PWD/vita/patches/mh3-aurora-vita-room-shape-cdram.patch" "$PWD/vita/patches/mh3-aurora-vita-extra-draw-buffer.patch" "$PWD/vita/patches/mh3-aurora-vita-early-draw-buffer-return.patch" "$PWD/vita/patches/mh3-aurora-vita-prepared-model-materials.patch" "$PWD/vita/patches/mh3-aurora-vita-material-coverage.patch" "$PWD/vita/patches/mh3-aurora-vita-windfall-direct.patch" "$PWD/vita/patches/mh3-aurora-vita-windfall-combined.patch" "$PWD/vita/patches/mh3-aurora-vita-efb-copy-pairs.patch" "$PWD/vita/patches/mh3-aurora-vita-world-geometry.patch"
-cmake -S "$GXM" -B build-vita-gxm -G Ninja -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-fno-short-enums -DCMAKE_CXX_FLAGS=-fno-short-enums -DBUILD_SHARED_LIBS=OFF -DFT_DISABLE_BZIP2=ON -DAURORA_ENABLE_CARD=OFF -DAURORA_ENABLE_DVD=OFF -DAURORA_SDL3_PROVIDER=vendor -DAURORA_SDL3_LINKAGE=static -DTWW_GXM_RUNTIME_SHADERS=ON -DTWW_VITASHARK_PREFIX="$SHARK"
+git -C "$GXM/.." apply "$PWD/vita/patches/mh3-aurora-vita-gxm.patch" "$PWD/vita/patches/mh3-aurora-public-gx.patch" "$PWD/vita/patches/mh3-aurora-public-gx-headers.patch" "$PWD/vita/patches/mh3-aurora-vita-fatal-log.patch" "$PWD/vita/patches/mh3-aurora-vita-recorded-gx.patch" "$PWD/vita/patches/mh3-aurora-vita-packed-shader-fetch.patch" "$PWD/vita/patches/mh3-aurora-vita-host-alloc.patch" "$PWD/vita/patches/mh3-aurora-vita-present-probe.patch" "$PWD/vita/patches/mh3-aurora-vita-present-efb.patch" "$PWD/vita/patches/mh3-aurora-vita-title-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-copy-host-alloc.patch" "$PWD/vita/patches/mh3-aurora-vita-outset-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-fractional-dst-alpha.patch" "$PWD/vita/patches/mh3-aurora-vita-fps-and-swim-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-palette-and-efb.patch" "$PWD/vita/patches/mh3-aurora-vita-toon-float-tev-and-scale.patch" "$PWD/vita/patches/mh3-aurora-vita-settings-menu.patch" "$PWD/vita/patches/mh3-aurora-vita-safe-vertex-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-param-cache-and-icon-trace.patch" "$PWD/vita/patches/mh3-aurora-vita-icon-palette-trace.patch" "$PWD/vita/patches/mh3-aurora-vita-gx-thread.patch" "$PWD/vita/patches/mh3-aurora-vita-resident-room-arrays.patch" "$PWD/vita/patches/mh3-aurora-vita-material-bindings.patch" "$PWD/vita/patches/mh3-aurora-vita-static-texture-reuse.patch" "$PWD/vita/patches/mh3-aurora-vita-async-depth-peek.patch" "$PWD/vita/patches/mh3-aurora-vita-prepared-room-shapes.patch" "$PWD/vita/patches/mh3-aurora-vita-room-shape-cdram.patch" "$PWD/vita/patches/mh3-aurora-vita-extra-draw-buffer.patch" "$PWD/vita/patches/mh3-aurora-vita-early-draw-buffer-return.patch" "$PWD/vita/patches/mh3-aurora-vita-prepared-model-materials.patch" "$PWD/vita/patches/mh3-aurora-vita-material-coverage.patch" "$PWD/vita/patches/mh3-aurora-vita-windfall-direct.patch" "$PWD/vita/patches/mh3-aurora-vita-windfall-combined.patch" "$PWD/vita/patches/mh3-aurora-vita-efb-copy-pairs.patch" "$PWD/vita/patches/mh3-aurora-vita-world-geometry.patch" "$PWD/vita/patches/mh3-aurora-vita-tev-survey.patch"
+cmake -S "$GXM" -B build-vita-gxm -G Ninja -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-fno-short-enums -DCMAKE_CXX_FLAGS=-fno-short-enums -DBUILD_SHARED_LIBS=OFF -DFT_DISABLE_BZIP2=ON -DAURORA_ENABLE_CARD=OFF -DAURORA_ENABLE_DVD=OFF -DAURORA_SDL3_PROVIDER=vendor -DAURORA_SDL3_LINKAGE=static -DTWW_GXM_RUNTIME_SHADERS=ON -DTWW_GXM_TEV_SURVEY=ON -DTWW_VITASHARK_PREFIX="$SHARK"
 cmake --build build-vita-gxm --target aurora_gx aurora_gd aurora_os aurora_mtx aurora_vi aurora_ms
 bash "$SW/native/tools/fetch_recompcore.sh"
 cmake -S vita/probe -B build-vita-game -G Ninja -DCMAKE_BUILD_TYPE=Release -DTWW_SWITCHWAKER_DIR="$SW" -DTWW_AURORA_DIR="$AURORA" -DTWW_SWITCHWAKER_ASSETS="$STUBS" -DTWW_BUILD_GAME_OBJECTS=ON -DTWW_BUILD_RUNTIME_DVD=ON -DTWW_GXM_AURORA_DIR="$GXM" -DTWW_GXM_BUILD_DIR="$PWD/build-vita-gxm" -DTWW_VITASHARK_PREFIX="$SHARK" -DTWW_SDL_INCLUDE_DIR="<SDL3 include directory>" -DTWW_FMT_INCLUDE_DIR="<fmt include directory>" -DTWW_ZLIB_INCLUDE_DIR="<zlib source directory>;<zlib build directory>"
@@ -1463,3 +1463,50 @@ models registered, groups packed at load, groups rejected at load, actual
 WORLD GXM submissions and pool usage in the `vita-world-geometry` line.
 Compare coverage, FPS and loading or visual regressions. Hardware
 validation is pending.
+
+
+### 02.21: shader usage survey
+
+This build retains the 02.20 rendering paths and graphics defaults. The
+renderer option `TWW_GXM_TEV_SURVEY` enables the survey for this VPK.
+It leaves the existing shader cache, compiler and GXM DIRECT setting in
+use. Regular builds can configure the renderer with the option off.
+
+In `ux0:data/tww/boot.log`, `tww-tev: window` covers approximately
+10 seconds on the rendering clock. `frames` includes skipped base
+frames. `skipped` counts frames whose recorded draws were skipped.
+The `use` rows count replayed GX draw packets that passed the frame
+gate and bound a pipeline, after GX batching. They exclude interpolated
+replays, copies, clears and presentation blits. `binds` counts pipeline
+binds, including the first in each pass. `indices` is the
+submitted index count multiplied by the instance count. `unbound`
+counts eligible packets with no available pipeline. `overflow` counts
+samples the bounded table could not store.
+
+Each row includes these fields.
+
+| Field | Meaning |
+| --- | --- |
+| `family` | Hash of the active GX TEV stages, their selected swap tables and the active indirect stages. This is a structural grouping for the Vita survey. The Cg sources can reveal additional equivalences. |
+| `vs`, `fs` | Actual vertex and fragment program hashes. Match them to the cache names ending in `_v.cg` and `_f.cg`. |
+| `route` | 0 ordinary GX, 1 GX fallback after attempting to bind a direct pipeline, 2 direct Windfall background, 3 direct Windfall object, 4 direct WORLD. |
+| `tev`, `ind`, `tex`, `uv` | Stage counts and the bit masks of sampled texture and texture-coordinate slots. |
+| `alpha`, `fog`, `ztex` | Packed GX alpha test (references in bits 0–15, compares in 16–21, operation in 22–23), fog enum and GX shader depth texture state. |
+| `blend`, `depth`, `writes` | GX blend mode, source, destination and logic operation, packed depth test (function shifted left by one plus enable), and depth, alpha and color write bits (2, 1 and 0). |
+
+`tev-location` marks stage and current room changes using the same
+monotonic clock. A window can straddle a transition. Existing compiler
+messages include shader ID, result and elapsed milliseconds. The time
+stamp on compiler results lets the analysis identify windows with cold
+compilation alongside steady-state use. Draw and index totals measure
+use frequency. The survey adds logging overhead and cannot establish
+an FPS gain or which program consumes the most GPU time.
+
+Keep the shader cache and normal graphics settings. Play through a few
+different scenes in a single run. Useful coverage includes a town and
+interior, open sea, and combat with particles, with at least 30 seconds
+in each. Open and close the map or pause menu during the run. Keep the
+game running for a final 10 seconds so the last full window is written.
+Copy `boot.log` before the next launch. Existing Cg captures can be
+reused. Newly encountered program hashes can be matched to the files
+the runtime stores in `ux0:data/tww/shaders`.
