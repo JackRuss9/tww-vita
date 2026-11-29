@@ -42,6 +42,7 @@ y los [ensayos 01.75–01.99](README.md#0175) de shaders, CPU, GPU, EFB y PGO.
 | 02.12 | Dibujo GXM directo de fondos opacos compatibles en Windfall | 16,00 frente a 15,18 FPS y 13,93 frente a 13,43 FPS (ON frente a OFF final). 28 y 27 dibujos nativos por fotograma, respectivamente. | `boot(20261129-092143).log` |
 | 02.13 | Ampliación de GXM directo en Windfall | El VPK salió sin memoria ampliada y falló al reservar los 128 MiB de MEM1. | `boot(20261129-113941).log` |
 | 02.14 | Memoria ampliada restaurada. BACKGROUNDS frente a COMBINED, Windfall al 100 % | MEM1 se reservó correctamente. COMBINED pasó de 27 a 34 dibujos directos por fotograma. El hilo GX se mantuvo en unos 91 ms y no se observó mejora de FPS. | `boot(20261129-115251).log` |
+| 02.19 | Agrupar copias EFB, Windfall al 100 % | 13,71 FPS con OFF y 13,82 con ON en ventanas comparables. Ningún par llegó a agruparse. | `boot(20261129-123047).log` |
 
 ## 02.10 en detalle
 
@@ -128,6 +129,44 @@ por GX fueron 12 y 17 por fotograma, respectivamente, todas por el modo
 de mezcla. El retorno por shaders pendientes fue cero en ambos tramos.
 El resultado valida la cobertura adicional, con el tiempo del hilo GX
 prácticamente igual.
+
+## 02.19 en detalle
+
+Windfall, 100 %, sombras FULL, GX THREAD FULL, CORE LAYOUT MH3 y
+WINDFALL GXM DIRECT en COMBINED. Las ventanas completas comparables
+registraron 14 escenas GXM, cinco copias de textura y 33 dibujos nativos
+por fotograma. Se excluyó la ventana que contiene la activación del
+interruptor. Tras el retorno a OFF, la carga bajó a 12 escenas y cuatro
+copias y corresponde a otro tramo.
+
+| Modo | Ventanas | Presentados | Tiempo | FPS | Hilo GX | Pares agrupados |
+|---|---:|---:|---:|---:|---:|---:|
+| OFF inicial | 3 | 412 | 30,042 s | 13,71 | 71,5 ms | 0 |
+| ON | 4 | 554 | 40,101 s | 13,82 | 71,2 ms | 0 |
+
+El ensayo verificó el interruptor. El contador a cero indica que en
+esas ventanas no se ejecutó la ruta de agrupación.
+
+## Próxima prueba de cobertura del render
+
+Completar la preparación de una clase de geometría en el juego entero
+permite evaluar un salto mayor que ampliar una sola escena. El primer
+alcance son los modelos J3D opacos rígidos, incluidos fondos de sala y
+objetos del escenario. La preparación debe estar ligada a la vida de
+sus recursos. Cada grupo de dibujo compatible debe disponer de
+vértices nativos e índices residentes y rendir por GXM en el orden
+original. La prueba conserva iluminación, matrices y materiales
+dinámicos. Las listas incompatibles conservan la ruta GX y registran
+su motivo de exclusión.
+
+La prueba cubre el punto 1 para esa clase de modelos y amplía el punto 3
+a distintas zonas. La preparación de materiales del punto 2 sigue siendo
+una fase aparte. Para medir esta versión usar la misma base de render
+con la ruta experimental activa o desactivada. Repetir recorridos
+equivalentes en Outset, Windfall, Dragon Roost y un interior, con shaders
+calientes, resolución al 100 %, distancia y hierba al 100 % y sombras
+FULL. Comparar FPS presentados, tiempos por fotograma, cobertura real
+de dibujos, memoria residente y fallos visuales durante las transiciones.
 
 Para registrar una prueba nueva, apunta la versión, escena, configuración
 fija, ventanas comparadas, cobertura, resultado visual y log de origen.
