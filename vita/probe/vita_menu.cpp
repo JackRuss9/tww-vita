@@ -58,20 +58,21 @@ void writef(int, const char* format, ...);
 
 namespace {
 constexpr char kFile[] = "ux0:data/tww/settings.txt";
-constexpr char kDefaultsTag[] = "# perf_defaults=2\n";
+constexpr char kDefaultsTag[] = "# perf_defaults=3\n";
 constexpr char kPerformanceDefaultsTag[] = "# perf_defaults=1\n";
+constexpr char kFidelityDefaultsTag[] = "# perf_defaults=2\n";
 
 volatile int g_showFps = 1;
 volatile int g_resolution = 100; // percent of the GX frame in each dimension (live); 0: AUTO
 volatile int g_autoPercent = 100; // AUTO's current choice
-volatile int g_floatTev = 0;     // read at start-up
+volatile int g_floatTev = 1;     // read at start-up
 volatile int g_audio = 1;        // read at start-up
 volatile int g_titleSparkle = 1; // live
 volatile int g_skipIntro = 0;    // read at start-up: 1 skips the legend and the prologue
 volatile int g_shaderTest = 0;   // read at start-up, diagnostic: 1 flat grey shading, 2 no alpha test, 3 no texture reads, 4 no fog, 5 fog without range adjust, 6 fog without position reads
 volatile int g_gpuTiming = 0;    // live diagnostic: GPU time of each scene (slow)
-volatile int g_fog = 0;          // read at start-up: 0 FULL, 1 FAST (no range adjustment), 2 OFF
-volatile int g_fastTex = 0;      // read at start-up: float texture coordinates and fog; 1 PIXEL, 2 VERTEX (slow vertex recompiles)
+volatile int g_fog = 1;          // read at start-up: 0 FULL, 1 FAST (no range adjustment), 2 OFF
+volatile int g_fastTex = 1;      // read at start-up: float texture coordinates and fog; 1 PIXEL, 2 VERTEX (slow vertex recompiles)
 volatile int g_cmprBc1 = 0;      // read at start-up: CMPR textures stay compressed (UBC1) when enabled
 volatile int g_aspect = 1;       // read at start-up: 0 4:3, 1 16:9
 volatile int g_asyncShaders = 1; // live: 1 new shaders compile in the background
@@ -118,6 +119,7 @@ struct Item {
     int def;
     int legacyDefault = -1;
     int performanceDefault = -1;
+    int fidelityDefault = -1;
 };
 const int kOnOff[] = {1, 0};
 const int kShadowModes[] = {1, 2, 0};
@@ -131,10 +133,10 @@ const int kBatch[] = {0, 16, 64};
 const Item kItems[] = {
     {"show_fps", "SHOW FPS", &g_showFps, kOnOff, 2, ON_OFF, 1},
     {"resolution", "RESOLUTION", &g_resolution, kScales, 7, PERCENT, 100, 0, 0},
-    {"float_tev", "FAST COLOUR MIXING (NEXT START)", &g_floatTev, kOnOff, 2, ON_OFF, 0, 1, 1},
+    {"float_tev", "FAST COLOUR MIXING (NEXT START)", &g_floatTev, kOnOff, 2, ON_OFF, 1, -1, -1, 0},
     {"audio", "AUDIO (NEXT START)", &g_audio, kOnOff, 2, ON_OFF, 1},
-    {"fog", "FOG (NEXT START)", &g_fog, kGxThread, 3, FOG_MODE, 0, 1, 1},
-    {"fast_tex", "FAST TEXCOORDS (NEXT START)", &g_fastTex, kGxThread, 3, FAST_TEX, 0, 1, 1},
+    {"fog", "FOG (NEXT START)", &g_fog, kGxThread, 3, FOG_MODE, 1, -1, -1, 0},
+    {"fast_tex", "FAST TEXCOORDS (NEXT START)", &g_fastTex, kGxThread, 3, FAST_TEX, 1, -1, -1, 0},
     {"shader_test", "SHADER TEST (NEXT START)", &g_shaderTest, kShaderTests, 7, SHADER_TEST, 0},
     {"gpu_timing", "GPU TIMING (SLOW, LOG)", &g_gpuTiming, kOnOff, 2, ON_OFF, 0},
     {"cmpr_bc1", "CMPR AS DXT1 (NEXT START)", &g_cmprBc1, kOnOff, 2, ON_OFF, 0, 1, 1},
@@ -403,8 +405,15 @@ extern "C" void tww_vita_settings_load()
         // Older versions saved every row, including untouched defaults.
         const bool performanceProfile =
             std::strncmp(text, kPerformanceDefaultsTag, sizeof kPerformanceDefaultsTag - 1) == 0;
-        const bool legacy = !performanceProfile &&
-            std::strncmp(text, kDefaultsTag, sizeof kDefaultsTag - 1) != 0;
+        const bool fidelityProfile =
+            std::strncmp(text, kFidelityDefaultsTag, sizeof kFidelityDefaultsTag - 1) == 0;
+        int Item::*previousDefault = &Item::legacyDefault;
+        if (performanceProfile)
+            previousDefault = &Item::performanceDefault;
+        else if (fidelityProfile)
+            previousDefault = &Item::fidelityDefault;
+        else if (std::strncmp(text, kDefaultsTag, sizeof kDefaultsTag - 1) == 0)
+            previousDefault = nullptr;
         for (char* line = text; line && *line;) {
             char* next = std::strchr(line, '\n');
             if (next)
@@ -416,7 +425,7 @@ extern "C" void tww_vita_settings_load()
                 int value = 0;
                 if (std::sscanf(line + n + 1, "%d", &value) != 1)
                     continue;
-                const int oldDefault = performanceProfile ? it.performanceDefault : legacy ? it.legacyDefault : -1;
+                const int oldDefault = previousDefault ? it.*previousDefault : -1;
                 if (oldDefault >= 0 && value == oldDefault)
                     value = it.def;
                 if (it.shown == PERCENT)  // 0 (AUTO) or any percent from a hand-edited file

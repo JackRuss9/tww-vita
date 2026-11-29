@@ -1403,3 +1403,12 @@ adjustment with cheaper shader instructions. The 01.78 trial scoped
 that cost by disabling the adjustment. A replacement should keep the
 adjustment and be compared against the full path for both its output
 and its frame time.
+
+### 02.17: restore the fast shader defaults
+
+FAST COLOUR MIXING defaults to ON, FOG to FAST and FAST TEXCOORDS to
+PIXEL. The player reported much better fluidity and no visible advantage
+from the 02.16 values for these three options. The profile still defaults
+to 100% resolution, draw distance and grass density, and FULL real
+shadows. The 02.16 defaults for those three shader options migrate once
+on upgrade. Other saved choices carry over.
