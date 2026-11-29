@@ -211,6 +211,7 @@ static void start_watchdog()
 extern "C" void aurora_vita_scene_totals(unsigned long long *scenes, unsigned long long *pixels,
                                          unsigned long long *depthPasses);
 extern "C" unsigned long long aurora_vita_tex_copies();
+extern "C" void aurora_vita_efb_copy_pair_stats(uint32_t* mode, uint32_t* pairs);
 extern "C" void aurora_vita_log_waits(unsigned frames);
 extern "C" void aurora_vita_log_gpu_scenes();
 extern "C" unsigned aurora_vita_fifo_capacity();
@@ -296,6 +297,9 @@ extern "C" void pc_frame_end()
                   unsigned(material_coverage[0]), unsigned(material_coverage[1]), unsigned(material_coverage[2]),
                   unsigned(material_coverage[3]), unsigned(material_coverage[4]), unsigned(material_coverage[5]),
                   unsigned(material_coverage[6]));
+        uint32_t copy_pair_mode, copy_pairs;
+        aurora_vita_efb_copy_pair_stats(&copy_pair_mode, &copy_pairs);
+        probe_log(boot_log, "vita-efb-copy-pairs mode=%u recorded=%u\n", unsigned(copy_pair_mode), unsigned(copy_pairs));
         uint32_t native_room[13];
         aurora_vita_native_room_stats(native_room);
         const auto state_gx = native_room[8] + native_room[9] + native_room[10] + native_room[11] + native_room[12];

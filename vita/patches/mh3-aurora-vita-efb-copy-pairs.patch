@@ -1,0 +1,248 @@
+diff --git a/aurora-main/lib/gfx/common.cpp b/aurora-main/lib/gfx/common.cpp
+index 1bc215b..b6a33c7 100644
+--- a/aurora-main/lib/gfx/common.cpp
++++ b/aurora-main/lib/gfx/common.cpp
+@@ -221,18 +221,28 @@ uint32_t g_drawCallCount = 0;
+ uint32_t g_mergedDrawCallCount = 0;
+ 
+ using CommandList = std::vector<Command>;
++struct PassResolve {
++  TextureHandle target;
++  GXTexFmt format = GX_TF_RGBA8;
++  Range uniformRange;
++  bool forceOpaqueAlpha = false;
++  bool needsConversion = false;
++  bool linearSampling = false;
++};
++
+ struct RenderPass {
+   gl::TexturePtr color;
+   gl::TexturePtr depth;
+   Extent targetSize;
+   uint32_t msaaSamples = 1;
+ 
+-  TextureHandle resolveTarget;
+-  GXTexFmt resolveFormat = GX_TF_RGBA8;
+-  ClipRect resolveRect;
+-  Vec4<float> resolveSourceRect;
+-  Range resolveUniformRange;
+-  std::array<u32, 3> resolveCopyFilterCoefficients{0, 64, 0};
++  PassResolve resolve;
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  PassResolve pairedResolve;
++  ClipRect depthCopyRect{};
++  Vec4<float> depthCopySource{};
++  bool followsPairableDepthCopy = false;
++#endif
+   Vec4<float> clearColorValue{0.f, 0.f, 0.f, 0.f};
+ 
+   // 1.f is the forward-Z "farthest" clear value; under UseReversedZ farthest is 0.f instead (see
+@@ -248,18 +258,26 @@ struct RenderPass {
+   // The resolve destination outlives the frame with no re-issue path (one-shot
+   // bake), so this pass may not drop draws even in skip-unready-pipelines mode.
+   bool requireReadyPipelines = false;
+-  bool resolveHalfScale = false;
+-  bool resolveCopyFilterActive = false;
+-  bool resolveForceOpaqueAlpha = false;
+-  bool resolveNeedsConversion = false;
+-  bool resolveNeedsShaderSampling = false;
+-  bool resolveLinearSampling = false;
+   std::vector<tex_palette_conv::ConvRequest> paletteConvs;
+ };
+ 
+ static std::vector<RenderPass> g_renderPasses;
+ static u32 g_currentRenderPass = UINT32_MAX;
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++static std::atomic<bool> g_pairEfbCopies{false};
++static std::atomic<u32> g_pairedEfbCopies{};
++
++extern "C" void aurora_vita_set_efb_copy_pairs(int enabled) {
++  g_pairEfbCopies.store(enabled != 0, std::memory_order_relaxed);
++}
++
++extern "C" void aurora_vita_efb_copy_pair_stats(u32* mode, u32* pairs) {
++  *mode = g_pairEfbCopies.load(std::memory_order_relaxed);
++  *pairs = g_pairedEfbCopies.exchange(0, std::memory_order_relaxed);
++}
++#endif
++
+ // Recycle command storage: discarding passes used to free their command lists too, so each frame
+ // rebuilt hundreds of KB from zero capacity. The passes themselves are cheap to recreate.
+ using CommandListPool = std::vector<CommandList>;
+@@ -629,19 +647,9 @@ void resolve_pass(TextureHandle texture, ClipRect rect, bool clearColor, bool cl
+     sourceRect = {srcLeft, srcTop, std::max(srcRight - srcLeft, 1.0f), std::max(srcBottom - srcTop, 1.0f)};
+   }
+ 
+-  prevPass.resolveTarget = std::move(texture);
+-  prevPass.requireReadyPipelines |= persistentCopy;
+-  prevPass.resolveRect = rect;
+-  prevPass.resolveSourceRect = sourceRect;
+-  prevPass.resolveFormat = resolveFormat;
+-  prevPass.resolveHalfScale = halfScale;
+-  prevPass.resolveForceOpaqueAlpha = forceOpaqueAlpha;
+-  prevPass.resolveCopyFilterCoefficients = copyFilterCoefficients != nullptr ? *copyFilterCoefficients : std::array<u32, 3>{0, 64, 0};
+-  prevPass.resolveCopyFilterActive = prevPass.resolveCopyFilterCoefficients[0] != 0 || prevPass.resolveCopyFilterCoefficients[1] != 64 || prevPass.resolveCopyFilterCoefficients[2] != 0;
+-  const auto samplingPlan = make_resolve_sampling_plan(prevPass.resolveTarget, resolveFormat, rect, sourceRect, halfScale, prevPass.resolveCopyFilterActive, forceOpaqueAlpha);
+-  prevPass.resolveNeedsConversion = samplingPlan.needsConversion;
+-  prevPass.resolveNeedsShaderSampling = samplingPlan.needsShaderSampling;
+-  prevPass.resolveLinearSampling = samplingPlan.usesLinearSampling;
++  const auto filter = copyFilterCoefficients != nullptr ? *copyFilterCoefficients : std::array<u32, 3>{0, 64, 0};
++  const bool filterActive = filter != std::array<u32, 3>{0, 64, 0};
++  const auto samplingPlan = make_resolve_sampling_plan(texture, resolveFormat, rect, sourceRect, halfScale, filterActive, forceOpaqueAlpha);
+ 
+   // The resolve samples this pass's EFB before the following pass clears it.
+   // A source snapshot adds a transfer and CPU wait without changing that order.
+@@ -662,17 +670,50 @@ void resolve_pass(TextureHandle texture, ClipRect rect, bool clearColor, bool cl
+       uniformSourceRect.y() / srcH,
+       uniformSourceRect.z() / srcW,
+       uniformSourceRect.w() / srcH,
+-      static_cast<float>(prevPass.resolveCopyFilterCoefficients[0]),
+-      static_cast<float>(prevPass.resolveCopyFilterCoefficients[1]),
+-      static_cast<float>(prevPass.resolveCopyFilterCoefficients[2]),
+-      prevPass.resolveCopyFilterActive ? 1.0f : 0.0f,
+-      prevPass.resolveForceOpaqueAlpha ? 1.0f : 0.0f,
++      static_cast<float>(filter[0]),
++      static_cast<float>(filter[1]),
++      static_cast<float>(filter[2]),
++      filterActive ? 1.0f : 0.0f,
++      forceOpaqueAlpha ? 1.0f : 0.0f,
+       std::max(copyFilterRowStride, 1.0f),
+       clampTopUv,
+       clampBottomUv,
+   };
+ 
+-  prevPass.resolveUniformRange = push_uniform(resolveUniform);
++  PassResolve resolve{
++      .target = std::move(texture),
++      .format = resolveFormat,
++      .uniformRange = push_uniform(resolveUniform),
++      .forceOpaqueAlpha = forceOpaqueAlpha,
++      .needsConversion = samplingPlan.needsConversion,
++      .linearSampling = samplingPlan.usesLinearSampling,
++  };
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  // Both copies read the same EFB. Keep depth first and retain each copy's own
++  // sampling, format and destination. Any intervening draw or clear breaks the pair.
++  const bool canPair = persistentCopy && halfScale && !clearColor && !clearAlpha && !clearDepth &&
++      !g_inOffscreen && !port_capture::enabled() && g_pairEfbCopies.load(std::memory_order_relaxed);
++  if (canPair && !gx::is_depth_format(resolveFormat) && prevPass.followsPairableDepthCopy &&
++      g_currentRenderPass > 0 && prevPass.depthCopyRect == rect &&
++      prevPass.depthCopySource.x() == sourceRect.x() && prevPass.depthCopySource.y() == sourceRect.y() &&
++      prevPass.depthCopySource.z() == sourceRect.z() && prevPass.depthCopySource.w() == sourceRect.w() &&
++      prevPass.paletteConvs.empty() && std::all_of(prevPass.commands.begin(), prevPass.commands.end(), [](const Command& cmd) {
++        return cmd.type == CommandType::SetViewport || cmd.type == CommandType::SetScissor;
++      })) {
++    auto& depthPass = g_renderPasses[g_currentRenderPass - 1];
++    if (depthPass.color == prevPass.color && depthPass.depth == prevPass.depth &&
++        depthPass.resolve.target && depthPass.resolve.format == GX_TF_Z16 && !depthPass.pairedResolve.target &&
++        depthPass.resolve.target != resolve.target) {
++      depthPass.pairedResolve = std::move(resolve);
++      prevPass.followsPairableDepthCopy = false;
++      g_pairedEfbCopies.fetch_add(1, std::memory_order_relaxed);
++      return;
++    }
++  }
++#endif
++  prevPass.resolve = std::move(resolve);
++  prevPass.requireReadyPipelines |= persistentCopy;
++
+   const bool clearFullTarget = rect.x <= 0 && rect.y <= 0 && rect.width >= static_cast<int32_t>(prevPass.targetSize.width) && rect.height >= static_cast<int32_t>(prevPass.targetSize.height);
+   const bool useAttachmentColorClear = clearFullTarget && clearColor && clearAlpha;
+   const bool useAttachmentDepthClear = clearFullTarget && clearDepth;
+@@ -684,6 +725,11 @@ void resolve_pass(TextureHandle texture, ClipRect rect, bool clearColor, bool cl
+       .depth = prevPass.depth,
+       .targetSize = prevPass.targetSize,
+       .msaaSamples = msaaSamples,
++#ifdef TWW_GXM_RUNTIME_SHADERS
++      .depthCopyRect = rect,
++      .depthCopySource = sourceRect,
++      .followsPairableDepthCopy = canPair && resolveFormat == GX_TF_Z16,
++#endif
+       .clearColorValue = clearColorValue,
+       .clearDepthValue = clearDepthValue,
+       .clearColor = useAttachmentColorClear,
+@@ -769,7 +815,7 @@ void begin_offscreen(uint32_t width, uint32_t height) {
+   if (!g_inOffscreen) {
+     auto& currentPass = g_renderPasses[g_currentRenderPass];
+ 
+-    if (!currentPass.resolveTarget) {
++    if (!currentPass.resolve.target) {
+       g_suspendedEfbBytes = staging_usage();
+       g_suspendedEfbPass = std::move(currentPass);
+       g_renderPasses.pop_back();
+@@ -1451,6 +1497,23 @@ static const char* render_pass_label(u32 index) noexcept {
+ 
+ static void render_pass_impl(const std::vector<RenderPass>& passes, u32 idx, int32_t interpolatedFrame, DebugFrameData& debugFrame);
+ 
++static void render_resolve(const RenderPass& pass, const PassResolve& resolve) {
++  if (!resolve.target)
++    return;
++  const tex_copy_conv::ConvRequest request{
++      .fmt = resolve.format,
++      .src = gx::is_depth_format(resolve.format) ? pass.depth : pass.color,
++      .uniformRange = resolve.uniformRange,
++      .dst = resolve.target,
++      .sampleFilter = resolve.linearSampling ? tex_copy_conv::SampleFilter::Linear : tex_copy_conv::SampleFilter::Nearest,
++      .forceOpaqueAlpha = resolve.forceOpaqueAlpha,
++  };
++  if (resolve.needsConversion)
++    tex_copy_conv::run(request);
++  else
++    tex_copy_conv::blit(request);
++}
++
+ static void render_impl(std::vector<RenderPass>& renderPasses, int32_t interpolatedFrame, bool finalize, DebugFrameData& debugFrame, const depth_peek::FrameMapping& depthMapping,
+                         bool skipDraws = false) {
+   // Palette conversions and EFB copies depend on sealed frame state, not on the interpolation
+@@ -1474,8 +1537,8 @@ static void render_impl(std::vector<RenderPass>& renderPasses, int32_t interpola
+     const bool hasRenderWork = passInfo.clearColor || passInfo.clearDepth || !passInfo.commands.empty();
+ 
+     if (i == renderPasses.size() - 1) {
+-      ASSERT(!passInfo.resolveTarget, "Final render pass must not have resolve target");
+-    } else if (!(passInfo.resolveTarget && encodeTextureBakes) && !hasRenderWork) {
++      ASSERT(!passInfo.resolve.target, "Final render pass must not have resolve target");
++    } else if (!(passInfo.resolve.target && encodeTextureBakes) && !hasRenderWork) {
+       // Skip only empty intermediate passes: offscreen and scratch passes with resolves still have to
+       // run for later samplers.
+       continue;
+@@ -1508,26 +1571,10 @@ static void render_impl(std::vector<RenderPass>& renderPasses, int32_t interpola
+       depth_peek::encode_frame_snapshot(passInfo.depth, passInfo.targetSize.width, passInfo.targetSize.height, depthMapping);
+     }
+ 
+-    if (passInfo.resolveTarget) {
+-      const bool isDepth = gx::is_depth_format(passInfo.resolveFormat);
+-      gl::TexturePtr resolveSource = isDepth ? passInfo.depth : passInfo.color;
+-      const tex_copy_conv::ConvRequest convReq{
+-          .fmt = passInfo.resolveFormat,
+-          .src = resolveSource,
+-          .uniformRange = passInfo.resolveUniformRange,
+-          .dst = passInfo.resolveTarget,
+-          .sampleFilter = passInfo.resolveLinearSampling ? tex_copy_conv::SampleFilter::Linear : tex_copy_conv::SampleFilter::Nearest,
+-          .forceOpaqueAlpha = passInfo.resolveForceOpaqueAlpha,
+-      };
+-
+-      if (passInfo.resolveNeedsConversion) {
+-        tex_copy_conv::run(convReq);
+-      } else {
+-        // GPU sampling also handles exact copies. Keep display resolution in
+-        // the scene graph rather than synchronizing the CPU with a transfer.
+-        tex_copy_conv::blit(convReq);
+-      }
+-    }
++    render_resolve(passInfo, passInfo.resolve);
++#ifdef TWW_GXM_RUNTIME_SHADERS
++    render_resolve(passInfo, passInfo.pairedResolve);
++#endif
+   }
+ 
+   if (finalize) {
+@@ -1572,7 +1619,7 @@ static void prepare_recorded_passes(SealedFrameData& data, u32 frameIndex) {
+       for (auto& command : pass.commands)
+         if (command.type == CommandType::Draw && command.data.draw.type == ShaderType::GX)
+           command.data.draw.gx.capture.passIndex = passIndex;
+-      port_capture::pass(frameIndex, passIndex, pass.color.get(), pass.depth.get(), pass.resolveTarget ? pass.resolveTarget->texture.get() : nullptr, nullptr, pass.targetSize.width,
++      port_capture::pass(frameIndex, passIndex, pass.color.get(), pass.depth.get(), pass.resolve.target ? pass.resolve.target->texture.get() : nullptr, nullptr, pass.targetSize.width,
+                          pass.targetSize.height, pass.commands.size());
+     }
+   }
