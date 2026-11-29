@@ -58,9 +58,7 @@ void writef(int, const char* format, ...);
 
 namespace {
 constexpr char kFile[] = "ux0:data/tww/settings.txt";
-constexpr char kDefaultsTag[] = "# perf_defaults=3\n";
-constexpr char kPerformanceDefaultsTag[] = "# perf_defaults=1\n";
-constexpr char kFidelityDefaultsTag[] = "# perf_defaults=2\n";
+constexpr char kDefaultsTag[] = "# perf_defaults=4\n";
 
 volatile int g_showFps = 1;
 volatile int g_resolution = 100; // percent of the GX frame in each dimension (live); 0: AUTO
@@ -73,7 +71,7 @@ volatile int g_shaderTest = 0;   // read at start-up, diagnostic: 1 flat grey sh
 volatile int g_gpuTiming = 0;    // live diagnostic: GPU time of each scene (slow)
 volatile int g_fog = 1;          // read at start-up: 0 FULL, 1 FAST (no range adjustment), 2 OFF
 volatile int g_fastTex = 1;      // read at start-up: float texture coordinates and fog; 1 PIXEL, 2 VERTEX (slow vertex recompiles)
-volatile int g_cmprBc1 = 0;      // read at start-up: CMPR textures stay compressed (UBC1) when enabled
+volatile int g_cmprBc1 = 1;      // read at start-up: CMPR textures stay compressed (UBC1) when enabled
 volatile int g_aspect = 1;       // read at start-up: 0 4:3, 1 16:9
 volatile int g_asyncShaders = 1; // live: 1 new shaders compile in the background
 volatile int g_gxThread = 2;     // read at start-up: 0 off, 1 on, 2 full
@@ -120,6 +118,10 @@ struct Item {
     int legacyDefault = -1;
     int performanceDefault = -1;
     int fidelityDefault = -1;
+    int shaderDefault = -1;
+};
+constexpr int Item::*kPreviousDefaults[] = {
+    &Item::legacyDefault, &Item::performanceDefault, &Item::fidelityDefault, &Item::shaderDefault,
 };
 const int kOnOff[] = {1, 0};
 const int kShadowModes[] = {1, 2, 0};
@@ -139,7 +141,7 @@ const Item kItems[] = {
     {"fast_tex", "FAST TEXCOORDS (NEXT START)", &g_fastTex, kGxThread, 3, FAST_TEX, 1, -1, -1, 0},
     {"shader_test", "SHADER TEST (NEXT START)", &g_shaderTest, kShaderTests, 7, SHADER_TEST, 0},
     {"gpu_timing", "GPU TIMING (SLOW, LOG)", &g_gpuTiming, kOnOff, 2, ON_OFF, 0},
-    {"cmpr_bc1", "CMPR AS DXT1 (NEXT START)", &g_cmprBc1, kOnOff, 2, ON_OFF, 0, 1, 1},
+    {"cmpr_bc1", "CMPR AS DXT1 (NEXT START)", &g_cmprBc1, kOnOff, 2, ON_OFF, 1, -1, -1, 0, 0},
     {"skip_intro", "SKIP INTRO (NEXT START)", &g_skipIntro, kOnOff, 2, ON_OFF, 0},
     {"title_sparkle", "TITLE SPARKLE", &g_titleSparkle, kOnOff, 2, ON_OFF, 1},
     {"aspect", "SCREEN (NEXT START)", &g_aspect, kOnOff, 2, ASPECT, 1},
@@ -403,17 +405,10 @@ extern "C" void tww_vita_settings_load()
         sceIoClose(file);
         text[length > 0 ? length : 0] = '\0';
         // Older versions saved every row, including untouched defaults.
-        const bool performanceProfile =
-            std::strncmp(text, kPerformanceDefaultsTag, sizeof kPerformanceDefaultsTag - 1) == 0;
-        const bool fidelityProfile =
-            std::strncmp(text, kFidelityDefaultsTag, sizeof kFidelityDefaultsTag - 1) == 0;
-        int Item::*previousDefault = &Item::legacyDefault;
-        if (performanceProfile)
-            previousDefault = &Item::performanceDefault;
-        else if (fidelityProfile)
-            previousDefault = &Item::fidelityDefault;
-        else if (std::strncmp(text, kDefaultsTag, sizeof kDefaultsTag - 1) == 0)
-            previousDefault = nullptr;
+        unsigned profile = 0;
+        std::sscanf(text, "# perf_defaults=%u", &profile);
+        const auto previousDefault = profile < sizeof kPreviousDefaults / sizeof kPreviousDefaults[0]
+            ? kPreviousDefaults[profile] : nullptr;
         for (char* line = text; line && *line;) {
             char* next = std::strchr(line, '\n');
             if (next)

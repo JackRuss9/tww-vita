@@ -1412,3 +1412,9 @@ from the 02.16 values for these three options. The profile still defaults
 to 100% resolution, draw distance and grass density, and FULL real
 shadows. The 02.16 defaults for those three shader options migrate once
 on upgrade. Other saved choices carry over.
+
+### 02.18: keep CMPR textures compressed by default
+
+CMPR AS DXT1 defaults to ON at the player's request, alongside FAST
+COLOUR MIXING ON, FOG FAST and FAST TEXCOORDS PIXEL. The 02.16 and 02.17
+CMPR default migrates on the first launch.
