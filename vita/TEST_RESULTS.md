@@ -39,7 +39,7 @@ y los [ensayos 01.75–01.99](README.md#0175) de shaders, CPU, GPU, EFB y PGO.
 | 02.09 | Límite de dos sombras proyectadas | VPK compilada. La prueba FULL frente a LIMIT 2 queda pendiente. | — |
 | 02.10 | Materiales J3D preparados, Windfall al 100 % | El menú activó la opción, pero no hubo materiales preparados, descartes ni ahorro de FIFO. Los FPS no miden el efecto de la ruta nueva. | `boot(20261128-214133).log` |
 | 02.11 | Carga de materiales J3D parcheados y bloqueados | VPK compilada. Pendiente verificar la cobertura y el tiempo del hilo GX en Windfall. | — |
-| 02.12 | Dibujo GXM directo de fondos opacos compatibles en Windfall | Conversión de atributos comprobada con un caso sintético. Pendiente medir cobertura, imagen y FPS en Vita. | — |
+| 02.12 | Dibujo GXM directo de fondos opacos compatibles en Windfall | 16,00 frente a 15,18 FPS y 13,93 frente a 13,43 FPS (ON frente a OFF final). 28 y 27 dibujos nativos por fotograma, respectivamente. | `boot(20261129-092143).log` |
 
 ## 02.10 en detalle
 
@@ -66,6 +66,37 @@ de `J3DMaterial::load`. `J3DPatchedMaterial::load` y
 `J3DLockedMaterial::load` todavía llaman directamente a la lista GX. Esa
 omisión puede explicar la falta de cobertura. La 02.11 incorpora ambas
 rutas y añade un contador por tipo de carga para comprobarlo en hardware.
+
+## 02.12 en detalle
+
+Windfall, 100 %, GX THREAD FULL, compilación en segundo plano y geometría
+preparada en CDRAM. Se excluyeron las ventanas de cambio, las de compilación
+y la primera ventana con todos los shaders listos cuando todavía arrastraba
+una caída de rendimiento. Los valores se calculan con fotogramas presentados
+y el tiempo real registrado.
+
+| Punto | OFF inicial (3 ventanas) | ON estable (4 ventanas) | OFF final (3 ventanas) | Dibujos GXM directos por fotograma |
+|---|---:|---:|---:|---:|
+| 1 | 13,97 FPS | 16,00 FPS | 15,18 FPS | 28 |
+| 2 | 12,25 FPS | 13,93 FPS | 13,43 FPS | 27 |
+
+Tomando el OFF final como referencia, el aumento observado es del 5,4 % y
+del 3,7 %. Los OFF iniciales fueron más lentos, así que la estimación es
+orientativa. En ON estable no hubo sustituciones por shader pendiente en
+estos tramos. En ambos puntos quedaron 13 y 12 listas candidatas por
+fotograma, respectivamente, en GX por el estado del dibujo.
+
+Después de las comparaciones, el jugador mantuvo la opción activada y
+recorrió Windfall. Reportó hasta unos 28 FPS en interiores. La mejor ventana
+interior registrada fue 24,89 FPS de media en unos 10 s, con cero dibujos
+GXM directos. El jugador también obtuvo la vela y navegó a Dragon Roost
+Island. El log recoge las cargas de `sea/Room12.arc`, `sea/Room13.arc` y
+`Oship.arc`, dos guardados y la carga de `Vtact.arc` cerca del final.
+El modo experimental no emitió dibujos nativos en el recorrido marítimo.
+La sesión registró 58 compilaciones completadas con éxito (30 de vértice
+y 28 de fragmento). Entre ellas, tres shaders de vértice del modo directo
+aparecieron en las activaciones A/B/A. Durante la navegación hubo
+compilaciones GX de vértice que tardaron hasta 32,4 s.
 
 Para registrar una prueba nueva, apunta la versión, escena, configuración
 fija, ventanas comparadas, cobertura, resultado visual y log de origen.
