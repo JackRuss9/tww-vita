@@ -1,0 +1,197 @@
+diff --git a/aurora-main/lib/gfx/pipeline_cache.hpp b/aurora-main/lib/gfx/pipeline_cache.hpp
+--- a/aurora-main/lib/gfx/pipeline_cache.hpp
++++ b/aurora-main/lib/gfx/pipeline_cache.hpp
+@@ -25,6 +25,9 @@
+ struct Pipeline {
+   gl::ProgramPtr program;
+   gl::RasterState raster;
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  gl::ProgramPtr fixedWorldTev;
++#endif
+ #ifdef TWW_GXM_TEV_SURVEY
+   TevSurveyInfo tevSurvey{};
+ #endif
+diff --git a/aurora-main/lib/gx/command_processor.cpp b/aurora-main/lib/gx/command_processor.cpp
+--- a/aurora-main/lib/gx/command_processor.cpp
++++ b/aurora-main/lib/gx/command_processor.cpp
+@@ -3666,6 +3666,50 @@
+   return true;
+ }
+ 
++// The captured programs share the TEV equations, but the lighting fields change
++// Ubuf offsets. Retain the original interface, fog and vertex shader for each.
++static gl::ProgramPtr fixed_world_tev_program(const gl::ProgramDesc& original) {
++  const auto& source = original.fragment;
++  switch (XXH3_64bits(source.data(), source.size())) {
++  case 0xe95d5cb915c71d7cULL:
++  case 0x8af17f44af417540ULL:
++  case 0xc51f1f55bc5b18a6ULL:
++    break;
++  default:
++    return {};
++  }
++
++  constexpr std::string_view sample0 = "    vec4 sampled0 = ";
++  constexpr std::string_view sample1 = "    vec4 sampled1 = ";
++  const auto first = source.find(sample0);
++  const auto second = source.find(sample1);
++  const auto stages = source.find("    // TEV stage 0\n");
++  constexpr std::string_view last = "\n    prev.a = clamp(((0.0) + 0.000000000 + mix(0.0, ubuf.kcolor3.a, prev.a)) * 1.0, 0.0, 1.0);";
++  const auto alphaEnd = source.find(last, stages);
++  if (first == std::string::npos || second == std::string::npos ||
++      stages == std::string::npos || alphaEnd == std::string::npos || !(first < second && second < stages))
++    return {};
++  const auto firstEnd = source.find('\n', first);
++  const auto secondEnd = source.find('\n', second);
++  const std::string_view shader{source};
++  if (firstEnd >= second || secondEnd >= stages ||
++      shader.substr(first + sample0.size(), firstEnd - first - sample0.size()) !=
++          shader.substr(second + sample1.size(), secondEnd - second - sample1.size()))
++    return {};
++
++  auto fixed = original;
++  fixed.label = "World GXM fixed TEV";
++  // Retain both clamp boundaries and one sample, shared by RGB and alpha.
++  fixed.fragment.replace(stages, alphaEnd + last.size() - stages,
++                         "    // Fixed two-stage WORLD TEV\n"
++                         "    vec3 tevColor = clamp(mix(tevreg0.rgb, ubuf.kcolor0.rgb, rast0.rgb), 0.0, 1.0);\n"
++                         "    float tevAlpha = clamp(sampled0.a * rast0.a, 0.0, 1.0);\n"
++                         "    prev = vec4f(clamp(sampled0.rgb * tevColor, 0.0, 1.0),\n"
++                         "                 clamp(ubuf.kcolor3.a * tevAlpha, 0.0, 1.0));");
++  fixed.fragment.erase(second, secondEnd - second + 1);
++  return std::make_shared<gl::Program>(std::move(fixed));
++}
++
+ static gfx::PipelineRef native_room_pipeline(PreparedShape& shape, const CachedPipelineState& gx) {
+   if (shape.nativeMode == 0 || shape.nativeMode > s_nativeRoomMode.load(std::memory_order_relaxed))
+     return 0;
+@@ -3703,7 +3747,11 @@
+       desc.label = (shape.nativeMode == WorldGeometry ? "World GXM " : "Windfall GXM ") + desc.label;
+       desc.deferredCompile = true;
+       desc.optionalVertex = true;
+-      return build_pipeline(config, std::make_shared<gl::Program>(std::move(desc)));
++      auto fixed = fixed_world_tev_program(desc);
++      auto pipeline = build_pipeline(config, std::make_shared<gl::Program>(std::move(desc)));
++      if (pipeline)
++        pipeline->fixedWorldTev = std::move(fixed);
++      return pipeline;
+     });
+     shape.lastNativeGX = gx.ref;
+   }
+diff --git a/aurora-main/lib/gx/pipeline.hpp b/aurora-main/lib/gx/pipeline.hpp
+--- a/aurora-main/lib/gx/pipeline.hpp
++++ b/aurora-main/lib/gx/pipeline.hpp
+@@ -83,6 +83,11 @@
+ struct DrawEncodeState {
+   gfx::PipelineRef currentPipeline = UINTPTR_MAX;
+   const gfx::TextureBindGroup* boundTextureBindGroup = nullptr;
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  gfx::PipelineRef fixedLookupRef = 0;
++  const gfx::Pipeline* fixedLookup = nullptr;
++  gfx::PipelineRef boundFixed = 0;
++#endif
+ #ifdef TWW_GXM_TEV_SURVEY
+   bool survey = false;
+ #endif
+diff --git a/aurora-main/lib/gx/pipeline.cpp b/aurora-main/lib/gx/pipeline.cpp
+--- a/aurora-main/lib/gx/pipeline.cpp
++++ b/aurora-main/lib/gx/pipeline.cpp
+@@ -9,8 +9,10 @@
+ 
+ #include <aurora/fast_map.h>
+ 
+-#ifdef TWW_GXM_TEV_SURVEY
++#ifdef TWW_GXM_RUNTIME_SHADERS
+ #include <aurora/native_frame_gate.hpp>
++#endif
++#ifdef TWW_GXM_TEV_SURVEY
+ #include <psp2/kernel/threadmgr.h>
+ #endif
+ 
+@@ -162,6 +164,33 @@
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ static std::atomic<uint32_t> s_unreadyNativeRoomDraws{};
++static std::atomic_bool sFixedWorldTev{false};
++static std::atomic<uint32_t> sFixedEligible{}, sFixedDraws{}, sFixedUnready{};
++
++extern "C" void aurora_vita_set_fixed_world_tev(int enabled) {
++  sFixedWorldTev.store(enabled != 0, std::memory_order_relaxed);
++}
++
++extern "C" void aurora_vita_fixed_world_tev_stats(uint32_t* stats) {
++  stats[0] = sFixedWorldTev.load(std::memory_order_relaxed);
++  stats[1] = sFixedEligible.exchange(0, std::memory_order_relaxed);
++  stats[2] = sFixedDraws.exchange(0, std::memory_order_relaxed);
++  stats[3] = sFixedUnready.exchange(0, std::memory_order_relaxed);
++}
++
++static bool bind_fixed_world_tev(const gfx::Pipeline& pipeline, DrawEncodeState& state,
++                                 gfx::PipelineRef ref) {
++  if (state.boundFixed == ref)
++    return true;
++  const auto program = pipeline.fixedWorldTev->get();
++  if (!program)
++    return false;
++  gl::use_program(program);
++  gl::apply_raster_state(pipeline.raster);
++  state.currentPipeline = UINTPTR_MAX;
++  state.boundFixed = ref;
++  return true;
++}
+ 
+ extern "C" uint32_t aurora_vita_native_room_take_shader_fallbacks() {
+   return s_unreadyNativeRoomDraws.exchange(0, std::memory_order_relaxed);
+@@ -176,8 +205,25 @@
+   const auto previousPipeline = state.currentPipeline;
+ #endif
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+-  const bool nativeRoom = data.nativeRoomPipeline &&
+-                         gfx::bind_pipeline(data.nativeRoomPipeline, state.currentPipeline, true);
++  bool fixed = false;
++  const auto nativeRef = data.nativeRoomPipeline;
++  if (nativeRef && data.nativeWorldGeometry && data.indexCount && aurora::native_frame_drawing_allowed()) {
++    if (state.fixedLookupRef != nativeRef) {
++      state.fixedLookupRef = nativeRef;
++      state.fixedLookup = gfx::find_pipeline_object(nativeRef);
++    }
++    if (state.fixedLookup && state.fixedLookup->fixedWorldTev) {
++      sFixedEligible.fetch_add(1, std::memory_order_relaxed);
++      if (sFixedWorldTev.load(std::memory_order_relaxed)) {
++        fixed = bind_fixed_world_tev(*state.fixedLookup, state, nativeRef);
++        if (!fixed)
++          sFixedUnready.fetch_add(1, std::memory_order_relaxed);
++      }
++    }
++  }
++  if (!fixed)
++    state.boundFixed = 0;
++  const bool nativeRoom = fixed || (nativeRef && gfx::bind_pipeline(nativeRef, state.currentPipeline, true));
+   if (data.nativeRoomPipeline && !nativeRoom)
+     s_unreadyNativeRoomDraws.fetch_add(1, std::memory_order_relaxed);
+   if (!nativeRoom && !gfx::bind_pipeline(data.pipeline, state.currentPipeline, requireReadyPipeline)) {
+@@ -223,10 +269,12 @@
+   }
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+-  if (nativeRoom)
++  if (nativeRoom) {
+     gl::draw_indexed_native_room(data.indexCount, data.nativeRoomVertices, data.preparedIndices,
+                                  data.nativeRoomObject, data.nativeWorldGeometry);
+-  else
++    if (fixed)
++      sFixedDraws.fetch_add(1, std::memory_order_relaxed);
++  } else
+     gl::draw_indexed_with_arrays(data.indexCount, data.idxRange.offset, data.instanceCount, data.residentArrays,
+                                  data.preparedVertices, data.preparedIndices);
+ #else
+@@ -234,7 +282,8 @@
+ #endif
+ 
+ #ifdef TWW_GXM_TEV_SURVEY
+-  if (survey)
++  // Keep the structural survey on the original path if both options are built.
++  if (survey && !fixed)
+     count_tev_draw(data, state.currentPipeline, state.currentPipeline != previousPipeline);
+ #endif
+ 
