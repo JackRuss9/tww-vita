@@ -1377,3 +1377,29 @@ scene and texture-copy counts, GX worker time and presented FPS. The
 02.14 comparison held at 18 scenes and seven copies per frame. The
 shadow comparison can establish how much of that work belongs to
 projected shadows before changing the EFB copy path.
+
+### 02.16: GameCube graphics settings as the default
+
+Default RESOLUTION, DRAW DISTANCE and GRASS DENSITY are 100%. REAL SHADOWS
+and FOG are FULL. The profile uses GX integer TEV, fixed-point texture
+coordinates and CMPR decoding with the GameCube edge interpolation.
+The options for simplified rendering remain available in Settings.
+Shader sources can change with these settings, so measure after the
+shader compiler finishes. This is a fidelity target for the Vita port.
+
+The recent renderer defaults carried over from 02.15 are RESIDENT ROOM
+GEOMETRY, REUSE MATERIAL BINDINGS, PREPARED ROOM SHAPES and ROOM SHAPES
+CDRAM ON, with WINDFALL GXM DIRECT set to BACKGROUNDS. These changes
+reuse geometry and material bindings without lowering scene settings.
+
+On upgrade, settings that match the previously saved factory profile
+are migrated once. The 02.15 profile's 35% distance, 25% grass and
+projected shadows OFF are restored to full. Other user selections
+carry over. The new profile has yet to be benchmarked on a Vita.
+
+Performance work now targets full graphics settings. Profile the main
+3D pass with FULL fog at 100% and focus on reproducing GX's fog range
+adjustment with cheaper shader instructions. The 01.78 trial scoped
+that cost by disabling the adjustment. A replacement should keep the
+adjustment and be compared against the full path for both its output
+and its frame time.
