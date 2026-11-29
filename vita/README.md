@@ -556,6 +556,24 @@ a 16:9 target (960x540 at 100%) and presents it across the screen.
   caused the multi-second frames of the title screen. The first start of this
   version builds the index, so graphics may appear gradually that once.
 
+### Reusing a warmed Vita shader cache
+
+A hardware session can seed another installation running a compatible
+build. Exit the game before copying the cache. Take both `cache.pack`
+and `glsl.index` from the same snapshot of `ux0:/data/tww/shaders/`.
+If either is missing, preserve the entire shader directory for inspection,
+including any per-shader files. The performance log records compilation
+events and identifies cases to replay on the destination.
+
+For a fresh installation, place the pair together under
+`ux0:/data/tww/shaders/` before launching the game. Keep an existing
+shader directory as a backup if testing a different cache. The renderer
+uses the index to look up cached GXP binaries as needed. Keep BACKGROUND
+SHADERS enabled so variants missing from the snapshot can still compile
+in the background. Test with the same build and shader settings used to
+create the snapshot. Replay the same scenes and check the boot log for
+new compilation of variants already in the snapshot.
+
 ## 01.64: no black band at the bottom
 
 - Aurora keeps GX's 640x528 EFB (games use the rows under the picture as
