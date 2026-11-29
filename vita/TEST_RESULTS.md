@@ -98,6 +98,15 @@ y 28 de fragmento). Entre ellas, tres shaders de vértice del modo directo
 aparecieron en las activaciones A/B/A. Durante la navegación hubo
 compilaciones GX de vértice que tardaron hasta 32,4 s.
 
+### Validación del banco de shaders de la 02.12
+
+La captura de la Vita contiene 1.210 programas GXP en `cache.pack` y
+1.053 entradas en `glsl.index`. Las 58 compilaciones del log de Windfall
+y la travesía aparecen en el paquete con su hash de fuente indexado,
+incluidos los tres shaders de vértice de GXM directo de Windfall. Se
+comprobaron la integridad del ZIP y las referencias del índice. Queda
+pendiente reproducir la ruta en Vita con el banco instalado desde cero.
+
 Para registrar una prueba nueva, apunta la versión, escena, configuración
 fija, ventanas comparadas, cobertura, resultado visual y log de origen.
 Si falta alguna comprobación, indícala en la entrada de esa versión.
