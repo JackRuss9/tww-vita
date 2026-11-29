@@ -1091,42 +1091,41 @@ path ran, but do not measure its FPS benefit at a matching viewpoint.
 
 ### Native 3D rendering roadmap
 
-1. **Load-time geometry preparation — partial.** The 02.00 room vertex
-   arrays are resident. The 02.04–02.08 builds also prepare triangle
-   indices and vertex packets for the base background in MajyuE and
-   Windfall. Assets outside this subset still use ordinary GX decoding.
-2. **Materials prepared at load — pending.** The 02.01 and 02.02
-   caches reuse pieces of GX state during playback. They do not create
-   native material records from the J3D model. A native material needs
-   a shader variant, texture/sampler bindings and raster state, with
-   animated or per-draw constants kept separate.
-3. **Direct GXM material and model submission — partial.** The prepared
-   geometry uses resident vertex/index buffers but keeps J3D material
-   display lists and GX shader selection. The missing path is native
-   material + native vertex streams submitted together, from the
-   game's opaque draw order, without replaying each material's BP/XF
-   commands. Aurora already exposes draw_shaded_mesh as a backend
-   entry point.
-4. **Fixed shader variants — pending.** The model path uses generated
-   GX shaders. Start with the opaque material families actually present
-   in the chosen Windfall pass, then cover character cel-shading and
-   additional material families.
+1. **Geometry preparation — partial.** The 02.00–02.08 experiments
+   retain arrays, vertex packets and triangle indices for selected room
+   backgrounds. The 02.12 registers Windfall background models at load
+   and builds interleaved native vertex streams on first eligible use.
+   Other models can still use the ordinary GX path.
+2. **Material preparation — partial on GX.** The 02.01 and 02.02 reuse
+   parts of resolved GX state. The optional 02.10–02.11 path prepares
+   J3D material register lists for GX replay. The 02.10 hardware run did
+   not exercise it. Native material records that combine shader,
+   textures, samplers and raster state remain pending.
+3. **Direct GXM submission — partial.** The 02.12 submits compatible
+   Windfall background geometry with native GXM vertex attributes and
+   resident indices. The game still supplies its material and texture
+   state through GX, and the existing shader generator supplies the
+   material equations.
+4. **Fixed material shaders — pending.** The 02.12 uses a generated
+   native vertex variant alongside the existing material equations.
+   Fixed fragment variants for common opaque materials and cel-shading
+   remain pending.
 
-The geometry-only experiment in Windfall reached 27 prepared draws per
-frame while the scene still recorded around 600 draws overall and
-roughly 26,500 BP register writes per frame. The 02.08 test showed no
-repeatable FPS benefit. Buffer and readback experiments are recorded
-below and address synchronization separately.
+The 02.12 submitted 27–28 direct draws per frame at two Windfall
+viewpoints and measured roughly 4–5% higher FPS than the final OFF
+tranches after shader compilation. Another 12–13 candidate lists per
+frame remained on GX for state-related reasons. These counters cover
+the prepared background candidates. See [hardware results](TEST_RESULTS.md#0212-en-detalle).
 
-The next milestone is a complete native path for a substantial subset
-of Windfall's opaque pass. Prepare interleaved mesh streams, indices and
-explicit materials for compatible models, reuse immutable state, and
-supply only changing values such as transforms or lighting per draw.
-Keep the GX fallback for unsupported shapes and preserve draw order.
-Collect coverage of the eligible pass, FIFO bytes, worker and staging
-times, and presented FPS at the same camera and settings. Visual parity
-and a measurable reduction in scene-wide frame time are the hardware
-criteria before extending to other passes and rooms.
+The next performance experiment is to expand coverage to static opaque
+models in the same Windfall scene. Rank eligible model families by draw
+frequency, keep unsupported or dynamic draws on GX, and record finer
+fallback reasons. Compare native draws per frame, GX worker time and
+presented FPS at the same viewpoints and resolution with warm shaders.
+The following step is to tie common opaque materials to prepared native
+records and fixed shaders, so those draws can also skip material-list
+replay. This keeps the geometry-coverage experiment independent of the
+material rewrite.
 
 ### 02.04: prepared room shapes
 
@@ -1324,4 +1323,4 @@ stable mode run for at least 35 seconds. The vita-native-room log reports
 submitted native draws, GX fallback while a shader is unavailable, current
 resident vertex bytes, and the state, material and geometry fallback counts
 for attempted prepared lists. The ordinary frame log reports frame rates
-and the GX worker time. Vita hardware results pending.
+and the GX worker time. See the [Vita hardware results](TEST_RESULTS.md#0212-en-detalle).
