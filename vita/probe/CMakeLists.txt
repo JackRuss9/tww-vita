@@ -61,7 +61,7 @@ target_include_directories(switchwaker_assets PUBLIC
   "${TWW_SWITCHWAKER_ASSETS}/include"
   "${TWW_AURORA_DIR}/include")
 
-set(TWW_VITA_GAME_VERSION 02.13)
+set(TWW_VITA_GAME_VERSION 02.14)
 set(sw_game "${TWW_SWITCHWAKER_DIR}/game")
 set(sw_native "${TWW_SWITCHWAKER_DIR}/native")
 set(aurora_os "${TWW_AURORA_DIR}/lib/dolphin/os")
@@ -348,6 +348,8 @@ if(TWW_GXM_BUILD_DIR)
     endforeach()
   endif()
 
+  # The game needs extended app memory for its 128 MiB MEM1 block.
+  set(VITA_MKSFOEX_FLAGS "${VITA_MKSFOEX_FLAGS} -d ATTRIBUTE2=12")
   tww_package_vpk(switchwaker-vita "${TWW_VITA_GAME_VERSION}" "The Wind Waker" UNSAFE
     ${livearea_files}
     FILE "${TWW_SWITCHWAKER_DIR}/LICENSE" switchwaker-LICENSE.txt
