@@ -25,6 +25,7 @@ extern "C" void aurora_vita_room_arrays_stats(uint32_t* mode, uint32_t* draws, u
 extern "C" void aurora_vita_material_binding_stats(uint32_t* mode, uint32_t* reused, uint32_t* built);
 extern "C" void aurora_vita_static_texture_reuse_stats(uint32_t* mode, uint32_t* reused);
 extern "C" void aurora_vita_depth_peek_stats(uint32_t* mode, uint32_t* sync, uint32_t* submitted, uint32_t* completed, uint32_t* sync_us);
+extern "C" void aurora_vita_material_coverage_stats(uint32_t* stats);
 extern "C" void aurora_vita_prepared_material_stats(uint32_t* mode, uint32_t* packets, uint32_t* fallback,
                                                     uint32_t* registers, uint32_t* savedBytes, uint32_t* entries);
 extern "C" void aurora_vita_prepared_shape_stats(uint32_t* mode, uint32_t* draws, uint32_t* fallback, uint32_t* bytes,
@@ -288,6 +289,12 @@ extern "C" void pc_frame_end()
                   static_cast<unsigned>(material_mode), static_cast<unsigned>(material_packets),
                   static_cast<unsigned>(material_fallback), static_cast<unsigned>(material_regs),
                   static_cast<unsigned>(material_bytes), static_cast<unsigned>(material_entries));
+        uint32_t material_coverage[7];
+        aurora_vita_material_coverage_stats(material_coverage);
+        probe_log(boot_log, "vita-material-coverage normal=%u patched=%u locked=%u shared=%u bypass=%u rejected_size=%u first_opcode=%#x\n",
+                  unsigned(material_coverage[0]), unsigned(material_coverage[1]), unsigned(material_coverage[2]),
+                  unsigned(material_coverage[3]), unsigned(material_coverage[4]), unsigned(material_coverage[5]),
+                  unsigned(material_coverage[6]));
         uint32_t shape_mode, shape_draws, shape_fallback, shape_bytes;
         uint32_t cdram_mode, cdram_draws, cdram_bytes;
         aurora_vita_prepared_shape_stats(&shape_mode, &shape_draws, &shape_fallback, &shape_bytes,

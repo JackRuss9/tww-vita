@@ -1,0 +1,115 @@
+diff --git a/aurora-main/lib/dolphin/gx/GXDispList.cpp b/aurora-main/lib/dolphin/gx/GXDispList.cpp
+index 24102d0..9f3cf58 100644
+--- a/aurora-main/lib/dolphin/gx/GXDispList.cpp
++++ b/aurora-main/lib/dolphin/gx/GXDispList.cpp
+@@ -11,6 +11,7 @@ static __GXData_struct sSavedGXData;
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ extern "C" bool aurora_vita_queue_prepared_shape(const void* data, u32 bytes);
+ extern "C" bool aurora_vita_queue_prepared_material(const void* data, u32 bytes);
++extern "C" void aurora_vita_note_material_call(u32 origin, bool eligible);
+ #endif
+ 
+ extern "C" {
+@@ -52,7 +53,7 @@ u32 GXEndDisplayList() {
+   return bytesWritten;
+ }
+ 
+-static void call_display_list(const void* data, u32 nbytes, [[maybe_unused]] bool material) {
++static void call_display_list(const void* data, u32 nbytes, [[maybe_unused]] int materialOrigin) {
+   // Flush any pending dirty state before calling
+   if (__gx->dirtyState != 0) {
+     __GXSetDirtyState();
+@@ -63,6 +64,13 @@ static void call_display_list(const void* data, u32 nbytes, [[maybe_unused]] boo
+     __GXSendFlushPrim();
+   }
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  if (materialOrigin >= 0) {
++    aurora_vita_note_material_call(materialOrigin,
++        aurora::gx::fifo::threaded() && !aurora::gx::fifo::in_display_list());
++  }
++#endif
++
+   // Nested display-list calls add bytes instead of changing live renderer state.
+   if (aurora::gx::fifo::in_display_list()) {
+     aurora::gx::fifo::write_data(data, nbytes);
+@@ -72,7 +80,7 @@ static void call_display_list(const void* data, u32 nbytes, [[maybe_unused]] boo
+   // GX THREAD: the list is copied into the FIFO for the worker, as upstream Aurora does.
+   if (aurora::gx::fifo::threaded()) {
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+-    if (material ? aurora_vita_queue_prepared_material(data, nbytes)
++    if (materialOrigin >= 0 ? aurora_vita_queue_prepared_material(data, nbytes)
+                  : aurora_vita_queue_prepared_shape(data, nbytes))
+       return;
+ #endif
+@@ -87,12 +95,12 @@ static void call_display_list(const void* data, u32 nbytes, [[maybe_unused]] boo
+ }
+ 
+ void GXCallDisplayList(const void* data, u32 nbytes) {
+-  call_display_list(data, nbytes, false);
++  call_display_list(data, nbytes, -1);
+ }
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+-void aurora_vita_call_material_list(const void* data, u32 nbytes) {
+-  call_display_list(data, nbytes, true);
++void aurora_vita_call_material_list(const void* data, u32 nbytes, u32 origin) {
++  call_display_list(data, nbytes, origin);
+ }
+ #endif
+ 
+diff --git a/aurora-main/lib/gx/command_processor.cpp b/aurora-main/lib/gx/command_processor.cpp
+index 31676b3..957d626 100644
+--- a/aurora-main/lib/gx/command_processor.cpp
++++ b/aurora-main/lib/gx/command_processor.cpp
+@@ -3076,10 +3076,25 @@ static std::atomic<u32> s_materialFallbacks{0};
+ static std::atomic<u32> s_materialRegisters{0};
+ static std::atomic<u32> s_materialSavedBytes{0};
+ static std::atomic<u32> s_materialCacheEntries{0};
++static std::array<std::atomic<u32>, 4> s_materialCalls{};
++static std::atomic<u32> s_materialBypass{0};
++static std::atomic<u32> s_materialRejectedOpcode{0};
++static std::atomic<u32> s_materialRejectedSize{0};
++
++extern "C" void aurora_vita_note_material_call(u32 origin, bool eligible) {
++  if (!s_preparedMaterialEnabled.load(std::memory_order_relaxed))
++    return;
++  if (origin < s_materialCalls.size())
++    s_materialCalls[origin].fetch_add(1, std::memory_order_relaxed);
++  if (!eligible)
++    s_materialBypass.fetch_add(1, std::memory_order_relaxed);
++}
+ 
+ static const PreparedMaterial* find_prepared_material(const void* address, u32 size) {
+-  if (!address || size <= 7 || size > MaxMaterialBytes)
++  if (!address || size <= 7 || size > MaxMaterialBytes) {
++    s_materialRejectedSize.fetch_add(1, std::memory_order_relaxed);
+     return nullptr;
++  }
+ 
+   const auto* bytes = static_cast<const u8*>(address);
+   const auto key = reinterpret_cast<uintptr_t>(address);
+@@ -3137,6 +3152,8 @@ static const PreparedMaterial* find_prepared_material(const void* address, u32 s
+       break;
+     }
+     default:
++      if (s_materialRejectedOpcode.load(std::memory_order_relaxed) == 0)
++        s_materialRejectedOpcode.store(0x100u | opcode, std::memory_order_relaxed);
+       return nullptr;
+     }
+   }
+@@ -3224,6 +3241,14 @@ extern "C" void aurora_vita_prepared_material_stats(u32* mode, u32* packets, u32
+   *entries = s_materialCacheEntries.load(std::memory_order_relaxed);
+ }
+ 
++extern "C" void aurora_vita_material_coverage_stats(u32* stats) {
++  for (size_t i = 0; i < s_materialCalls.size(); ++i)
++    stats[i] = s_materialCalls[i].exchange(0, std::memory_order_relaxed);
++  stats[4] = s_materialBypass.exchange(0, std::memory_order_relaxed);
++  stats[5] = s_materialRejectedSize.exchange(0, std::memory_order_relaxed);
++  stats[6] = s_materialRejectedOpcode.exchange(0, std::memory_order_relaxed);
++}
++
+ extern "C" bool aurora_vita_queue_prepared_shape(const void* original, u32 size) {
+   if (!s_preparedShapeEnabled.load(std::memory_order_relaxed))
+     return false;

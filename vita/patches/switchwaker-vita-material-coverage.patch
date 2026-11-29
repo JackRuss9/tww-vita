@@ -1,0 +1,97 @@
+diff --git a/game/src/JSystem/J3DGraphBase/J3DMaterial.cpp b/game/src/JSystem/J3DGraphBase/J3DMaterial.cpp
+index ea6b535..1f2c3d3 100644
+--- a/game/src/JSystem/J3DGraphBase/J3DMaterial.cpp
++++ b/game/src/JSystem/J3DGraphBase/J3DMaterial.cpp
+@@ -190,11 +190,18 @@ u32 J3DMaterial::countDLSize() {
+ /* 802DE78C-802DEA68       .text makeDisplayList_private__11J3DMaterialFP17J3DDisplayListObj */
+ #ifdef __vita__
+ extern "C" void aurora_vita_prepare_material_list(const void* data, u32 size);
+-extern "C" void aurora_vita_call_material_list(const void* data, u32 size);
+-static void callMaterialList(const J3DDisplayListObj* list) {
+-    aurora_vita_call_material_list(list->getDisplayList(0), list->getDisplayListSize());
+-}
++extern "C" void aurora_vita_call_material_list(const void* data, u32 size, u32 origin);
++#endif
++
++enum class MaterialListOrigin : u32 { Normal, Patched, Locked, Shared };
++
++static void callMaterialList(const J3DDisplayListObj* list, [[maybe_unused]] MaterialListOrigin origin) {
++#ifdef __vita__
++    aurora_vita_call_material_list(list->getDisplayList(0), list->getDisplayListSize(), static_cast<u32>(origin));
++#else
++    list->callDL();
+ #endif
++}
+ 
+ void J3DMaterial::makeDisplayList_private(J3DDisplayListObj* param_0) {
+     param_0->beginDL();
+@@ -262,11 +269,7 @@ void J3DMaterial::load() {
+ #if TARGET_PC
+         j3dSys.mMatPacket->loadTexture(mTevBlock);
+ #endif
+-#ifdef __vita__
+-        callMaterialList(j3dSys.mMatPacket->getDisplayListObj());
+-#else
+-        j3dSys.mMatPacket->callDL();
+-#endif
++        callMaterialList(j3dSys.mMatPacket->getDisplayListObj(), MaterialListOrigin::Normal);
+         loadNBTScale(*mTexGenBlock->getNBTScale());
+     }
+ }
+@@ -278,11 +281,7 @@ void J3DMaterial::loadSharedDL() {
+ #if TARGET_PC
+         mTevBlock->loadTexture();
+ #endif
+-#ifdef __vita__
+-        callMaterialList(mSharedDLObj);
+-#else
+-        mSharedDLObj->callDL();
+-#endif
++        callMaterialList(mSharedDLObj, MaterialListOrigin::Shared);
+         loadNBTScale(*mTexGenBlock->getNBTScale());
+     }
+ }
+@@ -432,7 +431,7 @@ void J3DPatchedMaterial::load() {
+ #if TARGET_PC
+     j3dSys.mMatPacket->loadTexture(mTevBlock);
+ #endif
+-    j3dSys.mMatPacket->callDL();
++    callMaterialList(j3dSys.mMatPacket->getDisplayListObj(), MaterialListOrigin::Patched);
+ }
+ 
+ /* 802DF2AC-802DF2EC       .text loadSharedDL__18J3DPatchedMaterialFv */
+@@ -442,11 +441,7 @@ void J3DPatchedMaterial::loadSharedDL() {
+ #if TARGET_PC
+         mTevBlock->loadTexture();
+ #endif
+-#ifdef __vita__
+-        callMaterialList(mSharedDLObj);
+-#else
+-        mSharedDLObj->callDL();
+-#endif
++        callMaterialList(mSharedDLObj, MaterialListOrigin::Shared);
+     }
+ }
+ 
+@@ -484,7 +479,7 @@ void J3DLockedMaterial::load() {
+ #if TARGET_PC
+     j3dSys.mMatPacket->loadTexture(mTevBlock);
+ #endif
+-    j3dSys.mMatPacket->callDL();
++    callMaterialList(j3dSys.mMatPacket->getDisplayListObj(), MaterialListOrigin::Locked);
+ }
+ 
+ /* 802DF3AC-802DF3EC       .text loadSharedDL__17J3DLockedMaterialFv */
+@@ -494,11 +489,7 @@ void J3DLockedMaterial::loadSharedDL() {
+ #if TARGET_PC
+         mTevBlock->loadTexture();
+ #endif
+-#ifdef __vita__
+-        callMaterialList(mSharedDLObj);
+-#else
+-        mSharedDLObj->callDL();
+-#endif
++        callMaterialList(mSharedDLObj, MaterialListOrigin::Shared);
+     }
+ }
+ 
