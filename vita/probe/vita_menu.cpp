@@ -128,6 +128,7 @@ constexpr int Item::*kPreviousDefaults[] = {
 const int kOnOff[] = {1, 0};
 const int kShadowModes[] = {1, 2, 0};
 const int kGxThread[] = {0, 1, 2};
+const int kNativeGxm[] = {0, 1, 2, 3};
 const int kShaderTests[] = {0, 1, 2, 3, 4, 5, 6};
 const int kScales[] = {0, 100, 87, 75, 62, 50, 37};
 const int kDistances[] = {100, 75, 50, 35};
@@ -163,7 +164,7 @@ const Item kItems[] = {
     {"static_texture_reuse", "STATIC TEXTURE REUSE", &g_staticTextureReuse, kOnOff, 2, ON_OFF, 0},
     {"async_depth_peek", "ASYNC DEPTH READBACK", &g_asyncDepthPeek, kOnOff, 2, ON_OFF, 0},
     {"prepared_materials", "PREPARED MODEL MATERIALS", &g_preparedMaterials, kOnOff, 2, ON_OFF, 0},
-    {"native_room", "WINDFALL GXM DIRECT", &g_nativeRoom, kGxThread, 3, WINDFALL_GXM, 1, 0},
+    {"native_room", "GXM DIRECT", &g_nativeRoom, kNativeGxm, 4, WINDFALL_GXM, 1, 0},
     {"efb_copy_pairs", "PAIR FRAMEBUFFER COPIES", &g_efbCopyPairs, kOnOff, 2, ON_OFF, 0},
     {"prepared_shapes", "PREPARED ROOM SHAPES", &g_preparedShapes, kOnOff, 2, ON_OFF, 1, 0},
     {"prepared_shape_cdram", "ROOM SHAPES CDRAM", &g_preparedShapeCdram, kOnOff, 2, ON_OFF, 1, 0},
@@ -378,7 +379,10 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
         else if (it.shown == FRAMES)
             std::snprintf(v, sizeof v, "%d FRAME%s", *it.value, *it.value == 1 ? "" : "S");
         else if (it.shown == WINDFALL_GXM)
-            std::snprintf(v, sizeof v, "%s", *it.value == 2 ? "COMBINED" : *it.value == 1 ? "BACKGROUNDS" : "OFF");
+        {
+            static constexpr const char* modes[] = {"OFF", "BACKGROUNDS", "COMBINED", "WORLD"};
+            std::snprintf(v, sizeof v, "%s", modes[*it.value]);
+        }
         else if (it.shown == GX_MODE)
             std::snprintf(v, sizeof v, "%s", *it.value == 2 ? "FULL" : *it.value ? "ON" : "OFF");
         else if (*it.value == 0)

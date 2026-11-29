@@ -1,0 +1,194 @@
+diff --git a/game/src/d/actor/d_a_bg.cpp b/game/src/d/actor/d_a_bg.cpp
+index bbfd68c9..69bd313a 100644
+--- a/game/src/d/actor/d_a_bg.cpp
++++ b/game/src/d/actor/d_a_bg.cpp
+@@ -28,14 +28,20 @@
+ #include "JSystem/J3DGraphBase/J3DShapeDraw.h"
+ extern "C" void aurora_vita_register_prepared_shape(const void* owner, const u8* original, u32 size, u32 stride, unsigned nativeMode);
+ extern "C" void aurora_vita_unregister_prepared_shapes(const void* owner);
+-extern "C" void aurora_vita_register_room_arrays(const void* owner, const void* const* arrays, const u32* sizes, bool extraGeometry);
++extern "C" bool aurora_vita_register_room_arrays(const void* owner, const void* const* arrays, const u32* sizes, u32 mode);
++extern "C" bool aurora_vita_world_geometry_enabled();
++extern "C" void aurora_vita_note_world_model();
++extern "C" void aurora_vita_prepare_world_shape(const void* original, const void* positions,
++                                               const GXVtxDescList* desc, const GXVtxAttrFmtList* formats);
++namespace pc { void writef(int, const char*, ...); }
++constexpr unsigned WorldGeometry = 3;
+ extern "C" void aurora_vita_unregister_room_arrays(const void* owner);
+ extern "C" void pc_milestone(const char* name);
+ 
+ static void prepare_room_shapes(const void* owner, J3DModelData& model, unsigned nativeMode) {
+     for (u16 i = 0; i < model.getShapeNum(); ++i) {
+         const auto* shape = model.getShapeNodePointer(i);
+-        if (!shape || shape->getNBTFlag())
++        if (!shape || !shape->getVtxDesc() || shape->getNBTFlag())
+             continue;
+ 
+         u32 stride = 0;
+@@ -58,13 +64,20 @@ static void prepare_room_shapes(const void* owner, J3DModelData& model, unsigned
+         if (!supported || !stride)
+             continue;
+         for (u32 j = 0; j < shape->getMtxGroupNum(); ++j) {
+-            if (const auto* draw = shape->getShapeDraw(j))
+-                aurora_vita_register_prepared_shape(owner, draw->getDisplayList(), draw->getDisplayListSize(), stride, nativeMode);
++            if (const auto* draw = shape->getShapeDraw(j)) {
++                const auto* list = draw->getDisplayList();
++                aurora_vita_register_prepared_shape(owner, list, draw->getDisplayListSize(), stride, nativeMode);
++                if (nativeMode == WorldGeometry) {
++                    auto& vertices = model.getVertexData();
++                    aurora_vita_prepare_world_shape(list, vertices.getVtxPosArray(),
++                                                   shape->getVtxDesc(), vertices.getVtxAttrFmtList());
++                }
++            }
+         }
+     }
+ }
+ 
+-static void register_vita_model_arrays(const void* owner, J3DModelData& model, bool extraGeometry) {
++static bool register_vita_model_arrays(const void* owner, J3DModelData& model, unsigned mode) {
+     auto& vertices = model.getVertexData();
+     constexpr unsigned arrayCount = GX_VA_TEX7 - GX_VA_POS + 1;
+     const void* arrays[arrayCount] = {
+@@ -80,11 +93,22 @@ static void register_vita_model_arrays(const void* owner, J3DModelData& model, b
+         if (arrays[i])
+             sizes[i] = vertices.getVtxArraySize(arrays[i]);
+     }
+-    aurora_vita_register_room_arrays(owner, arrays, sizes, extraGeometry);
++    return aurora_vita_register_room_arrays(owner, arrays, sizes, mode);
++}
++
++void tww_vita_register_world_model(const void* owner, J3DModelData& model) {
++    if (model.getWEvlpMtxNum() || !register_vita_model_arrays(owner, model, WorldGeometry))
++        return;
++    aurora_vita_note_world_model();
++    prepare_room_shapes(owner, model, WorldGeometry);
+ }
+ 
+ void tww_vita_register_windfall_object(const void* owner, J3DModelData& model) {
+-    register_vita_model_arrays(owner, model, true);
++    if (aurora_vita_world_geometry_enabled()) {
++        tww_vita_register_world_model(owner, model);
++        return;
++    }
++    register_vita_model_arrays(owner, model, 2);
+     prepare_room_shapes(owner, model, 2);
+ }
+ 
+@@ -521,12 +545,19 @@ cPhs_State daBg_c::create() {
+ 
+     // Windfall can have several background models. Register their immutable
+     // VTX1 arrays and leave the opaque/depth-write check to the GX worker.
+-    const unsigned modelCount = windfall ? 4 : 1;
++    const bool world = aurora_vita_world_geometry_enabled();
++    if (world)
++        pc::writef(2, "vita-world-room stage=%s room=%d\n", stage, roomNo);
++    const unsigned modelCount = world || windfall ? 4 : 1;
+     for (unsigned modelIndex = 0; modelIndex < modelCount; ++modelIndex) {
+         if (!bg[modelIndex].model)
+             continue;
+         auto& model = *bg[modelIndex].model->getModelData();
+-        register_vita_model_arrays(this, model, false);
++        if (world) {
++            tww_vita_register_world_model(this, model);
++            continue;
++        }
++        register_vita_model_arrays(this, model, 0);
+         if (windfall || strcmp(stage, "MajyuE") == 0)
+             prepare_room_shapes(this, model, windfall ? 1 : 0);
+     }
+diff --git a/game/src/d/actor/d_a_lod_bg.cpp b/game/src/d/actor/d_a_lod_bg.cpp
+index c029d13f..31b0014f 100644
+--- a/game/src/d/actor/d_a_lod_bg.cpp
++++ b/game/src/d/actor/d_a_lod_bg.cpp
+@@ -17,6 +17,8 @@
+ #if defined(TWW_VITA_BOOT)
+ void tww_vita_register_windfall_object(const void* owner, J3DModelData& model);
+ void tww_vita_unregister_windfall_objects(const void* owner);
++void tww_vita_register_world_model(const void* owner, J3DModelData& model);
++extern "C" bool aurora_vita_world_geometry_enabled();
+ #endif
+ 
+ #if VERSION == VERSION_DEMO
+@@ -224,7 +226,7 @@ s32 daLodbg_c::getRoomNo() {
+ /* 0000031C-0000046C       .text deleteModelData__9daLodbg_cFv */
+ void daLodbg_c::deleteModelData() {
+ #if defined(TWW_VITA_BOOT)
+-    if (getRoomNo() == dIsleRoom_WindfallIsland_e && mModelData != NULL)
++    if (mModelData != NULL)
+         tww_vita_unregister_windfall_objects(this);
+ #endif
+     if (mMountCommand != NULL) {
+@@ -344,7 +346,11 @@ BOOL daLodbg_c::createModelData() {
+ #endif
+ 
+ #if defined(TWW_VITA_BOOT)
+-    if (getRoomNo() == dIsleRoom_WindfallIsland_e) {
++    if (aurora_vita_world_geometry_enabled()) {
++        tww_vita_register_world_model(this, *mModelData);
++        if (mModelData2)
++            tww_vita_register_world_model(this, *mModelData2);
++    } else if (getRoomNo() == dIsleRoom_WindfallIsland_e) {
+         tww_vita_register_windfall_object(this, *mModelData);
+         tww_vita_register_windfall_object(this, *mModelData2);
+     }
+diff --git a/game/src/d/d_resorce.cpp b/game/src/d/d_resorce.cpp
+index b9b841a4..5d01ead6 100644
+--- a/game/src/d/d_resorce.cpp
++++ b/game/src/d/d_resorce.cpp
+@@ -23,6 +23,35 @@
+ #include "string.h"
+ #include "dolphin/os/OSCache.h"
+ 
++#if defined(TWW_VITA_BOOT)
++extern "C" bool aurora_vita_world_geometry_enabled();
++void tww_vita_register_world_model(const void* owner, J3DModelData& model);
++void tww_vita_unregister_windfall_objects(const void* owner);
++
++static void prepare_world_archive(dRes_info_c& resource, void** loaded) {
++    auto* archive = resource.getArchive();
++    auto* cluster = JKRGetFirstResource('BLS ', archive);
++    const bool deformable = JKRIsFileFinderAvailable(cluster);
++    delete cluster;
++    if (deformable)
++        return;
++
++    static constexpr u32 modelTypes[] = {
++        'BMD ', 'BMDM', 'BMDC', 'BMDS', 'BSMD', 'BDL ', 'BDLM', 'BDLC', 'BDLI',
++    };
++    const auto fileCount = resource.getResNum();
++    for (u32 type : modelTypes) {
++        auto* finder = JKRGetFirstResource(type, archive);
++        for (; JKRIsFileFinderAvailable(finder); finder->findNextFile()) {
++            const auto index = finder->mEntryFileIndex;
++            if (index < fileCount && loaded[index])
++                tww_vita_register_world_model(&resource, *static_cast<J3DModelData*>(loaded[index]));
++        }
++        delete finder;
++    }
++}
++#endif
++
+ /* 8006D804-8006D824       .text __ct__11dRes_info_cFv */
+ dRes_info_c::dRes_info_c()
+     : mCount(0)
+@@ -40,6 +69,9 @@ dRes_info_c::~dRes_info_c() {
+         delete mpDMCommand;
+         mpDMCommand = NULL;
+     } else if (mpArchive != NULL) {
++#if defined(TWW_VITA_BOOT)
++        tww_vita_unregister_windfall_objects(this);
++#endif
+         if (mDataHeap != NULL) {
+             mDoExt_destroySolidHeap(mDataHeap);
+             mDataHeap = NULL;
+@@ -465,6 +497,10 @@ int dRes_info_c::setRes() {
+         DCFlushRangeNoSync(heapStartAddr, heapSize);
+ #else
+         DCStoreRangeNoSync(heapStartAddr, heapSize);
++#endif
++#if defined(TWW_VITA_BOOT)
++        if (mRes && aurora_vita_world_geometry_enabled())
++            prepare_world_archive(*this, mRes);
+ #endif
+     }
+ 

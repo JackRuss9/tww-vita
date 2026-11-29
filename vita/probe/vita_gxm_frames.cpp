@@ -212,6 +212,7 @@ extern "C" void aurora_vita_scene_totals(unsigned long long *scenes, unsigned lo
                                          unsigned long long *depthPasses);
 extern "C" unsigned long long aurora_vita_tex_copies();
 extern "C" void aurora_vita_efb_copy_pair_stats(uint32_t* mode, uint32_t* pairs);
+extern "C" void aurora_vita_world_geometry_stats(uint32_t* stats);
 extern "C" void aurora_vita_log_waits(unsigned frames);
 extern "C" void aurora_vita_log_gpu_scenes();
 extern "C" unsigned aurora_vita_fifo_capacity();
@@ -300,6 +301,11 @@ extern "C" void pc_frame_end()
         uint32_t copy_pair_mode, copy_pairs;
         aurora_vita_efb_copy_pair_stats(&copy_pair_mode, &copy_pairs);
         probe_log(boot_log, "vita-efb-copy-pairs mode=%u recorded=%u\n", unsigned(copy_pair_mode), unsigned(copy_pairs));
+        uint32_t world[7];
+        aurora_vita_world_geometry_stats(world);
+        probe_log(boot_log, "vita-world-geometry models=%u ready=%u rejected=%u native=%u arrays_bytes=%u index_pack_bytes=%u vertex_bytes=%u\n",
+                  unsigned(world[0]), unsigned(world[1]), unsigned(world[2]), unsigned(world[3]),
+                  unsigned(world[4]), unsigned(world[5]), unsigned(world[6]));
         uint32_t native_room[13];
         aurora_vita_native_room_stats(native_room);
         const auto state_gx = native_room[8] + native_room[9] + native_room[10] + native_room[11] + native_room[12];
