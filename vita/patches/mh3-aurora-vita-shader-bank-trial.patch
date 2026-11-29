@@ -1,0 +1,243 @@
+diff --git a/aurora-main/lib/gxm/renderer.cpp b/aurora-main/lib/gxm/renderer.cpp
+--- a/aurora-main/lib/gxm/renderer.cpp
++++ b/aurora-main/lib/gxm/renderer.cpp
+@@ -1546,6 +1546,9 @@
+     if (m_desc.deferredCompile && (!runtime_shader_ready(m_vertexHash, ShaderStage::Vertex) | !runtime_shader_ready(m_fragmentHash, ShaderStage::Fragment)))
+       return GLuint(0);
+ #endif
++#ifdef TWW_GXM_RUNTIME_SHADERS
++    const uint64_t patchStarted = sceKernelGetSystemTimeWide();
++#endif
+     const auto* binary = fragment_binary(m_fragmentHash);
+     m_usesDiscard = sceGxmProgramIsDiscardUsed(binary);
+     m_replacesDepth = sceGxmProgramIsDepthReplaceUsed(binary);
+@@ -1650,6 +1653,14 @@
+     m_desc.fragment.clear();
+     m_program = id;
+     gfx::port_capture::native_program(id, m_vertexHash, m_fragmentHash, m_usesDiscard, m_replacesDepth, m_desc.label, m_capturePortableHashes, m_capturePortableOrigin);
++#ifdef TWW_GXM_RUNTIME_SHADERS
++    const uint64_t patchFinished = sceKernelGetSystemTimeWide();
++    if (patchFinished - patchStarted >= 25000) {
++      static Module shaderTiming("tww-shader-program");
++      shaderTiming.info("vs={:016x} fs={:016x} load_ms={} t_ms={}", m_vertexHash, m_fragmentHash,
++                        (patchFinished - patchStarted) / 1000, patchFinished / 1000);
++    }
++#endif
+     return id;
+   };
+ #if defined(__cpp_exceptions) && defined(TWW_GXM_RUNTIME_SHADERS)
+diff --git a/aurora-main/lib/gxm/runtime_shader.cpp b/aurora-main/lib/gxm/runtime_shader.cpp
+--- a/aurora-main/lib/gxm/runtime_shader.cpp
++++ b/aurora-main/lib/gxm/runtime_shader.cpp
+@@ -68,6 +68,11 @@
+   // its translated Cg, so a cached program loads without the regex-heavy
+   // GLSL-to-Cg translation (seconds per GX program on the Vita).
+   std::map<uint64_t, uint64_t> glslIndex;
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  bool seedLoaded = false;
++  shader_pack::Entries seedPack;
++  std::map<uint64_t, uint64_t> seedIndex;
++#endif
+ };
+ 
+ Store& store() {
+@@ -165,6 +170,31 @@
+   return std::string(Directory) + "/cache.pack";
+ }
+ 
++void read_index(std::map<uint64_t, uint64_t>& out, std::string_view bytes) {
++  for (size_t i = 0; i + 16 <= bytes.size(); i += 16) {
++    uint64_t pair[2];
++    std::memcpy(pair, bytes.data() + i, 16);
++    out[pair[0]] = pair[1];
++  }
++}
++
++#ifdef TWW_GXM_RUNTIME_SHADERS
++std::atomic_bool g_useSeed{true};
++std::atomic<uint32_t> g_localHits{}, g_seedHits{}, g_compiled{};
++
++void load_seed(Store& s) {
++  if (s.seedLoaded)
++    return;
++  s.seedLoaded = true;
++  const auto start = sceKernelGetSystemTimeWide();
++  const std::string bytes = read_text("app0:/shader-bank/cache.pack", 8u << 20);
++  s.seedPack = shader_pack::parse(bytes, uint32_t(RuntimeShaderStage::ScalarFragment), MaxProgramBytes);
++  read_index(s.seedIndex, read_text("app0:/shader-bank/glsl.index", 1u << 20));
++  ShaderLog.info("Vita shader bank loaded entries={} index={} elapsed_ms={}",
++                 s.seedPack.size(), s.seedIndex.size(), (sceKernelGetSystemTimeWide() - start) / 1000);
++}
++#endif
++
+ void load_pack(Store& s) {
+   if (s.packLoaded)
+     return;
+@@ -172,12 +202,7 @@
+   s.packLoaded = true;
+   const std::string bytes = read_text(pack_path(), 64u << 20);
+   s.pack = shader_pack::parse(bytes, uint32_t(RuntimeShaderStage::ScalarFragment), MaxProgramBytes);
+-  const std::string index = read_text(std::string(Directory) + "/glsl.index", 16u << 20);
+-  for (size_t i = 0; i + 16 <= index.size(); i += 16) {
+-    uint64_t pair[2];
+-    std::memcpy(pair, index.data() + i, 16);
+-    s.glslIndex[pair[0]] = pair[1];
+-  }
++  read_index(s.glslIndex, read_text(std::string(Directory) + "/glsl.index", 16u << 20));
+   std::fprintf(stderr, "MH3 GXM shader cache pack: %lu programs (%lu bytes)\n", static_cast<unsigned long>(s.pack.size()), static_cast<unsigned long>(bytes.size()));
+ }
+ 
+@@ -336,19 +361,33 @@
+ // Store lock held. Only the pack, through the GLSL index: no translation.
+ bool load_indexed(Store& s, const Entry& entry, Key key, std::unique_ptr<void, decltype(&std::free)>& candidate, size_t& size) {
+   load_pack(s);
+-  const auto indexed = s.glslIndex.find(glsl_key(entry, key));
+-
+-  if (indexed == s.glslIndex.end())
+-    return false;
+-
+-  const auto packed = s.pack.find({key.first, uint32_t(key.second)});
+-
+-  if (packed == s.pack.end() || packed->second.first != indexed->second || !adopt(candidate, packed->second.second, key.second))
+-    return false;
+-
+-  size = packed->second.second.size();
+-  s.pack.erase(packed);
+-  return true;
++  const auto sourceKey = glsl_key(entry, key);
++  const auto tryPack = [&](shader_pack::Entries& pack, const std::map<uint64_t, uint64_t>& index) {
++    const auto indexed = index.find(sourceKey);
++    const auto packed = pack.find({key.first, uint32_t(key.second)});
++    if (indexed == index.end() || packed == pack.end() || packed->second.first != indexed->second ||
++        !adopt(candidate, packed->second.second, key.second))
++      return false;
++    size = packed->second.second.size();
++    pack.erase(packed);
++    return true;
++  };
++  if (tryPack(s.pack, s.glslIndex)) {
++#ifdef TWW_GXM_RUNTIME_SHADERS
++    g_localHits.fetch_add(1, std::memory_order_relaxed);
++#endif
++    return true;
++  }
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  if (g_useSeed.load(std::memory_order_relaxed)) {
++    load_seed(s);
++    if (tryPack(s.seedPack, s.seedIndex)) {
++      g_seedHits.fetch_add(1, std::memory_order_relaxed);
++      return true;
++    }
++  }
++#endif
++  return false;
+ }
+ 
+ Prepared prepare(const Entry& entry, Key key) {
+@@ -523,6 +562,7 @@
+ struct Job {
+   Key key;
+   Entry* entry; // std::map nodes stay put; source and origin never change
++  uint64_t requestedAt;
+ };
+ std::deque<Job>& jobs() {
+   static std::deque<Job> value;
+@@ -533,21 +573,29 @@
+ 
+ // Store lock held on entry and exit. Translates (unless `p` is given),
+ // tries the per-program files, then compiles without the store lock.
+-const SceGxmProgram* resolve(Store& s, std::unique_lock<std::mutex>& lock, Entry& entry, Key key) {
++const SceGxmProgram* resolve(Store& s, std::unique_lock<std::mutex>& lock, Entry& entry, Key key, uint64_t requestedAt) {
+   lock.unlock();
++  const uint64_t started = sceKernelGetSystemTimeWide();
+   const Prepared p = prepare(entry, key); // the slow GLSL-to-Cg translation
++  const uint64_t translated = sceKernelGetSystemTimeWide();
+   lock.lock();
+   Binary candidate(nullptr, std::free);
+   size_t size = 0;
++  uint64_t compileUs = 0;
+ 
+   if (!load_cached(s, key, p, candidate, size)) {
+     lock.unlock();
+     {
+       std::lock_guard compiler(compiler_mutex());
++      const uint64_t compilerStart = sceKernelGetSystemTimeWide();
+       compile(key, p, entry.origin, candidate, size);
++      compileUs = sceKernelGetSystemTimeWide() - compilerStart;
+     }
+     lock.lock();
+     append_pack(key, p.sourceHash, candidate.get(), size);
++#ifdef TWW_GXM_RUNTIME_SHADERS
++    g_compiled.fetch_add(1, std::memory_order_relaxed);
++#endif
+   }
+   append_index(s, glsl_key(entry, key), p.sourceHash);
+   // Retain the actual runtime compiler output for offline ABI/USSE diagnosis.
+@@ -559,7 +607,14 @@
+     write_text(captured.string() + ".cg", p.cg);
+     write_text(captured.string() + ".origin.json", p.metadata);
+   }
+-  return install(s, entry, candidate, size);
++  const auto* program = install(s, entry, candidate, size);
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  const uint64_t now = sceKernelGetSystemTimeWide();
++  ShaderLog.info("vita-shader-ready id={} queue_ms={} translate_ms={} compile_io_ms={} total_ms={} t_ms={}",
++                 id(key.first, key.second), (started - requestedAt) / 1000, (translated - started) / 1000,
++                 compileUs / 1000, (now - requestedAt) / 1000, now / 1000);
++#endif
++  return program;
+ }
+ 
+ void* compile_thread(void*) {
+@@ -577,7 +632,7 @@
+ #if defined(__cpp_exceptions)
+     if (job.entry->optional) {
+       try {
+-        resolve(s, lock, *job.entry, job.key);
++        resolve(s, lock, *job.entry, job.key, job.requestedAt);
+       } catch (const std::exception& error) {
+         if (!lock.owns_lock())
+           lock.lock();
+@@ -589,7 +644,7 @@
+     } else
+ #endif
+     {
+-      resolve(s, lock, *job.entry, job.key);
++      resolve(s, lock, *job.entry, job.key, job.requestedAt);
+     }
+     g_inFlight.fetch_sub(1, std::memory_order_relaxed);
+   }
+@@ -637,7 +692,7 @@
+ 
+   std::fprintf(stderr, "MH3 GXM SHADER BANK MISS %s (%s): development runtime compile\n", id(hash, stage).c_str(), entry->origin.c_str());
+   entry->queued = true; // no second translation or compile of it meanwhile
+-  return resolve(s, lock, *entry, key);
++  return resolve(s, lock, *entry, key, sceKernelGetSystemTimeWide());
+ }
+ 
+ bool runtime_shader_ready(uint64_t hash, RuntimeShaderStage stage) {
+@@ -669,7 +724,7 @@
+ 
+   entry->queued = true;
+   g_inFlight.fetch_add(1, std::memory_order_relaxed);
+-  jobs().push_back({key, entry});
++  jobs().push_back({key, entry, static_cast<uint64_t>(sceKernelGetSystemTimeWide())});
+   start_compile_thread();
+   store_changed().notify_all();
+   return false;
+@@ -695,4 +750,14 @@
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ extern "C" void aurora_vita_set_async_shaders(int enabled) { aurora::gxm::set_async_runtime_shaders(enabled != 0); }
+ extern "C" int aurora_vita_shaders_compiling() { return aurora::gxm::runtime_shaders_compiling() ? 1 : 0; }
+-#endif
++extern "C" void aurora_vita_set_shader_seed(int enabled) {
++  aurora::gxm::g_useSeed.store(enabled != 0, std::memory_order_relaxed);
++}
++extern "C" void aurora_vita_shader_seed_stats(uint32_t* stats) {
++  using namespace aurora::gxm;
++  stats[0] = g_localHits.exchange(0, std::memory_order_relaxed);
++  stats[1] = g_seedHits.exchange(0, std::memory_order_relaxed);
++  stats[2] = g_compiled.exchange(0, std::memory_order_relaxed);
++  stats[3] = g_inFlight.load(std::memory_order_relaxed);
++}
++#endif

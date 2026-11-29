@@ -41,6 +41,7 @@ extern "C" void aurora_vita_set_async_depth_peek(int enabled);
 extern "C" void aurora_vita_set_prepared_materials(int enabled);
 extern "C" void aurora_vita_set_native_room(int enabled);
 extern "C" void aurora_vita_set_fixed_world_tev(int enabled);
+extern "C" void aurora_vita_set_shader_seed(int enabled);
 extern "C" void aurora_vita_set_efb_copy_pairs(int enabled);
 extern "C" void aurora_vita_set_prepared_shapes(int enabled);
 extern "C" void aurora_vita_set_prepared_shape_cdram(int enabled);
@@ -88,6 +89,7 @@ volatile int g_asyncDepthPeek = 0;
 volatile int g_preparedMaterials;
 volatile int g_nativeRoom;
 volatile int g_fixedWorldTev;
+volatile int g_shaderSeed = 1;
 volatile int g_efbCopyPairs = 0;
 int g_preparedShapes = 0;
 volatile int g_preparedShapeCdram = 0;
@@ -153,6 +155,7 @@ const Item kItems[] = {
     {"draw_distance", "DRAW DISTANCE", &tww_vita_draw_distance, kDistances, 4, PERCENT, 100, -1, 35},
     {"fast_grass", "FAST GRASS", &tww_vita_fast_grass_enabled, kOnOff, 2, ON_OFF, 1},
     {"grass_density", "GRASS DENSITY", &tww_vita_grass_density, kDensities, 3, PERCENT, 100, -1, 25},
+    {"shader_seed", "BUNDLED SHADER BANK (NEXT START)", &g_shaderSeed, kOnOff, 2, ON_OFF, 1},
     {"async_shaders", "BACKGROUND SHADERS", &g_asyncShaders, kOnOff, 2, ON_OFF, 1},
     {"core_layout", "CORE LAYOUT (NEXT START)", &tww_vita_core_layout, kOnOff, 2, CORES, 1},
     {"gx_thread", "GX THREAD (NEXT START)", &g_gxThread, kGxThread, 3, GX_MODE, 2},
@@ -238,8 +241,10 @@ void step(const Item& it, int dir)
         aurora_vita_set_fixed_world_tev(g_fixedWorldTev);
         pc::writef(2, "vita-fixed-world-tev-toggle mode=%d\n", g_fixedWorldTev);
     }
-    if (it.value == &g_efbCopyPairs)
+    if (it.value == &g_efbCopyPairs) {
         aurora_vita_set_efb_copy_pairs(g_efbCopyPairs);
+        pc::writef(2, "vita-efb-copy-pairs-toggle mode=%d\n", int(g_efbCopyPairs));
+    }
     if (it.value == &g_preparedShapes)
         aurora_vita_set_prepared_shapes(g_preparedShapes);
     if (it.value == &g_preparedShapeCdram)
@@ -473,6 +478,8 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_set_prepared_materials(g_preparedMaterials);
     aurora_vita_set_native_room(g_nativeRoom);
     aurora_vita_set_fixed_world_tev(g_fixedWorldTev);
+    aurora_vita_set_shader_seed(g_shaderSeed);
+    pc::writef(2, "vita-shader-seed mode=%d\n", int(g_shaderSeed));
     aurora_vita_set_efb_copy_pairs(g_efbCopyPairs);
     aurora_vita_set_prepared_shapes(g_preparedShapes);
     aurora_vita_set_prepared_shape_cdram(g_preparedShapeCdram);

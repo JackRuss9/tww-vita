@@ -222,6 +222,7 @@ extern "C" unsigned int _newlib_heap_size_user;
 extern "C" void tww_vita_prof_report(int fd, unsigned int frames, void (*log)(int, const char *, ...));
 
 extern "C" void pc_tev_survey_location();
+extern "C" void aurora_vita_shader_seed_stats(uint32_t* stats);
 
 extern "C" void pc_frame_end()
 {
@@ -243,9 +244,26 @@ extern "C" void pc_frame_end()
 
     static uint64_t last_report = sceKernelGetSystemTimeWide();
     static unsigned int submitted, last_presented;
+    static uint64_t previous_end, largest_gap;
+    static unsigned long stalls;
     ++submitted;
     const uint64_t now = sceKernelGetSystemTimeWide();
+    if (previous_end != 0) {
+        const uint64_t gap = now - previous_end;
+        if (gap > largest_gap)
+            largest_gap = gap;
+        if (gap >= 250000)
+            ++stalls;
+    }
+    previous_end = now;
     if (now - last_report >= 10000000) {
+        uint32_t shaders[4];
+        aurora_vita_shader_seed_stats(shaders);
+        probe_log(boot_log, "vita-shader-window local=%u bank=%u compiled=%u queue=%u stalls_250ms=%lu max_gap_ms=%lu t_ms=%llu\n",
+                  unsigned(shaders[0]), unsigned(shaders[1]), unsigned(shaders[2]), unsigned(shaders[3]),
+                  stalls, static_cast<unsigned long>(largest_gap / 1000), static_cast<unsigned long long>(now / 1000));
+        stalls = 0;
+        largest_gap = 0;
         const unsigned int presented = aurora_vita_presented_frames();
         probe_log(boot_log, "vita-frames elapsed_ms=%lu submitted=%u presented=%u\n",
                   static_cast<unsigned long>((now - last_report) / 1000), submitted, presented - last_presented);
