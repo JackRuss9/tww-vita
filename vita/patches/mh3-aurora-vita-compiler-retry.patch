@@ -1,0 +1,109 @@
+diff --git a/aurora-main/lib/gxm/runtime_shader.cpp b/aurora-main/lib/gxm/runtime_shader.cpp
+--- a/aurora-main/lib/gxm/runtime_shader.cpp	2026-11-30 21:00:06.088792933 +0100
++++ b/aurora-main/lib/gxm/runtime_shader.cpp	2026-11-30 21:00:06.078254726 +0100
+@@ -31,6 +31,8 @@
+ #include <psp2/kernel/threadmgr.h>
+ #include <aurora/vita_host_alloc.hpp>
+ 
++extern "C" int tww_vita_core3; // vita_cores.cpp (02.26)
++
+ namespace aurora::gxm {
+ namespace {
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+@@ -258,6 +260,9 @@
+ }
+ // Largest of 80, 72, 64, 56 or 48 MB that the system still has.
+ void* compiler_space_create() {
++  static void* created;
++  if (created)
++    return created; // a compiler restart (02.26) keeps the block
+   SceKernelFreeMemorySizeInfo info{};
+   info.size = sizeof(info);
+   sceKernelGetFreeMemorySize(&info);
+@@ -275,6 +280,7 @@
+     }
+     ShaderLog.info("vita-shader-compiler-memory block_mb={} free_user_kb={} free_cdram_kb={} free_phycont_kb={}", mb,
+                    info.size_user / 1024, info.size_cdram / 1024, info.size_phycont / 1024);
++    created = base;
+     return base;
+   }
+   ShaderLog.info("vita-shader-compiler-memory block_mb=0 (newlib heap) free_user_kb={}", info.size_user / 1024);
+@@ -559,15 +565,30 @@
+   const SceGxmProgram* compiled = safeVertex
+       ? run("O1 without fast math", SHARK_OPT_SAFE, SHARK_DISABLE)
+       : run("O3", SHARK_OPT_FAST, SHARK_ENABLE);
+-  if (!compiled && !safeVertex) {
++  // 02.26: after a "fatal internal error" every later compile fails at once (02.25:
++  // 0dc31afa345c5527_v failed at O1 after 3.8 s, then at O0 in 9 ms), so the compiler
++  // is restarted before each retry, as vitaGL does.
++  const auto restart = [&] {
+     shark_clear_output();
++    shark_end();
++    store().compiler = false;
++    start_compiler(store());
++  };
++  if (!compiled && !safeVertex) {
++    restart();
+     compiled = run("O2", SHARK_OPT_DEFAULT, SHARK_ENABLE);
+   }
+   if (!compiled) {
+-    shark_clear_output();
++    restart();
+     compiled = safeVertex ? run("O0 without fast math", SHARK_OPT_SLOW, SHARK_DISABLE)
+                           : run("O1 without fast math", SHARK_OPT_SAFE, SHARK_DISABLE);
+   }
++  if (!compiled && safeVertex) {
++    restart();
++    compiled = run("O2 without fast math", SHARK_OPT_DEFAULT, SHARK_DISABLE);
++  }
++  if (!compiled)
++    restart(); // leave a working compiler for the next program
+ #else
+   (void)origin;
+   const SceGxmProgram* compiled = shark_compile_shader_extended(cg.c_str(), &compiledSize, shaderType, SHARK_OPT_FAST,
+@@ -670,8 +691,12 @@
+ 
+ void* compile_thread(void*) {
+   VitaHostAllocScope hostAlloc; // never allocate from the game's heaps
+-  // The third core, below the game, GX worker and audio threads.
+-  sceKernelChangeThreadCpuAffinityMask(SCE_KERNEL_THREAD_ID_SELF, SCE_KERNEL_CPU_MASK_USER_2);
++  // The third core, below the game, GX worker and audio threads; 02.26: the fourth one
++  // when CapUnlocker opens it (CORE LAYOUT), so compiles no longer share a core with audio.
++  if (tww_vita_core3 && sceKernelChangeThreadCpuAffinityMask(SCE_KERNEL_THREAD_ID_SELF, SCE_KERNEL_CPU_MASK_USER_0 << 3) >= 0)
++    ShaderLog.info("vita-shader-compile-thread core=3");
++  else
++    sceKernelChangeThreadCpuAffinityMask(SCE_KERNEL_THREAD_ID_SELF, SCE_KERNEL_CPU_MASK_USER_2);
+   sceKernelChangeThreadPriority(SCE_KERNEL_THREAD_ID_SELF, sceKernelGetThreadCurrentPriority() + 16);
+   auto& s = store();
+   std::unique_lock lock(store_mutex());
+@@ -681,7 +706,10 @@
+     const Job job = jobs().front();
+     jobs().pop_front();
+ #if defined(__cpp_exceptions)
+-    if (job.entry->optional) {
++    // 02.26: every background program, not only the optional ones: a program the
++    // compiler cannot build is marked failed (its draws are skipped, as while it was
++    // pending) instead of ending the game (02.25: 0dc31afa345c5527_v).
++    {
+       try {
+         resolve(s, lock, *job.entry, job.key, job.requestedAt);
+       } catch (const std::exception& error) {
+@@ -690,13 +718,13 @@
+         job.entry->failed = true;
+         job.entry->queued = false;
+         store_changed().notify_all();
+-        ShaderLog.report(LOG_ERROR, "Optional Windfall shader {}: {}", id(job.key.first, job.key.second), error.what());
++        ShaderLog.report(LOG_ERROR, "vita-shader-failed {} ({}): {}", id(job.key.first, job.key.second),
++                         job.entry->optional ? "optional" : "skipped from now on", error.what());
+       }
+-    } else
+-#endif
+-    {
+-      resolve(s, lock, *job.entry, job.key, job.requestedAt);
+     }
++#else
++    resolve(s, lock, *job.entry, job.key, job.requestedAt);
++#endif
+     g_inFlight.fetch_sub(1, std::memory_order_relaxed);
+   }
+   return nullptr;
