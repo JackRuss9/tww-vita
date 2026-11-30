@@ -329,6 +329,7 @@ void tww_vita_prof_report(int fd, unsigned int frames,
         cnt(7), cnt(8), cnt(9), cnt(10), cnt(11), cnt(12));
     log(fd, "vita-worker-unmerged-0.1ms arrays=%lu pipeline=%lu textures=%lu bind_groups=%lu uniforms=%lu record=%lu\n",
         s8(13), s8(14), s8(15), s8(16), s8(17), s8(18));
+    log(fd, "vita-worker-aurora-0.1ms aurora=%lu aurora_count=%lu\n", s8(21), cnt(23));
     n = std::snprintf(line, sizeof line, "vita-cpu-scene-0.1ms");
     for (int i = 0; i < g_scnCount && n < 480; ++i)
         n += std::snprintf(line + n, sizeof line - n, " %s=%lu", g_scn[i].name, per(g_scn[i].us));

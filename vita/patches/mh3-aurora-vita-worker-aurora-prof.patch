@@ -1,0 +1,20 @@
+--- a/aurora-main/lib/gx/command_processor.cpp	2026-11-30 16:27:46.672785870 +0100
++++ b/aurora-main/lib/gx/command_processor.cpp	2026-11-30 16:27:46.674192930 +0100
+@@ -748,9 +748,16 @@
+       else if (opcode == CP_CMD_LOAD_CP_REG) kind = 3;
+       else if (opcode == CP_CMD_LOAD_XF_REG) kind = 4;
+       else if (opcode >= CP_CMD_LOAD_INDX_A && opcode <= CP_CMD_LOAD_INDX_D) kind = 5;
++      // 02.24: "other" split in two: Aurora commands (texture objects, TLUTs, array bases,
++      // tasks, prepared tokens) in slot 21 with their count in 23; the rest stays in 6.
++      int slot = kind;
++      if (kind == 6 && opcode == GX_LOAD_AURORA) {
++        slot = 21;
++        ++::aurora::gx::g_vitaWorkerProfUs[23];
++      }
+       if (kind < 6) ++::aurora::gx::g_vitaWorkerProfUs[7 + kind];
+       if (s_vprofSampled) {
+-        ::aurora::gx::g_vitaWorkerProfUs[kind] += sceKernelGetProcessTimeWide() - vprofCmd;
++        ::aurora::gx::g_vitaWorkerProfUs[slot] += sceKernelGetProcessTimeWide() - vprofCmd;
+         s_vprofSampled = false;
+       }
+     }
