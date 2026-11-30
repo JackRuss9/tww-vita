@@ -1,0 +1,127 @@
+diff --git a/aurora-main/lib/gxm/runtime_shader.cpp b/aurora-main/lib/gxm/runtime_shader.cpp
+--- a/aurora-main/lib/gxm/runtime_shader.cpp	2026-11-30 21:06:27.791171900 +0100
++++ b/aurora-main/lib/gxm/runtime_shader.cpp	2026-11-30 21:06:27.780658227 +0100
+@@ -13,6 +13,7 @@
+ #include <algorithm>
+ #include <chrono>
+ #include <cstdio>
++#include <cctype>
+ #include <cstdlib>
+ #include <cstring>
+ #include <filesystem>
+@@ -508,6 +509,74 @@
+ }
+ 
+ // Compiler lock held, store lock not. Writes the per-program files.
++// 02.27: a copy of a Cg program the Vita compiler rejects, with the same results.
++// - Every `for (uint i = 0u; i < N; i++) { if (C) { continue; } BODY }` becomes N blocks
++//   `{ const uint i = Ku; if (C) { } else { BODY } }`: constant light indices.
++// - `NAME[x]` becomes `NAME[0]` for arrays declared `TYPE NAME[1];` (the only valid index).
++std::string rewrite_for_compiler(const std::string& cg) {
++  std::string out = cg;
++  static const std::string head = "for (uint i = 0u; i < ";
++  size_t pos = 0;
++  while ((pos = out.find(head, pos)) != std::string::npos) {
++    const size_t countStart = pos + head.size();
++    const size_t countEnd = out.find("u; i++) {", countStart);
++    if (countEnd == std::string::npos || countEnd - countStart > 2)
++      break;
++    const int count = std::atoi(out.substr(countStart, countEnd - countStart).c_str());
++    const size_t bodyStart = countEnd + std::strlen("u; i++) {");
++    int depth = 1;
++    size_t i = bodyStart;
++    for (; i < out.size() && depth > 0; ++i) {
++      if (out[i] == '{')
++        ++depth;
++      else if (out[i] == '}')
++        --depth;
++    }
++    if (depth != 0 || count <= 0 || count > 16)
++      break;
++    std::string body = out.substr(bodyStart, i - 1 - bodyStart);
++    const size_t cont = body.find("{ continue; }");
++    if (cont == std::string::npos) {
++      pos = i;
++      continue;
++    }
++    body = body.substr(0, cont) + "{ } else {" + body.substr(cont + std::strlen("{ continue; }")) + "}";
++    std::string unrolled;
++    for (int k = 0; k < count; ++k)
++      unrolled += "{ const uint i = " + std::to_string(k) + "u; " + body + " }\n";
++    out.replace(pos, i - pos, unrolled);
++    pos += unrolled.size();
++  }
++  // One-element arrays indexed with a variable.
++  size_t decl = 0;
++  while ((decl = out.find("[1];", decl)) != std::string::npos) {
++    size_t nameEnd = decl, nameStart = decl;
++    while (nameStart > 0 && (std::isalnum(static_cast<unsigned char>(out[nameStart - 1])) || out[nameStart - 1] == '_'))
++      --nameStart;
++    const std::string name = out.substr(nameStart, nameEnd - nameStart);
++    decl += 4;
++    // A declaration has a type before the name (`float4x3 nrm_mtx[1];`), not a
++    // semantic (`uint4 vwords[65536] : BUFFER[1];`).
++    size_t before = nameStart;
++    while (before > 0 && out[before - 1] == ' ')
++      --before;
++    if (name.empty() || before == 0 || !(std::isalnum(static_cast<unsigned char>(out[before - 1])) || out[before - 1] == '_'))
++      continue;
++    const std::string use = name + "[";
++    size_t u = 0;
++    while ((u = out.find(use, u)) != std::string::npos) {
++      const size_t close = out.find(']', u);
++      if (close == std::string::npos)
++        break;
++      const std::string index = out.substr(u + use.size(), close - u - use.size());
++      if (index != "1" && index != "0" && index.find_first_of(";{}") == std::string::npos)
++        out.replace(u + use.size(), index.size(), "0");
++      u += use.size();
++    }
++  }
++  return out;
++}
++
+ void compile(Key key, const Prepared& p, const std::string& origin, Binary& candidate, size_t& size) {
+   const auto [hash, stage] = key;
+   const auto& cg = p.cg;
+@@ -536,12 +605,13 @@
+   const auto shaderType = stage == RuntimeShaderStage::Vertex ? SHARK_VERTEX_SHADER : SHARK_FRAGMENT_SHADER;
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+   const auto shaderId = id(hash, stage);
++  const std::string* source = &cg; // 02.27: a rewritten copy for the last retries
+   const auto run = [&](const char* options, shark_opt optimization, int fastMath) {
+-    ShaderLog.info("Compile {} ({}) {} ({} bytes)", shaderId, origin, options, cg.size());
+-    compiledSize = static_cast<uint32_t>(cg.size());
++    ShaderLog.info("Compile {} ({}) {} ({} bytes)", shaderId, origin, options, source->size());
++    compiledSize = static_cast<uint32_t>(source->size());
+     const auto begin = std::chrono::steady_clock::now();
+     compilerError[0] = '\0';
+-    const auto* result = shark_compile_shader_extended(cg.c_str(), &compiledSize, shaderType, optimization,
++    const auto* result = shark_compile_shader_extended(source->c_str(), &compiledSize, shaderType, optimization,
+                                                        fastMath, SHARK_DISABLE, SHARK_ENABLE);
+     if (compilerError[0] != '\0')
+       ShaderLog.report(LOG_ERROR, "Cg compiler error: {}", compilerError);
+@@ -587,6 +657,23 @@
+     restart();
+     compiled = run("O2 without fast math", SHARK_OPT_DEFAULT, SHARK_DISABLE);
+   }
++  // 02.27: 0dc31afa345c5527_v (a lit vertex program, Dragon Roost) fails at every level.
++  // The last retries compile a rewritten copy: the light loop unrolled with constant
++  // light indices, and a dynamic index into a one-element matrix array made constant.
++  // Same results; the original Cg stays the cache key.
++  std::string rewritten;
++  if (!compiled && safeVertex) {
++    rewritten = rewrite_for_compiler(cg);
++    if (rewritten != cg) {
++      source = &rewritten;
++      restart();
++      compiled = run("rewritten O1 without fast math", SHARK_OPT_SAFE, SHARK_DISABLE);
++      if (!compiled) {
++        restart();
++        compiled = run("rewritten O0 without fast math", SHARK_OPT_SLOW, SHARK_DISABLE);
++      }
++    }
++  }
+   if (!compiled)
+     restart(); // leave a working compiler for the next program
+ #else
