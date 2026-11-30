@@ -1,0 +1,140 @@
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -39,6 +39,7 @@
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ Module ShaderLog("aurora::gxm::shader");
+ char compilerError[384];
++bool g_compilerBroken = false; // 02.28: set after "fatal internal error"
+ constexpr const char* Directory = "ux0:/data/tww/shaders";
+ struct UtilityShader {
+   uint64_t key;
+@@ -626,56 +627,76 @@
+ #endif
+     return result;
+   };
+-  // GX vertex programs fault the Vita compiler at O3 ("fatal internal error",
+-  // which takes the process down before any fallback runs): 2a4f5a80355c9dd3,
+-  // 423e4a681fc7ae43, aa6a00a9790047fa and 23c61c0e983692c9 so far. A list of
+-  // hashes breaks whenever the generator changes a source, so every vertex
+-  // program uses the settings that compiled all of them.
++  // GX vertex programs fault the Vita compiler at O3 ("fatal internal error"):
++  // 2a4f5a80355c9dd3, 423e4a681fc7ae43, aa6a00a9790047fa and 23c61c0e983692c9, so
++  // every vertex program uses O1 without fast math.
++  //
++  // 02.28: 0dc31afa345c5527_v (Dragon Roost, lava room) ends in "fatal internal error"
++  // at every level. After that error the compiler is broken: later compiles fail at
++  // once (02.25), and restarting it (shark_end/shark_init, 02.26/02.27) faults inside
++  // SceShaccCg and takes the game down. So:
++  //  - vertex programs compile a rewritten copy (light loop unrolled with constant
++  //    indices, a dynamic index into a one-element matrix array made constant); same
++  //    results, the original Cg stays the cache key;
++  //  - a "<id>.attempt" file is written before compiling and removed on success. A
++  //    program left with one (the game died while compiling it) is retried once at O0;
++  //    with two, or after a compile error, it is skipped from then on (its draws are
++  //    not drawn) instead of being compiled again;
++  //  - after a fatal error the compiler is never restarted or used again in this run:
++  //    new programs wait for the next start.
++  const auto attemptPath = base.string() + ".attempt";
++  int attempts = 0;
++  if (FILE* f = std::fopen(attemptPath.c_str(), "rb")) {
++    attempts = std::fgetc(f) - '0';
++    std::fclose(f);
++    if (attempts < 1 || attempts > 9)
++      attempts = 1;
++  }
++  if (attempts >= 2)
++    AURORA_THROW(std::runtime_error("skipped: it crashed or broke the shader compiler before (delete " + attemptPath + " to retry)"));
++  if (g_compilerBroken)
++    AURORA_THROW(std::runtime_error("shader compiler unavailable after a fatal error; compiled on the next start"));
++  write_text(attemptPath, attempts == 0 ? "1" : "2");
+   const bool safeVertex = stage == RuntimeShaderStage::Vertex;
+-  const SceGxmProgram* compiled = safeVertex
+-      ? run("O1 without fast math", SHARK_OPT_SAFE, SHARK_DISABLE)
+-      : run("O3", SHARK_OPT_FAST, SHARK_ENABLE);
+-  // 02.26: after a "fatal internal error" every later compile fails at once (02.25:
+-  // 0dc31afa345c5527_v failed at O1 after 3.8 s, then at O0 in 9 ms), so the compiler
+-  // is restarted before each retry, as vitaGL does.
+-  const auto restart = [&] {
+-    shark_clear_output();
+-    shark_end();
+-    store().compiler = false;
+-    start_compiler(store());
+-  };
+-  if (!compiled && !safeVertex) {
+-    restart();
+-    compiled = run("O2", SHARK_OPT_DEFAULT, SHARK_ENABLE);
+-  }
+-  if (!compiled) {
+-    restart();
+-    compiled = safeVertex ? run("O0 without fast math", SHARK_OPT_SLOW, SHARK_DISABLE)
+-                          : run("O1 without fast math", SHARK_OPT_SAFE, SHARK_DISABLE);
+-  }
+-  if (!compiled && safeVertex) {
+-    restart();
+-    compiled = run("O2 without fast math", SHARK_OPT_DEFAULT, SHARK_DISABLE);
+-  }
+-  // 02.27: 0dc31afa345c5527_v (a lit vertex program, Dragon Roost) fails at every level.
+-  // The last retries compile a rewritten copy: the light loop unrolled with constant
+-  // light indices, and a dynamic index into a one-element matrix array made constant.
+-  // Same results; the original Cg stays the cache key.
+   std::string rewritten;
+-  if (!compiled && safeVertex) {
++  if (safeVertex) {
+     rewritten = rewrite_for_compiler(cg);
+     if (rewritten != cg) {
+       source = &rewritten;
+-      restart();
+-      compiled = run("rewritten O1 without fast math", SHARK_OPT_SAFE, SHARK_DISABLE);
+-      if (!compiled) {
+-        restart();
+-        compiled = run("rewritten O0 without fast math", SHARK_OPT_SLOW, SHARK_DISABLE);
+-      }
++      ShaderLog.info("vita-shader-rewrite {} bytes={}->{}", shaderId, cg.size(), rewritten.size());
+     }
+   }
+-  if (!compiled)
+-    restart(); // leave a working compiler for the next program
++  const bool retry = attempts > 0;
++  const auto fatal = [] { return std::strstr(compilerError, "fatal") != nullptr; };
++  const SceGxmProgram* compiled = nullptr;
++  if (safeVertex)
++    compiled = retry ? run("O0 without fast math", SHARK_OPT_SLOW, SHARK_DISABLE)
++                     : run("O1 without fast math", SHARK_OPT_SAFE, SHARK_DISABLE);
++  else
++    compiled = retry ? run("O1 without fast math", SHARK_OPT_SAFE, SHARK_DISABLE)
++                     : run("O3", SHARK_OPT_FAST, SHARK_ENABLE);
++  // An ordinary compile error leaves the compiler usable: one more try.
++  if (!compiled && !fatal()) {
++    shark_clear_output();
++    if (source != &cg) { // a rewrite the compiler rejects: the original, same settings
++      source = &cg;
++      compiled = retry ? run("O0 without fast math", SHARK_OPT_SLOW, SHARK_DISABLE)
++                       : run("O1 without fast math", SHARK_OPT_SAFE, SHARK_DISABLE);
++    } else if (safeVertex)
++      compiled = run(retry ? "O1 without fast math" : "O0 without fast math",
++                     retry ? SHARK_OPT_SAFE : SHARK_OPT_SLOW, SHARK_DISABLE);
++    else
++      compiled = run("O1 without fast math", SHARK_OPT_SAFE, SHARK_DISABLE);
++  }
++  if (!compiled) {
++    if (fatal()) {
++      g_compilerBroken = true;
++      ShaderLog.report(LOG_ERROR, "vita-shader-compiler-broken by {}: later programs wait for the next start", shaderId);
++    }
++    write_text(attemptPath, "2");
++  } else {
++    std::filesystem::remove(attemptPath, error);
++  }
+ #else
+   (void)origin;
+   const SceGxmProgram* compiled = shark_compile_shader_extended(cg.c_str(), &compiledSize, shaderType, SHARK_OPT_FAST,
+@@ -906,7 +927,7 @@
+   s.entries.clear();
+   s.residentBytes = 0;
+ 
+-  if (s.compiler) {
++  if (s.compiler && !g_compilerBroken) { // 02.28: shark_end faults after a fatal error
+     shark_end();
+     s.compiler = false;
+   }

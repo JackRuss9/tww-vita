@@ -310,7 +310,7 @@ extern "C" void pc_frame_end()
         uint32_t material_mode, material_packets, material_fallback, material_regs, material_bytes, material_entries;
         aurora_vita_prepared_material_stats(&material_mode, &material_packets, &material_fallback,
                                            &material_regs, &material_bytes, &material_entries);
-        probe_log(boot_log, "vita-prepared-materials mode=%u packets=%u fallback=%u reg_ops=%u saved_fifo_bytes=%u cached=%u\n",
+        probe_log(boot_log, "vita-prepared-materials mode=%u reused=%u resolved=%u reg_ops=%u saved_fifo_bytes=%u cached=%u\n",
                   static_cast<unsigned>(material_mode), static_cast<unsigned>(material_packets),
                   static_cast<unsigned>(material_fallback), static_cast<unsigned>(material_regs),
                   static_cast<unsigned>(material_bytes), static_cast<unsigned>(material_entries));

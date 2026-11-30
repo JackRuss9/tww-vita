@@ -168,7 +168,7 @@ const Item kItems[] = {
     {"material_bindings", "REUSE MATERIAL BINDINGS", &g_materialBindings, kOnOff, 2, ON_OFF, 1, 0},
     {"static_texture_reuse", "STATIC TEXTURE REUSE", &g_staticTextureReuse, kOnOff, 2, ON_OFF, 0},
     {"async_depth_peek", "ASYNC DEPTH READBACK", &g_asyncDepthPeek, kOnOff, 2, ON_OFF, 0},
-    {"prepared_materials", "PREPARED MODEL MATERIALS", &g_preparedMaterials, kOnOff, 2, ON_OFF, 0},
+    {"prepared_materials2", "PREPARED MATERIALS", &g_preparedMaterials, kOnOff, 2, ON_OFF, 1},
     {"native_room", "GXM DIRECT", &g_nativeRoom, kNativeGxm, 4, WINDFALL_GXM, 1, 0},
     {"fixed_world_tev", "FIXED WORLD SHADER", &g_fixedWorldTev, kOnOff, 2, ON_OFF, 0},
     {"efb_copy_pairs", "PAIR FRAMEBUFFER COPIES", &g_efbCopyPairs, kOnOff, 2, ON_OFF, 0},

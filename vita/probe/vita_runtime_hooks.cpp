@@ -329,6 +329,31 @@ void tww_vita_prof_report(int fd, unsigned int frames,
         cnt(7), cnt(8), cnt(9), cnt(10), cnt(11), cnt(12));
     log(fd, "vita-worker-unmerged-0.1ms arrays=%lu pipeline=%lu textures=%lu bind_groups=%lu uniforms=%lu record=%lu\n",
         s8(13), s8(14), s8(15), s8(16), s8(17), s8(18));
+    {
+        // 02.28: the timer itself. Every sampled command pays about one timer read in its
+        // own time, and a sampled unmerged draw about 13 (its parts are timed too), so the
+        // cheap, frequent commands (BP above all) look far costlier than they are. This
+        // line takes that cost out: real worker time by kind.
+        static unsigned long long timerNs = 0;
+        if (timerNs == 0) {
+            const unsigned long long a = sceKernelGetProcessTimeWide();
+            unsigned long long sink = 0;
+            for (int i = 0; i < 4000; ++i)
+                sink += sceKernelGetProcessTimeWide();
+            const unsigned long long b = sceKernelGetProcessTimeWide();
+            timerNs = (b - a) * 1000ull / 4000ull + (sink & 0); // ns per read
+            if (timerNs == 0)
+                timerNs = 1;
+        }
+        const auto adj = [&](unsigned slot, unsigned countSlot, unsigned reads) -> unsigned long {
+            const unsigned long long t = w[slot] * 8ull * 1000ull; // ns
+            const unsigned long long o = w[countSlot] * reads * timerNs;
+            return static_cast<unsigned long>((t > o ? t - o : 0) / 1000ull / frames / 100);
+        };
+        log(fd, "vita-worker-real-0.1ms timer_ns=%lu merged=%lu unmerged=%lu bp=%lu cp=%lu xf=%lu aurora=%lu\n",
+            static_cast<unsigned long>(timerNs), adj(0, 7, 1), adj(1, 8, 13), adj(2, 9, 1), adj(3, 10, 1),
+            adj(4, 11, 1), adj(21, 23, 1));
+    }
     log(fd, "vita-worker-aurora-0.1ms aurora=%lu aurora_count=%lu texobj=%lu tlut=%lu task=%lu rest=%lu "
             "texobj_count=%lu task_count=%lu rest_count=%lu\n",
         s8(21), cnt(23), s8(24), s8(25), s8(26), s8(27), cnt(28), cnt(29), cnt(30));

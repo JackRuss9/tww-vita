@@ -116,7 +116,7 @@ SceShaccCgExt and taiHEN stubs. Use a VitaSDK with GNU ld support for
 ```sh
 git -C "$SW" apply "$PWD/vita/patches/switchwaker-vita-gcc.patch" "$PWD/vita/patches/switchwaker-vita-gx-ownership.patch" "$PWD/vita/patches/switchwaker-vita-title-log.patch" "$PWD/vita/patches/switchwaker-vita-first-painter.patch" "$PWD/vita/patches/switchwaker-vita-frame-tail.patch" "$PWD/vita/patches/switchwaker-vita-muted-opening.patch" "$PWD/vita/patches/switchwaker-vita-muted-waves.patch" "$PWD/vita/patches/switchwaker-vita-muted-listener.patch" "$PWD/vita/patches/switchwaker-vita-muted-ambience.patch" "$PWD/vita/patches/switchwaker-vita-muted-playback.patch" "$PWD/vita/patches/switchwaker-vita-muted-animation.patch" "$PWD/vita/patches/switchwaker-vita-title-sparkle.patch" "$PWD/vita/patches/switchwaker-vita-name-heap-trace.patch" "$PWD/vita/patches/switchwaker-vita-card-commit.patch" "$PWD/vita/patches/switchwaker-vita-card-poll.patch" "$PWD/vita/patches/switchwaker-vita-minimap-alpha.patch" "$PWD/vita/patches/switchwaker-vita-fast-grass.patch" "$PWD/vita/patches/switchwaker-vita-gx-sync.patch" "$PWD/vita/patches/switchwaker-vita-audio-option.patch" "$PWD/vita/patches/switchwaker-vita-title-sparkle-option.patch" "$PWD/vita/patches/switchwaker-vita-icon-draw-trace.patch" "$PWD/vita/patches/switchwaker-vita-draw-distance.patch" "$PWD/vita/patches/switchwaker-vita-cpu-profile.patch" "$PWD/vita/patches/switchwaker-vita-frame-heap.patch" "$PWD/vita/patches/switchwaker-vita-real-shadows.patch" "$PWD/vita/patches/switchwaker-vita-resident-room-arrays.patch" "$PWD/vita/patches/switchwaker-vita-prepared-room-shapes.patch" "$PWD/vita/patches/switchwaker-vita-prepared-shapes-windfall.patch" "$PWD/vita/patches/switchwaker-vita-limit-real-shadows.patch" "$PWD/vita/patches/switchwaker-vita-prepared-model-materials.patch" "$PWD/vita/patches/switchwaker-vita-material-coverage.patch" "$PWD/vita/patches/switchwaker-vita-windfall-direct.patch" "$PWD/vita/patches/switchwaker-vita-windfall-combined.patch" "$PWD/vita/patches/switchwaker-vita-world-geometry.patch"
 git -C "$AURORA" apply "$PWD/vita/patches/aurora-vita-dvd.patch"
-git -C "$GXM/.." apply "$PWD/vita/patches/mh3-aurora-vita-gxm.patch" "$PWD/vita/patches/mh3-aurora-public-gx.patch" "$PWD/vita/patches/mh3-aurora-public-gx-headers.patch" "$PWD/vita/patches/mh3-aurora-vita-fatal-log.patch" "$PWD/vita/patches/mh3-aurora-vita-recorded-gx.patch" "$PWD/vita/patches/mh3-aurora-vita-packed-shader-fetch.patch" "$PWD/vita/patches/mh3-aurora-vita-host-alloc.patch" "$PWD/vita/patches/mh3-aurora-vita-present-probe.patch" "$PWD/vita/patches/mh3-aurora-vita-present-efb.patch" "$PWD/vita/patches/mh3-aurora-vita-title-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-copy-host-alloc.patch" "$PWD/vita/patches/mh3-aurora-vita-outset-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-fractional-dst-alpha.patch" "$PWD/vita/patches/mh3-aurora-vita-fps-and-swim-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-palette-and-efb.patch" "$PWD/vita/patches/mh3-aurora-vita-toon-float-tev-and-scale.patch" "$PWD/vita/patches/mh3-aurora-vita-settings-menu.patch" "$PWD/vita/patches/mh3-aurora-vita-safe-vertex-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-param-cache-and-icon-trace.patch" "$PWD/vita/patches/mh3-aurora-vita-icon-palette-trace.patch" "$PWD/vita/patches/mh3-aurora-vita-gx-thread.patch" "$PWD/vita/patches/mh3-aurora-vita-resident-room-arrays.patch" "$PWD/vita/patches/mh3-aurora-vita-material-bindings.patch" "$PWD/vita/patches/mh3-aurora-vita-static-texture-reuse.patch" "$PWD/vita/patches/mh3-aurora-vita-async-depth-peek.patch" "$PWD/vita/patches/mh3-aurora-vita-prepared-room-shapes.patch" "$PWD/vita/patches/mh3-aurora-vita-room-shape-cdram.patch" "$PWD/vita/patches/mh3-aurora-vita-extra-draw-buffer.patch" "$PWD/vita/patches/mh3-aurora-vita-early-draw-buffer-return.patch" "$PWD/vita/patches/mh3-aurora-vita-prepared-model-materials.patch" "$PWD/vita/patches/mh3-aurora-vita-material-coverage.patch" "$PWD/vita/patches/mh3-aurora-vita-windfall-direct.patch" "$PWD/vita/patches/mh3-aurora-vita-windfall-combined.patch" "$PWD/vita/patches/mh3-aurora-vita-efb-copy-pairs.patch" "$PWD/vita/patches/mh3-aurora-vita-world-geometry.patch" "$PWD/vita/patches/mh3-aurora-vita-tev-survey.patch" "$PWD/vita/patches/mh3-aurora-vita-fixed-world-tev.patch" "$PWD/vita/patches/mh3-aurora-vita-shader-bank-trial.patch" "$PWD/vita/patches/mh3-aurora-vita-worker-aurora-prof.patch" "$PWD/vita/patches/mh3-aurora-vita-compiler-memory.patch" "$PWD/vita/patches/mh3-aurora-vita-compiler-retry.patch" "$PWD/vita/patches/mh3-aurora-vita-compiler-rewrite.patch"
+git -C "$GXM/.." apply "$PWD/vita/patches/mh3-aurora-vita-gxm.patch" "$PWD/vita/patches/mh3-aurora-public-gx.patch" "$PWD/vita/patches/mh3-aurora-public-gx-headers.patch" "$PWD/vita/patches/mh3-aurora-vita-fatal-log.patch" "$PWD/vita/patches/mh3-aurora-vita-recorded-gx.patch" "$PWD/vita/patches/mh3-aurora-vita-packed-shader-fetch.patch" "$PWD/vita/patches/mh3-aurora-vita-host-alloc.patch" "$PWD/vita/patches/mh3-aurora-vita-present-probe.patch" "$PWD/vita/patches/mh3-aurora-vita-present-efb.patch" "$PWD/vita/patches/mh3-aurora-vita-title-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-copy-host-alloc.patch" "$PWD/vita/patches/mh3-aurora-vita-outset-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-fractional-dst-alpha.patch" "$PWD/vita/patches/mh3-aurora-vita-fps-and-swim-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-palette-and-efb.patch" "$PWD/vita/patches/mh3-aurora-vita-toon-float-tev-and-scale.patch" "$PWD/vita/patches/mh3-aurora-vita-settings-menu.patch" "$PWD/vita/patches/mh3-aurora-vita-safe-vertex-compiler.patch" "$PWD/vita/patches/mh3-aurora-vita-param-cache-and-icon-trace.patch" "$PWD/vita/patches/mh3-aurora-vita-icon-palette-trace.patch" "$PWD/vita/patches/mh3-aurora-vita-gx-thread.patch" "$PWD/vita/patches/mh3-aurora-vita-resident-room-arrays.patch" "$PWD/vita/patches/mh3-aurora-vita-material-bindings.patch" "$PWD/vita/patches/mh3-aurora-vita-static-texture-reuse.patch" "$PWD/vita/patches/mh3-aurora-vita-async-depth-peek.patch" "$PWD/vita/patches/mh3-aurora-vita-prepared-room-shapes.patch" "$PWD/vita/patches/mh3-aurora-vita-room-shape-cdram.patch" "$PWD/vita/patches/mh3-aurora-vita-extra-draw-buffer.patch" "$PWD/vita/patches/mh3-aurora-vita-early-draw-buffer-return.patch" "$PWD/vita/patches/mh3-aurora-vita-prepared-model-materials.patch" "$PWD/vita/patches/mh3-aurora-vita-material-coverage.patch" "$PWD/vita/patches/mh3-aurora-vita-windfall-direct.patch" "$PWD/vita/patches/mh3-aurora-vita-windfall-combined.patch" "$PWD/vita/patches/mh3-aurora-vita-efb-copy-pairs.patch" "$PWD/vita/patches/mh3-aurora-vita-world-geometry.patch" "$PWD/vita/patches/mh3-aurora-vita-tev-survey.patch" "$PWD/vita/patches/mh3-aurora-vita-fixed-world-tev.patch" "$PWD/vita/patches/mh3-aurora-vita-shader-bank-trial.patch" "$PWD/vita/patches/mh3-aurora-vita-worker-aurora-prof.patch" "$PWD/vita/patches/mh3-aurora-vita-compiler-memory.patch" "$PWD/vita/patches/mh3-aurora-vita-compiler-retry.patch" "$PWD/vita/patches/mh3-aurora-vita-compiler-rewrite.patch" "$PWD/vita/patches/mh3-aurora-vita-compiler-safe.patch" "$PWD/vita/patches/mh3-aurora-vita-prepared-materials.patch"
 cmake -S "$GXM" -B build-vita-gxm -G Ninja -DCMAKE_TOOLCHAIN_FILE="$VITASDK/share/vita.toolchain.cmake" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_FLAGS=-fno-short-enums -DCMAKE_CXX_FLAGS=-fno-short-enums -DBUILD_SHARED_LIBS=OFF -DFT_DISABLE_BZIP2=ON -DAURORA_ENABLE_CARD=OFF -DAURORA_ENABLE_DVD=OFF -DAURORA_SDL3_PROVIDER=vendor -DAURORA_SDL3_LINKAGE=static -DTWW_GXM_RUNTIME_SHADERS=ON -DTWW_GXM_TEV_SURVEY=OFF -DTWW_VITASHARK_PREFIX="$SHARK"
 cmake --build build-vita-gxm --target aurora_gx aurora_gd aurora_os aurora_mtx aurora_vi aurora_ms
 bash "$SW/native/tools/fetch_recompcore.sh"
@@ -1676,3 +1676,48 @@ a variable index into a one-element matrix array.
   a constant index (`{ const uint i = Ku; if (C) { } else { BODY } }`), and
   variable indices into one-element arrays made `[0]`. Same results; the
   original Cg stays the cache key. Logged as "rewritten O1 ...".
+
+### 02.28: a safe shader compiler path, and prepared materials (phase 1, worker side)
+
+**The Dragon Roost lava room crash (M_NewD2 Room13).** The 02.27 dump: a
+prefetch abort with LR inside SceShaccCg, right after
+`0dc31afa345c5527_v O1 without fast math ok=false` ("fatal internal error"
+after 4 s). After that error the compiler is broken, and the 02.26/02.27
+restart (shark_end/shark_init) faults inside it, so no fallback ever ran.
+
+- Vertex programs compile the rewritten copy (light loop unrolled with
+  constant indices, variable index into a one-element array made `[0]`) first,
+  whenever the rewrite changes them; the failing original never reaches the
+  compiler. If the compiler rejects a rewrite with an ordinary error, the
+  original is tried with the same settings. The original Cg stays the cache key;
+  programs already in the cache are not recompiled.
+- The compiler is never restarted. After a "fatal internal error" it is not
+  used again in that run (`vita-shader-compiler-broken`): new programs wait for
+  the next start, their draws are skipped meanwhile.
+- `<id>.attempt` in ux0:data/tww/shaders is written before a compile and
+  removed after it succeeds. A program left with one (the game died while
+  compiling it) is retried once at O0; with two, or after a failed compile, it
+  is skipped from then on (`vita-shader-failed ... skipped`). Deleting the file
+  retries it.
+
+**Prepared materials, worker side (PREPARED MATERIALS, on by default; the menu
+key changed, so a saved OFF from the old 02.10 option does not carry over).**
+A texture-state generation is bumped by everything that can change what a
+draw's sampled textures resolve to: texture objects and TLUTs that differ,
+texture BP registers that change, TLUT loads, EFB copies and copy evictions,
+texture invalidations. A draw whose pipeline, texture generation and frame are
+the previous draw's (the shapes of one J3D material, the quads of one particle
+emitter, the panes of one 2D picture) reuses its texture bindings and bind
+groups instead of resolving every texture and rebuilding/hashing the
+bind-group key (textures + bind groups were ~6 ms/frame of worker time in the
+dungeon). `vita-prepared-materials reused=/resolved=` counts both per log
+window. The 02.10 material tokens (the same registers replayed from a copy:
+fewer FIFO bytes, no worker time saved) stay off.
+
+**Honest worker numbers.** The CPU profile times one command in eight with
+`sceKernelGetProcessTimeWide`, and the timer's own cost was inside every
+sample: ~18 000 BP registers a frame showed as 17–19 ms, while the whole worker
+was busy 43 ms (`vita-gx-thread worker=`) against a profile sum of ~60 ms. The
+new `vita-worker-real-0.1ms` line measures the timer and takes its cost out
+(one read per sampled command, ~13 per sampled unmerged draw). It decides
+where the next material work goes.
