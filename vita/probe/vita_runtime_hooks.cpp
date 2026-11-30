@@ -319,8 +319,8 @@ void tww_vita_prof_report(int fd, unsigned int frames,
     }
     // The GX worker (Aurora command_processor.cpp lists the slots): one command in eight is
     // timed, so those times are scaled by 8; counts are per frame.
-    unsigned long long w[24];
-    aurora_vita_worker_prof(w, 24);
+    unsigned long long w[32];
+    aurora_vita_worker_prof(w, 32);
     const auto s8 = [&](unsigned i) { return per(w[i] * 8); };
     const auto cnt = [&](unsigned i) { return static_cast<unsigned long>(w[i] / frames); };
     log(fd, "vita-worker-0.1ms merged=%lu unmerged=%lu bp=%lu cp=%lu xf=%lu xf_indexed=%lu other=%lu render=%lu present=%lu\n",
@@ -329,7 +329,9 @@ void tww_vita_prof_report(int fd, unsigned int frames,
         cnt(7), cnt(8), cnt(9), cnt(10), cnt(11), cnt(12));
     log(fd, "vita-worker-unmerged-0.1ms arrays=%lu pipeline=%lu textures=%lu bind_groups=%lu uniforms=%lu record=%lu\n",
         s8(13), s8(14), s8(15), s8(16), s8(17), s8(18));
-    log(fd, "vita-worker-aurora-0.1ms aurora=%lu aurora_count=%lu\n", s8(21), cnt(23));
+    log(fd, "vita-worker-aurora-0.1ms aurora=%lu aurora_count=%lu texobj=%lu tlut=%lu task=%lu rest=%lu "
+            "texobj_count=%lu task_count=%lu rest_count=%lu\n",
+        s8(21), cnt(23), s8(24), s8(25), s8(26), s8(27), cnt(28), cnt(29), cnt(30));
     n = std::snprintf(line, sizeof line, "vita-cpu-scene-0.1ms");
     for (int i = 0; i < g_scnCount && n < 480; ++i)
         n += std::snprintf(line + n, sizeof line - n, " %s=%lu", g_scn[i].name, per(g_scn[i].us));

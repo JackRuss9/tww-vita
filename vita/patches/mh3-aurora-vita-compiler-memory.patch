@@ -1,0 +1,124 @@
+diff --git a/aurora-main/lib/aurora.cpp b/aurora-main/lib/aurora.cpp
+--- a/aurora-main/lib/aurora.cpp	2026-11-30 20:43:40.011522487 +0100
++++ b/aurora-main/lib/aurora.cpp	2026-11-30 20:43:40.020914274 +0100
+@@ -53,11 +53,11 @@
+ #include <vector>
+ #ifdef __vita__
+ #include <psp2/kernel/processmgr.h>
+-namespace aurora::gx { extern int g_vitaWorkerProf; extern unsigned long long g_vitaWorkerProfUs[24]; }
++namespace aurora::gx { extern int g_vitaWorkerProf; extern unsigned long long g_vitaWorkerProfUs[32]; }
+ extern "C" void aurora_vita_set_worker_prof(int enabled) { aurora::gx::g_vitaWorkerProf = enabled; }
+ // Totals since the last call (command_processor.cpp lists the slots), then cleared.
+ extern "C" void aurora_vita_worker_prof(unsigned long long* out, unsigned count) {
+-  for (unsigned i = 0; i < count && i < 24; ++i) {
++  for (unsigned i = 0; i < count && i < 32; ++i) {
+     out[i] = aurora::gx::g_vitaWorkerProfUs[i];
+     aurora::gx::g_vitaWorkerProfUs[i] = 0;
+   }
+diff --git a/aurora-main/lib/gx/command_processor.cpp b/aurora-main/lib/gx/command_processor.cpp
+--- a/aurora-main/lib/gx/command_processor.cpp	2026-11-30 20:43:40.011406871 +0100
++++ b/aurora-main/lib/gx/command_processor.cpp	2026-11-30 20:43:40.019586453 +0100
+@@ -39,7 +39,7 @@
+ // 7-12 the same kinds' counts (merged, unmerged, BP, CP, XF, indexed XF);
+ // 13-18 an unmerged draw's arrays, pipeline, textures, bind groups, uniforms, record (sampled);
+ // 19 frame render, 20 present (every frame, aurora.cpp).
+-namespace aurora::gx { int g_vitaWorkerProf = 0; unsigned long long g_vitaWorkerProfUs[24]; }
++namespace aurora::gx { int g_vitaWorkerProf = 0; unsigned long long g_vitaWorkerProfUs[32]; }
+ static bool s_vprofSampled = false;
+ static bool s_vprofUnmerged = false;
+ static unsigned s_vprofIndex = 0;
+@@ -752,8 +752,19 @@
+       // tasks, prepared tokens) in slot 21 with their count in 23; the rest stays in 6.
+       int slot = kind;
+       if (kind == 6 && opcode == GX_LOAD_AURORA) {
+-        slot = 21;
++        // 02.25: by subcommand: 24 texture objects, 25 TLUTs, 26 tasks, 27 the rest (time),
++        // with counts in 28 (texture objects), 29 (tasks), 30 (the rest).
++        slot = 27;
+         ++::aurora::gx::g_vitaWorkerProfUs[23];
++        if (commandStart + 3 <= size) {
++          const u16 sub = read_u16(data + commandStart + 1, bigEndian);
++          if (sub == GX_LOAD_AURORA_TEXOBJ) { slot = 24; ++::aurora::gx::g_vitaWorkerProfUs[28]; }
++          else if (sub == GX_LOAD_AURORA_TLUT) slot = 25;
++          else if (sub == GX_LOAD_AURORA_RUN_TASK) { slot = 26; ++::aurora::gx::g_vitaWorkerProfUs[29]; }
++          else ++::aurora::gx::g_vitaWorkerProfUs[30];
++        }
++        if (s_vprofSampled)  // the total too
++          ::aurora::gx::g_vitaWorkerProfUs[21] += sceKernelGetProcessTimeWide() - vprofCmd;
+       }
+       if (kind < 6) ++::aurora::gx::g_vitaWorkerProfUs[7 + kind];
+       if (s_vprofSampled) {
+diff --git a/aurora-main/lib/gxm/runtime_shader.cpp b/aurora-main/lib/gxm/runtime_shader.cpp
+--- a/aurora-main/lib/gxm/runtime_shader.cpp	2026-11-30 20:43:40.011133570 +0100
++++ b/aurora-main/lib/gxm/runtime_shader.cpp	2026-11-30 20:43:40.018241719 +0100
+@@ -1,6 +1,10 @@
+ #include "runtime_shader.hpp"
+ #include <aurora/fatal.hpp>
+ #include "shader_cache_pack.hpp"
++#ifdef __vita__
++#include <psp2/kernel/clib.h>
++#include <psp2/kernel/sysmem.h>
++#endif
+ #include "../gfx/cg_shader.hpp"
+ #include "../logging.hpp"
+ #include <vitashark.h>
+@@ -245,11 +249,58 @@
+ #endif
+ }
+ 
++#ifdef __vita__
++SceClibMspace g_compilerSpace;
++void* compiler_malloc(size_t size) { return sceClibMspaceMalloc(g_compilerSpace, size); }
++void compiler_free(void* p) {
++  if (p)
++    sceClibMspaceFree(g_compilerSpace, p);
++}
++// Largest of 80, 72, 64, 56 or 48 MB that the system still has.
++void* compiler_space_create() {
++  SceKernelFreeMemorySizeInfo info{};
++  info.size = sizeof(info);
++  sceKernelGetFreeMemorySize(&info);
++  static constexpr unsigned kMb[] = {80, 72, 64, 56, 48};
++  for (unsigned mb : kMb) {
++    const SceUID block = sceKernelAllocMemBlock("shader-compiler", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, mb << 20, nullptr);
++    if (block < 0)
++      continue;
++    void* base = nullptr;
++    sceKernelGetMemBlockBase(block, &base);
++    g_compilerSpace = sceClibMspaceCreate(base, mb << 20);
++    if (!g_compilerSpace) {
++      sceKernelFreeMemBlock(block);
++      continue;
++    }
++    ShaderLog.info("vita-shader-compiler-memory block_mb={} free_user_kb={} free_cdram_kb={} free_phycont_kb={}", mb,
++                   info.size_user / 1024, info.size_cdram / 1024, info.size_phycont / 1024);
++    return base;
++  }
++  ShaderLog.info("vita-shader-compiler-memory block_mb=0 (newlib heap) free_user_kb={}", info.size_user / 1024);
++  return nullptr;
++}
++#else
++void* compiler_malloc(size_t size) { return std::malloc(size); }
++void compiler_free(void* p) { std::free(p); }
++void* compiler_space_create() { return nullptr; }
++#endif
++
+ void start_compiler(Store& s) {
+   if (s.compiler)
+     return;
+ 
+-  shark_set_allocators(std::malloc, std::free);
++  // 02.25: the compiler gets its own memory. A GX vertex program takes it ~60 MB, which
++  // inside the 96 MB newlib heap left the other threads without memory: 01.98 and 02.24
++  // crashed with "fatal internal error" in the compiler followed by a failed allocation
++  // elsewhere (a pipeline, the DSP's mail queue). The block is kept for the whole run;
++  // without it the compiler falls back to the newlib heap as before.
++  if (void* base = compiler_space_create()) {
++    (void)base;
++    shark_set_allocators(compiler_malloc, compiler_free);
++  } else {
++    shark_set_allocators(std::malloc, std::free);
++  }
+ 
+   if (shark_init(nullptr) < 0 && shark_init("ur0:data/external/libshacccg.suprx") < 0)
+     AURORA_THROW(std::runtime_error("Missing runtime shader compiler: install libshacccg.suprx (DSVita setup)"));
