@@ -1,0 +1,215 @@
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -846,6 +846,186 @@
+   return program;
+ }
+ 
++
++// 02.31 SHADER LAB: find out which part of a vertex program breaks the compiler.
++// Each program that left a ".try" file is compiled in reduced copies, simplest first,
++// and every result goes to <Directory>/lab.txt ("<id> <variant> start" before a compile,
++// "<id> <variant> ok|fail|fatal <ms>" after it). A fatal error breaks the compiler for the
++// rest of the run, so the lab stops there and the next start goes on with the next copy.
++// A "start" line with no result is a compile the game did not survive: counted as fatal.
++std::atomic<bool> g_shaderLab{true};
++
++namespace lab {
++std::string replace_first(std::string s, const std::string& from, const std::string& to, bool& changed) {
++  const size_t p = s.find(from);
++  if (p == std::string::npos)
++    return s;
++  changed = true;
++  return s.replace(p, from.size(), to);
++}
++
++// The lit channel without its lights: from the accumulator to the statement that
++// writes the result, replaced by a constant result.
++std::string no_lighting(const std::string& cg, bool& changed) {
++  std::string out = cg;
++  for (;;) {
++    size_t start = out.find("vec3i lighting = ");
++    if (start == std::string::npos)
++      start = out.find("i32 lighting = ");
++    const size_t shift = out.find("(lacc >> ", start == std::string::npos ? 0 : start);
++    if (start == std::string::npos || shift == std::string::npos)
++      break;
++    const size_t lineStart = out.rfind('\n', shift) + 1;
++    const size_t eq = out.find(" = ", lineStart);
++    const size_t end = out.find(";", shift);
++    if (eq == std::string::npos || end == std::string::npos || eq > shift)
++      break;
++    std::string lhs = out.substr(lineStart, eq - lineStart);
++    while (!lhs.empty() && lhs.front() == ' ')
++      lhs.erase(lhs.begin());
++    const bool alpha = lhs.size() > 2 && lhs.compare(lhs.size() - 2, 2, ".a") == 0;
++    const std::string repl = lhs + (alpha ? " = 0.5" : " = vec4f(0.5, 0.5, 0.5, 1.0)");
++    out.replace(start, end - start, repl);
++    changed = true;
++  }
++  return out;
++}
++
++struct Variant {
++  const char* name;
++  shark_opt optimization;
++};
++// Simplest first: what survives tells which part is to blame.
++constexpr Variant Variants[] = {
++    {"nolight-O1", SHARK_OPT_SAFE}, // the lighting at all?
++    {"light1-O1", SHARK_OPT_SAFE},  // the number of lights?
++    {"noattn-O1", SHARK_OPT_SAFE},  // the spot/distance attenuation?
++    {"nolight-O0", SHARK_OPT_SLOW},
++    {"full-O0", SHARK_OPT_SLOW},    // the optimizer?
++};
++
++std::string variant_source(const std::string& cg, const std::string& name, bool& changed) {
++  bool unused = false;
++  if (name.rfind("nolight", 0) == 0)
++    return no_lighting(cg, changed);
++  if (name.rfind("light1", 0) == 0) {
++    std::string out = cg;
++    for (bool again = true; again;) {
++      again = false;
++      out = replace_first(out, "i < 8u; i++)", "i < 1u; i++)", again);
++      changed |= again;
++    }
++    return out;
++  }
++  if (name.rfind("noattn", 0) == 0) {
++    std::string out = cg;
++    for (bool again = true; again;) {
++      again = false;
++      out = replace_first(out, "attn = max(0.0, cos_attn / dist_attn);", "attn = 1.0;", again);
++      changed |= again;
++    }
++    return out;
++  }
++  changed = true; // full: the program as it is
++  (void)unused;
++  return cg;
++}
++
++void append(const std::string& line) {
++  const auto path = std::string(Directory) + "/lab.txt";
++  if (FILE* f = std::fopen(path.c_str(), "ab")) {
++    std::fputs((line + "\n").c_str(), f);
++    std::fflush(f);
++    std::fclose(f);
++  }
++}
++
++void run() {
++  const auto path = std::string(Directory) + "/lab.txt";
++  std::map<std::string, std::string> results; // "<id> <variant>" -> result
++  {
++    const std::string text = read_text(path, 1 << 20);
++    size_t p = 0;
++    while (p < text.size()) {
++      size_t e = text.find('\n', p);
++      if (e == std::string::npos)
++        e = text.size();
++      const std::string line = text.substr(p, e - p);
++      p = e + 1;
++      const size_t a = line.find(' ');
++      const size_t b = a == std::string::npos ? std::string::npos : line.find(' ', a + 1);
++      if (b == std::string::npos)
++        continue;
++      const std::string key = line.substr(0, b);
++      const std::string rest = line.substr(b + 1);
++      if (rest == "start") {
++        if (!results.count(key))
++          results[key] = "fatal(crash)";
++      } else {
++        results[key] = rest;
++      }
++    }
++  }
++  std::vector<std::string> ids;
++  std::error_code error;
++  for (const auto& entry : std::filesystem::directory_iterator(Directory, error)) {
++    const auto name = entry.path().filename().string();
++    if (name.size() > 6 && name.compare(name.size() - 4, 4, ".try") == 0 && name.find("_v.") != std::string::npos)
++      ids.push_back(name.substr(0, name.size() - 4));
++  }
++  for (const auto& [key, result] : results) {
++    const auto id = key.substr(0, key.find(' '));
++    if (std::find(ids.begin(), ids.end(), id) == ids.end())
++      ids.push_back(id);
++  }
++  std::sort(ids.begin(), ids.end());
++  ShaderLog.info("vita-shader-lab programs={}", ids.size());
++  bool stopped = false;
++  for (const auto& id : ids) {
++    const std::string cg = read_text(std::string(Directory) + "/" + id + ".cg", MaxProgramBytes);
++    if (cg.empty())
++      continue;
++    for (const auto& v : Variants) {
++      const std::string key = id + " " + v.name;
++      if (auto found = results.find(key); found != results.end()) {
++        ShaderLog.info("vita-shader-lab-result {} {} {}", id, v.name, found->second);
++        continue;
++      }
++      if (stopped)
++        continue;
++      bool changed = false;
++      const std::string source = variant_source(cg, v.name, changed);
++      if (!changed) {
++        append(key + " n/a 0");
++        ShaderLog.info("vita-shader-lab-result {} {} n/a", id, v.name);
++        continue;
++      }
++      append(key + " start");
++      start_compiler(store());
++      uint32_t size = static_cast<uint32_t>(source.size());
++      compilerError[0] = '\0';
++      const auto begin = std::chrono::steady_clock::now();
++      const auto* result = shark_compile_shader_extended(source.c_str(), &size, SHARK_VERTEX_SHADER, v.optimization,
++                                                         SHARK_DISABLE, SHARK_DISABLE, SHARK_ENABLE);
++      const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count();
++      const bool fatal = !result && std::strstr(compilerError, "fatal") != nullptr;
++      const char* verdict = result ? "ok" : (fatal ? "fatal" : "fail");
++      shark_clear_output();
++      append(key + " " + verdict + " " + std::to_string(ms));
++      ShaderLog.info("vita-shader-lab-result {} {} {} ms={} bytes={} error={}", id, v.name, verdict, ms,
++                     result ? size : 0, compilerError);
++      if (fatal) {
++        g_compilerBroken = true;
++        ShaderLog.report(LOG_ERROR, "vita-shader-lab stopped: the compiler is broken until the next start");
++        stopped = true;
++      }
++    }
++  }
++  if (!stopped)
++    ShaderLog.info("vita-shader-lab done");
++}
++} // namespace lab
++
+ void* compile_thread(void*) {
+   VitaHostAllocScope hostAlloc; // never allocate from the game's heaps
+   // The third core, below the game, GX worker and audio threads; 02.26: the fourth one
+@@ -855,6 +1035,14 @@
+   else
+     sceKernelChangeThreadCpuAffinityMask(SCE_KERNEL_THREAD_ID_SELF, SCE_KERNEL_CPU_MASK_USER_2);
+   sceKernelChangeThreadPriority(SCE_KERNEL_THREAD_ID_SELF, sceKernelGetThreadCurrentPriority() + 16);
++  if (g_shaderLab.load(std::memory_order_relaxed)) {
++    std::lock_guard compiler(compiler_mutex());
++    try {
++      lab::run();
++    } catch (const std::exception& error) {
++      ShaderLog.report(LOG_ERROR, "vita-shader-lab error: {}", error.what());
++    }
++  }
+   auto& s = store();
+   std::unique_lock lock(store_mutex());
+ 
+@@ -1011,6 +1199,9 @@
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ extern "C" void aurora_vita_set_async_shaders(int enabled) { aurora::gxm::set_async_runtime_shaders(enabled != 0); }
+ extern "C" int aurora_vita_shaders_compiling() { return aurora::gxm::runtime_shaders_compiling() ? 1 : 0; }
++extern "C" void aurora_vita_set_shader_lab(int enabled) {
++  aurora::gxm::g_shaderLab.store(enabled != 0, std::memory_order_relaxed);
++}
+ extern "C" void aurora_vita_set_shader_seed(int enabled) {
+   aurora::gxm::g_useSeed.store(enabled != 0, std::memory_order_relaxed);
+ }
