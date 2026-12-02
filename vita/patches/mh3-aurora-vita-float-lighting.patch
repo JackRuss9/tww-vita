@@ -1,0 +1,119 @@
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -514,11 +514,51 @@
+ // - Every `for (uint i = 0u; i < N; i++) { if (C) { continue; } BODY }` becomes N blocks
+ //   `{ const uint i = Ku; if (C) { } else { BODY } }`: constant light indices.
+ // - `NAME[x]` becomes `NAME[0]` for arrays declared `TYPE NAME[1];` (the only valid index).
+-std::string rewrite_for_compiler(const std::string& cg) {
++// 02.29: XF lighting in float instead of emulated integers. The lit channel accumulates
++// rounded 8-bit values in int vectors and ends with (material * (lacc + (lacc >> 7))) >> 8;
++// every value stays an integer below 2^17, so the same arithmetic in float (round, clamp,
++// floor of a division by a power of two) is exact. The Vita GPU has no integer ALU, and
++// 0dc31afa345c5527_v (eight spot lights) ran the compiler out of memory with it.
++static void replace_all(std::string& s, const std::string& from, const std::string& to) {
++  for (size_t p = 0; (p = s.find(from, p)) != std::string::npos; p += to.size())
++    s.replace(p, from.size(), to);
++}
++static std::string float_lighting(const std::string& cg) {
+   std::string out = cg;
++  // rgb channel
++  replace_all(out, "vec3i lighting = vec3i(round(", "vec3f lighting = (round(");
++  replace_all(out, "lighting = lighting + vec3i(round(", "lighting = lighting + (round(");
++  replace_all(out, "vec3i lacc = clamp(lighting, vec3i(0), vec3i(255));",
++              "vec3f lacc = clamp(lighting, vec3f(0.0), vec3f(255.0));");
++  replace_all(out, "vec3i material = vec3i(round(", "vec3f material = (round(");
++  replace_all(out, "vec3f((material * (lacc + (lacc >> vec3u(7u)))) >> vec3u(8u))",
++              "floor(material * (lacc + floor(lacc / 128.0)) / 256.0)");
++  // alpha channel
++  replace_all(out, "i32 lighting = i32(round(", "f32 lighting = (round(");
++  replace_all(out, "lighting = lighting + i32(round(", "lighting = lighting + (round(");
++  replace_all(out, "i32 lacc = clamp(lighting, 0, 255);", "f32 lacc = clamp(lighting, 0.0, 255.0);");
++  replace_all(out, "i32 material = i32(round(", "f32 material = (round(");
++  replace_all(out, "f32((material * (lacc + (lacc >> 7u))) >> 8u)",
++              "floor(material * (lacc + floor(lacc / 128.0)) / 256.0)");
++  // All or nothing: a half-converted channel would not compile.
++  const auto count = [&](const std::string& t, const char* n) {
++    size_t c = 0;
++    for (size_t p = 0; (p = t.find(n, p)) != std::string::npos; ++p)
++      ++c;
++    return c;
++  };
++  if (count(out, "lacc >>") != 0 || count(out, "lighting = lighting + vec3i") != 0 ||
++      count(out, "lighting = lighting + i32") != 0 ||
++      count(out, " lighting = (round(") != count(out, "floor(material * (lacc"))
++    return cg;
++  return out;
++}
++
++std::string rewrite_for_compiler(const std::string& cg, bool unroll) {
++  std::string out = float_lighting(cg);
+   static const std::string head = "for (uint i = 0u; i < ";
+   size_t pos = 0;
+-  while ((pos = out.find(head, pos)) != std::string::npos) {
++  while (unroll && (pos = out.find(head, pos)) != std::string::npos) {
+     const size_t countStart = pos + head.size();
+     const size_t countEnd = out.find("u; i++) {", countStart);
+     if (countEnd == std::string::npos || countEnd - countStart > 2)
+@@ -644,7 +684,11 @@
+   //    not drawn) instead of being compiled again;
+   //  - after a fatal error the compiler is never restarted or used again in this run:
+   //    new programs wait for the next start.
+-  const auto attemptPath = base.string() + ".attempt";
++  // 02.29: "<id>.try" (the 02.28 ".attempt" files are ignored, so programs they gave up on
++  // get another chance). A first try that ends in a fatal error or a crash leaves "1": the
++  // next start tries the other way once (O0, light loop unrolled); a second leaves "2" and
++  // the program is skipped from then on.
++  const auto attemptPath = base.string() + ".try";
+   int attempts = 0;
+   if (FILE* f = std::fopen(attemptPath.c_str(), "rb")) {
+     attempts = std::fgetc(f) - '0';
+@@ -653,20 +697,20 @@
+       attempts = 1;
+   }
+   if (attempts >= 2)
+-    AURORA_THROW(std::runtime_error("skipped: it crashed or broke the shader compiler before (delete " + attemptPath + " to retry)"));
++    AURORA_THROW(std::runtime_error("skipped: it broke the shader compiler twice (delete " + attemptPath + " to retry)"));
+   if (g_compilerBroken)
+-    AURORA_THROW(std::runtime_error("shader compiler unavailable after a fatal error; compiled on the next start"));
++    AURORA_THROW(std::runtime_error("deferred: the shader compiler is unavailable after a fatal error; compiled on the next start"));
+   write_text(attemptPath, attempts == 0 ? "1" : "2");
+   const bool safeVertex = stage == RuntimeShaderStage::Vertex;
++  const bool retry = attempts > 0;
+   std::string rewritten;
+   if (safeVertex) {
+-    rewritten = rewrite_for_compiler(cg);
++    rewritten = rewrite_for_compiler(cg, retry);
+     if (rewritten != cg) {
+       source = &rewritten;
+-      ShaderLog.info("vita-shader-rewrite {} bytes={}->{}", shaderId, cg.size(), rewritten.size());
++      ShaderLog.info("vita-shader-rewrite {} bytes={}->{} unrolled={}", shaderId, cg.size(), rewritten.size(), retry);
+     }
+   }
+-  const bool retry = attempts > 0;
+   const auto fatal = [] { return std::strstr(compilerError, "fatal") != nullptr; };
+   const SceGxmProgram* compiled = nullptr;
+   if (safeVertex)
+@@ -692,8 +736,12 @@
+     if (fatal()) {
+       g_compilerBroken = true;
+       ShaderLog.report(LOG_ERROR, "vita-shader-compiler-broken by {}: later programs wait for the next start", shaderId);
++      // "1" stays after a first try: the next start tries the other way.
++      if (retry)
++        write_text(attemptPath, "2");
++    } else {
++      write_text(attemptPath, "2");
+     }
+-    write_text(attemptPath, "2");
+   } else {
+     std::filesystem::remove(attemptPath, error);
+   }
+@@ -827,7 +875,7 @@
+         job.entry->queued = false;
+         store_changed().notify_all();
+         ShaderLog.report(LOG_ERROR, "vita-shader-failed {} ({}): {}", id(job.key.first, job.key.second),
+-                         job.entry->optional ? "optional" : "skipped from now on", error.what());
++                         job.entry->optional ? "optional" : "not drawn", error.what());
+       }
+     }
+ #else
