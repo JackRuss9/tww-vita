@@ -1,0 +1,93 @@
+diff --git a/lib/gxm/renderer.cpp b/lib/gxm/renderer.cpp
+--- a/lib/gxm/renderer.cpp
++++ b/lib/gxm/renderer.cpp
+@@ -1543,7 +1543,7 @@
+     // Sources for the development compiler, which serves only bank misses.
+     register_runtime_shader_sources(m_vertexHash, m_fragmentHash, m_desc.vertex, m_desc.fragment, m_desc.origin.empty() ? m_desc.label : m_desc.origin + "; " + m_desc.label, m_desc.cg, m_desc.optionalVertex);
+     // Both stages are asked for, so both compile in one wait.
+-    if (m_desc.deferredCompile && (!runtime_shader_ready(m_vertexHash, ShaderStage::Vertex) | !runtime_shader_ready(m_fragmentHash, ShaderStage::Fragment)))
++    if ((m_desc.deferredCompile || runtime_shaders_broken()) && (!runtime_shader_ready(m_vertexHash, ShaderStage::Vertex) | !runtime_shader_ready(m_fragmentHash, ShaderStage::Fragment)))
+       return GLuint(0);
+ #endif
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -39,7 +39,7 @@
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ Module ShaderLog("aurora::gxm::shader");
+ char compilerError[384];
+-bool g_compilerBroken = false; // 02.28: set after "fatal internal error"
++std::atomic<bool> g_compilerBroken{false}; // 02.28: set after "fatal internal error"
+ constexpr const char* Directory = "ux0:/data/tww/shaders";
+ struct UtilityShader {
+   uint64_t key;
+@@ -791,6 +791,7 @@
+   Key key;
+   Entry* entry; // std::map nodes stay put; source and origin never change
+   uint64_t requestedAt;
++  int deferrals = 0; // 02.30: times moved behind the rest of the queue
+ };
+ std::deque<Job>& jobs() {
+   static std::deque<Job> value;
+@@ -859,8 +860,26 @@
+ 
+   for (;;) {
+     store_changed().wait(lock, [] { return !jobs().empty(); });
+-    const Job job = jobs().front();
++    Job job = jobs().front();
+     jobs().pop_front();
++    // 02.30: a program that already broke the compiler (or was being compiled when the
++    // game died) goes after every other waiting program, so they reach the cache first.
++    if (!jobs().empty() && job.deferrals < 64 &&
++        std::filesystem::exists(std::string(Directory) + "/" + id(job.key.first, job.key.second) + ".try")) {
++      ++job.deferrals;
++      jobs().push_back(job);
++      continue;
++    }
++    // 02.30: after a fatal compiler error, waiting programs are not translated (each
++    // translation held a draw that waited for it: 6-15 s freezes in 02.28/02.29).
++    if (g_compilerBroken) {
++      job.entry->failed = true;
++      job.entry->queued = false;
++      store_changed().notify_all();
++      g_inFlight.fetch_sub(1, std::memory_order_relaxed);
++      ShaderLog.info("vita-shader-deferred {} (compiled on the next start)", id(job.key.first, job.key.second));
++      continue;
++    }
+ #if defined(__cpp_exceptions)
+     // 02.26: every background program, not only the optional ones: a program the
+     // compiler cannot build is marked failed (its draws are skipped, as while it was
+@@ -954,6 +973,11 @@
+     return true;
+   }
+ 
++  if (g_compilerBroken) { // 02.30: nothing compiles until the next start; skip its draws
++    entry->failed = true;
++    return false;
++  }
++
+   if (!g_async && !entry->optional)
+     return true; // runtime_shader_binary translates and compiles it in place
+ 
+@@ -967,6 +991,8 @@
+ 
+ void set_async_runtime_shaders(bool enabled) { g_async = enabled; }
+ 
++bool runtime_shaders_broken() { return g_compilerBroken; }
++
+ bool runtime_shaders_compiling() { return g_inFlight.load(std::memory_order_relaxed) > 0; }
+ 
+ void clear_runtime_shaders() noexcept {
+diff --git a/lib/gxm/runtime_shader.hpp b/lib/gxm/runtime_shader.hpp
+--- a/lib/gxm/runtime_shader.hpp
++++ b/lib/gxm/runtime_shader.hpp
+@@ -21,6 +21,8 @@
+ bool runtime_shader_ready(uint64_t hash, RuntimeShaderStage stage);
+ void set_async_runtime_shaders(bool enabled);
+ bool runtime_shaders_compiling();
++// 02.30: the compiler hit a fatal error; programs not in the cache are skipped until the next start.
++bool runtime_shaders_broken();
+ 
+ // Only after all patched programs and the GXM device have been destroyed.
+ void clear_runtime_shaders() noexcept;
