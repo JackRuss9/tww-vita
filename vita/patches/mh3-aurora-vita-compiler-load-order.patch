@@ -1,0 +1,47 @@
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -264,8 +264,9 @@
+ constexpr size_t kOverflowCap = 40u << 20;
+ size_t g_overflowBytes = 0, g_overflowPeak = 0;
+ void* compiler_malloc(size_t size) {
+-  if (void* p = sceClibMspaceMalloc(g_compilerSpace, size))
+-    return p;
++  if (g_compilerSpace)
++    if (void* p = sceClibMspaceMalloc(g_compilerSpace, size))
++      return p;
+   if (g_overflowBytes + size > kOverflowCap)
+     return nullptr;
+   auto* raw = static_cast<size_t*>(std::malloc(size + 16));
+@@ -299,6 +300,10 @@
+   sceKernelGetFreeMemorySize(&info);
+   static constexpr unsigned kMb[] = {80, 72, 64, 60, 58, 56, 48};
+   for (unsigned mb : kMb) {
++    // 02.33: leave at least 4 MB of user memory (02.32's 60 MB block left 2 MB, and the
++    // compiler module could not even load: "Missing runtime shader compiler").
++    if ((size_t(mb) << 20) + (4u << 20) > info.size_user)
++      continue;
+     const SceUID block = sceKernelAllocMemBlock("shader-compiler", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, mb << 20, nullptr);
+     if (block < 0)
+       continue;
+@@ -335,15 +340,13 @@
+   // crashed with "fatal internal error" in the compiler followed by a failed allocation
+   // elsewhere (a pipeline, the DSP's mail queue). The block is kept for the whole run;
+   // without it the compiler falls back to the newlib heap as before.
+-  if (void* base = compiler_space_create()) {
+-    (void)base;
+-    shark_set_allocators(compiler_malloc, compiler_free);
+-  } else {
+-    shark_set_allocators(std::malloc, std::free);
+-  }
+-
++  // 02.33: load the compiler module first, then take the memory block: with the block
++  // taken first, the module had no room to load (02.32). compiler_malloc uses the newlib
++  // heap until the block exists.
++  shark_set_allocators(compiler_malloc, compiler_free);
+   if (shark_init(nullptr) < 0 && shark_init("ur0:data/external/libshacccg.suprx") < 0)
+     AURORA_THROW(std::runtime_error("Missing runtime shader compiler: install libshacccg.suprx (DSVita setup)"));
++  compiler_space_create();
+ 
+   s.compiler = true;
+   shark_install_log_cb(compiler_log);
