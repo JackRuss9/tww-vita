@@ -1,0 +1,134 @@
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -255,10 +255,39 @@
+ 
+ #ifdef __vita__
+ SceClibMspace g_compilerSpace;
+-void* compiler_malloc(size_t size) { return sceClibMspaceMalloc(g_compilerSpace, size); }
++uintptr_t g_compilerBase = 0, g_compilerEnd = 0;
++// 02.32: the block alone was too small. Since 02.25 (56 MB block) almost no vertex program
++// compiled: they ended in "fatal internal error" after ~4 s, which is the compiler running
++// out of memory (02.24, on the newlib heap, compiled 23 vertex programs, up to 46 s each).
++// What does not fit in the block now comes from the newlib heap, up to a cap that leaves the
++// game its share, with a small header so it can be told apart and counted.
++constexpr size_t kOverflowCap = 40u << 20;
++size_t g_overflowBytes = 0, g_overflowPeak = 0;
++void* compiler_malloc(size_t size) {
++  if (void* p = sceClibMspaceMalloc(g_compilerSpace, size))
++    return p;
++  if (g_overflowBytes + size > kOverflowCap)
++    return nullptr;
++  auto* raw = static_cast<size_t*>(std::malloc(size + 16));
++  if (!raw)
++    return nullptr;
++  raw[0] = size;
++  g_overflowBytes += size;
++  if (g_overflowBytes > g_overflowPeak)
++    g_overflowPeak = g_overflowBytes;
++  return reinterpret_cast<char*>(raw) + 16;
++}
+ void compiler_free(void* p) {
+-  if (p)
++  if (!p)
++    return;
++  const auto at = reinterpret_cast<uintptr_t>(p);
++  if (at >= g_compilerBase && at < g_compilerEnd) {
+     sceClibMspaceFree(g_compilerSpace, p);
++    return;
++  }
++  auto* raw = reinterpret_cast<size_t*>(static_cast<char*>(p) - 16);
++  g_overflowBytes -= raw[0];
++  std::free(raw);
+ }
+ // Largest of 80, 72, 64, 56 or 48 MB that the system still has.
+ void* compiler_space_create() {
+@@ -268,7 +297,7 @@
+   SceKernelFreeMemorySizeInfo info{};
+   info.size = sizeof(info);
+   sceKernelGetFreeMemorySize(&info);
+-  static constexpr unsigned kMb[] = {80, 72, 64, 56, 48};
++  static constexpr unsigned kMb[] = {80, 72, 64, 60, 58, 56, 48};
+   for (unsigned mb : kMb) {
+     const SceUID block = sceKernelAllocMemBlock("shader-compiler", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, mb << 20, nullptr);
+     if (block < 0)
+@@ -283,12 +312,15 @@
+     ShaderLog.info("vita-shader-compiler-memory block_mb={} free_user_kb={} free_cdram_kb={} free_phycont_kb={}", mb,
+                    info.size_user / 1024, info.size_cdram / 1024, info.size_phycont / 1024);
+     created = base;
++    g_compilerBase = reinterpret_cast<uintptr_t>(base);
++    g_compilerEnd = g_compilerBase + (size_t(mb) << 20);
+     return base;
+   }
+   ShaderLog.info("vita-shader-compiler-memory block_mb=0 (newlib heap) free_user_kb={}", info.size_user / 1024);
+   return nullptr;
+ }
+ #else
++size_t g_overflowBytes = 0, g_overflowPeak = 0;
+ void* compiler_malloc(size_t size) { return std::malloc(size); }
+ void compiler_free(void* p) { std::free(p); }
+ void* compiler_space_create() { return nullptr; }
+@@ -652,6 +684,7 @@
+     compiledSize = static_cast<uint32_t>(source->size());
+     const auto begin = std::chrono::steady_clock::now();
+     compilerError[0] = '\0';
++    g_overflowPeak = g_overflowBytes;
+     const auto* result = shark_compile_shader_extended(source->c_str(), &compiledSize, shaderType, optimization,
+                                                        fastMath, SHARK_DISABLE, SHARK_ENABLE);
+     if (compilerError[0] != '\0')
+@@ -662,8 +695,8 @@
+     ShaderLog.info("Compiler returned {} {} ok={} bytes={} elapsed_ms={} t_ms={}", shaderId, options,
+                    result != nullptr, compiledSize, elapsed, sceKernelGetSystemTimeWide() / 1000);
+ #else
+-    ShaderLog.info("Compiler returned {} {} ok={} bytes={} elapsed_ms={}", shaderId, options,
+-                   result != nullptr, compiledSize, elapsed);
++    ShaderLog.info("Compiler returned {} {} ok={} bytes={} elapsed_ms={} heap_overflow_peak_kb={}", shaderId, options,
++                   result != nullptr, compiledSize, elapsed, g_overflowPeak / 1024);
+ #endif
+     return result;
+   };
+@@ -688,7 +721,7 @@
+   // get another chance). A first try that ends in a fatal error or a crash leaves "1": the
+   // next start tries the other way once (O0, light loop unrolled); a second leaves "2" and
+   // the program is skipped from then on.
+-  const auto attemptPath = base.string() + ".try";
++  const auto attemptPath = base.string() + ".t32"; // 02.32: fresh markers (memory fix)
+   int attempts = 0;
+   if (FILE* f = std::fopen(attemptPath.c_str(), "rb")) {
+     attempts = std::fgetc(f) - '0';
+@@ -932,7 +965,7 @@
+ }
+ 
+ void append(const std::string& line) {
+-  const auto path = std::string(Directory) + "/lab.txt";
++  const auto path = std::string(Directory) + "/lab32.txt";
+   if (FILE* f = std::fopen(path.c_str(), "ab")) {
+     std::fputs((line + "\n").c_str(), f);
+     std::fflush(f);
+@@ -941,7 +974,7 @@
+ }
+ 
+ void run() {
+-  const auto path = std::string(Directory) + "/lab.txt";
++  const auto path = std::string(Directory) + "/lab32.txt";
+   std::map<std::string, std::string> results; // "<id> <variant>" -> result
+   {
+     const std::string text = read_text(path, 1 << 20);
+@@ -970,7 +1003,7 @@
+   std::error_code error;
+   for (const auto& entry : std::filesystem::directory_iterator(Directory, error)) {
+     const auto name = entry.path().filename().string();
+-    if (name.size() > 6 && name.compare(name.size() - 4, 4, ".try") == 0 && name.find("_v.") != std::string::npos)
++    if (name.size() > 6 && name.compare(name.size() - 4, 4, ".t32") == 0 && name.find("_v.") != std::string::npos)
+       ids.push_back(name.substr(0, name.size() - 4));
+   }
+   for (const auto& [key, result] : results) {
+@@ -1053,7 +1086,7 @@
+     // 02.30: a program that already broke the compiler (or was being compiled when the
+     // game died) goes after every other waiting program, so they reach the cache first.
+     if (!jobs().empty() && job.deferrals < 64 &&
+-        std::filesystem::exists(std::string(Directory) + "/" + id(job.key.first, job.key.second) + ".try")) {
++        std::filesystem::exists(std::string(Directory) + "/" + id(job.key.first, job.key.second) + ".t32")) {
+       ++job.deferrals;
+       jobs().push_back(job);
+       continue;
