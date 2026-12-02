@@ -67,6 +67,8 @@ extern "C" void pc_opening_scene_called()
         pc_milestone("vita-opening-scene-requested");
     }
 }
+extern "C" unsigned int aurora_vita_presented_frames();
+extern "C" void tww_vita_gxm_wait_totals(uint64_t* staging, uint64_t* finish);
 // Also follows room changes within a stage, such as sailing between islands.
 extern "C" void pc_tev_survey_location()
 {
@@ -76,6 +78,28 @@ extern "C" void pc_tev_survey_location()
     const int room = dComIfGp_roomControl_getStayNo();
     if (room == previous_room && std::strncmp(previous_stage, stage, 8) == 0)
         return;
+    // 02.34: a summary of the zone being left (at least 5 s in it): average fps and the
+    // time each frame waited for the GPU, so long play sessions read zone by zone.
+    {
+        static unsigned long long zone_start;
+        static unsigned int zone_frames;
+        static uint64_t zone_staging, zone_finish;
+        const unsigned long long now = sceKernelGetSystemTimeWide();
+        const unsigned int frames = aurora_vita_presented_frames();
+        uint64_t staging = 0, finish = 0;
+        tww_vita_gxm_wait_totals(&staging, &finish);
+        if (zone_start && previous_room != -2 && now - zone_start >= 5000000ull) {
+            const unsigned int n = frames - zone_frames;
+            const double seconds = double(now - zone_start) / 1e6;
+            pc::writef(2, "vita-zone stage=%.8s room=%d seconds=%.0f fps=%.1f gpu_wait_ms_per_frame=%.1f\n",
+                       previous_stage, previous_room, seconds, n / seconds,
+                       n ? double((staging - zone_staging) + (finish - zone_finish)) / 1000.0 / n : 0.0);
+        }
+        zone_start = now;
+        zone_frames = frames;
+        zone_staging = staging;
+        zone_finish = finish;
+    }
     std::snprintf(previous_stage, sizeof(previous_stage), "%.8s", stage);
     previous_room = room;
     pc::writef(2, "tev-location stage=%.8s room=%d t_ms=%llu\n", previous_stage, room,

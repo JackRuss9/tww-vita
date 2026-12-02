@@ -1,0 +1,374 @@
+diff --git a/lib/gxm/device.cpp b/lib/gxm/device.cpp
+--- a/lib/gxm/device.cpp
++++ b/lib/gxm/device.cpp
+@@ -454,6 +454,15 @@
+   uint32_t count = 0;
+ };
+ VitaSceneStats g_vitaScenesTimed[16];
++// 02.34: the shape of every scene of a frame, by its place in the frame, always on
++// (no GPU wait): size, draws, and whether its depth is loaded/stored from memory.
++struct VitaSceneShape {
++  uint64_t draws = 0;
++  uint32_t count = 0, depthLoads = 0, depthStores = 0, w = 0, h = 0, offscreen = 0;
++};
++VitaSceneShape g_vitaSceneShapes[16];
++unsigned g_vitaShapeIndex = 0, g_vitaShapeDraws = 0;
++bool g_vitaShapeDepthLoad = false, g_vitaShapeDepthStore = false;
+ unsigned g_vitaSceneIndex = 0, g_vitaSceneDraws = 0;
+ uint32_t g_vitaSceneW = 0, g_vitaSceneH = 0;
+ 
+@@ -471,6 +480,9 @@
+   g_vitaScenePixels.fetch_add(uint64_t(width) * height, std::memory_order_relaxed);
+   if (depth)
+     g_vitaDepthPasses.fetch_add(uint64_t(depthScene.load) + uint64_t(depthScene.store), std::memory_order_relaxed);
++  g_vitaShapeDraws = g_vitaDraws.load(std::memory_order_relaxed);
++  g_vitaShapeDepthLoad = depth && depthScene.load;
++  g_vitaShapeDepthStore = depth && depthScene.store;
+   const auto key = std::make_tuple(width, height, multisample);
+   auto found = m_targets.find(key);
+ 
+@@ -521,6 +533,17 @@
+   const SceGxmNotification completion{m_notification, m_sceneSerial + 1};
+   check(sceGxmEndScene(m_context, nullptr, &completion), "end scene");
+   ++m_sceneSerial;
++  {
++    auto& shape = g_vitaSceneShapes[std::min(g_vitaShapeIndex, 15u)];
++    ++shape.count;
++    shape.draws += g_vitaDraws.load(std::memory_order_relaxed) - g_vitaShapeDraws;
++    shape.depthLoads += g_vitaShapeDepthLoad;
++    shape.depthStores += g_vitaShapeDepthStore;
++    shape.w = g_vitaSceneW;
++    shape.h = g_vitaSceneH;
++    const bool display = g_vitaSceneW == Width && g_vitaSceneH == Height;
++    g_vitaShapeIndex = display ? 0 : g_vitaShapeIndex + 1;
++  }
+ 
+   if (g_vitaGpuTiming.load(std::memory_order_relaxed)) {
+     const auto started = std::chrono::steady_clock::now();
+@@ -894,6 +917,22 @@
+ 
+ extern "C" void aurora_vita_log_gpu_scenes() {
+   using namespace aurora::gxm;
++  {
++    // 02.34: one line per window: scene place:WxH draws/scene, depth loads/stores per frame.
++    static aurora::Module ShapeLog("aurora::gxm::scenes");
++    std::string line;
++    uint32_t frames = g_vitaSceneShapes[0].count ? g_vitaSceneShapes[0].count : 1;
++    for (unsigned i = 0; i < 16; ++i) {
++      auto& sh = g_vitaSceneShapes[i];
++      if (!sh.count)
++        continue;
++      line += fmt::format(" {}:{}x{} n={} d={} dl={} ds={}", i, sh.w, sh.h, sh.count, sh.draws / sh.count,
++                          sh.depthLoads, sh.depthStores);
++      sh = VitaSceneShape{};
++    }
++    if (!line.empty())
++      ShapeLog.info("vita-gpu-scene-shapes frames~{}{}", frames, line);
++  }
+   if (!g_vitaGpuTiming.load())
+     return;
+   for (unsigned i = 0; i < 16; ++i) {
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -225,12 +225,16 @@
+   std::fclose(file);
+ }
+ 
+-void append_index(Store& s, uint64_t glsl, uint64_t cg) {
++// Store lock held: true when the index file needs the pair.
++bool index_update(Store& s, uint64_t glsl, uint64_t cg) {
+   if (auto [it, inserted] = s.glslIndex.try_emplace(glsl, cg); !inserted) {
+     if (it->second == cg)
+-      return;
++      return false;
+     it->second = cg;
+   }
++  return true;
++}
++void append_index_file(uint64_t glsl, uint64_t cg) {
+   const uint64_t pair[2]{glsl, cg};
+   if (FILE* file = std::fopen((std::string(Directory) + "/glsl.index").c_str(), "ab")) {
+     std::fwrite(pair, 1, sizeof pair, file);
+@@ -238,6 +242,76 @@
+   }
+ }
+ 
++// 02.34: failure bookkeeping in two small files instead of a marker file per program:
++// the shader directory holds thousands of files, and every create/rename/remove in it
++// scanned the directory (each compile spent 22-32 s in such file operations, 02.24-02.33).
++//  - compiling.txt: the program being compiled; a leftover name means the game died in it;
++//  - failed.txt: "<id> <n>" lines; n adds up to the attempts used (1 = fatal/crash on the
++//    first try, the next start tries O0 with the light loop unrolled; 2 = skipped).
++std::mutex& attempts_mutex() {
++  static std::mutex value;
++  return value;
++}
++std::map<std::string, int>& attempts_map() {
++  static std::map<std::string, int> value;
++  return value;
++}
++std::string attempts_file(const char* name) { return std::string(Directory) + "/" + name; }
++void attempts_append(const std::string& id, int n) {
++  if (FILE* f = std::fopen(attempts_file("failed.txt").c_str(), "ab")) {
++    std::fprintf(f, "%s %d\n", id.c_str(), n);
++    std::fclose(f);
++  }
++}
++void attempts_load_locked() {
++  static bool loaded;
++  if (loaded)
++    return;
++  loaded = true;
++  auto& map = attempts_map();
++  const std::string text = read_text(attempts_file("failed.txt"), 1 << 20);
++  size_t p = 0;
++  while (p < text.size()) {
++    size_t e = text.find('\n', p);
++    if (e == std::string::npos)
++      e = text.size();
++    const std::string line = text.substr(p, e - p);
++    p = e + 1;
++    const size_t sp = line.find(' ');
++    if (sp != std::string::npos)
++      map[line.substr(0, sp)] += std::atoi(line.c_str() + sp + 1);
++  }
++  std::string crashed = read_text(attempts_file("compiling.txt"), 256);
++  while (!crashed.empty() && (crashed.back() == '\n' || crashed.back() == '\r'))
++    crashed.pop_back();
++  if (!crashed.empty()) {
++    map[crashed] += 1;
++    attempts_append(crashed, 1);
++    ShaderLog.info("vita-shader-crashed-in {} (attempts={})", crashed, map[crashed]);
++  }
++  if (FILE* f = std::fopen(attempts_file("compiling.txt").c_str(), "wb"))
++    std::fclose(f);
++}
++int attempts_of(const std::string& id) {
++  std::lock_guard guard(attempts_mutex());
++  attempts_load_locked();
++  const auto found = attempts_map().find(id);
++  return found == attempts_map().end() ? 0 : found->second;
++}
++void attempts_add(const std::string& id, int n) {
++  std::lock_guard guard(attempts_mutex());
++  attempts_load_locked();
++  attempts_map()[id] += n;
++  attempts_append(id, n);
++}
++void compiling_mark(const std::string& id) {
++  if (FILE* f = std::fopen(attempts_file("compiling.txt").c_str(), "wb")) {
++    if (!id.empty())
++      std::fputs(id.c_str(), f);
++    std::fclose(f);
++  }
++}
++
+ void compiler_log(const char* message, shark_log_level level, int line) {
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+   // Avoid allocations and logging while the compiler is reporting an internal error.
+@@ -520,7 +594,8 @@
+ 
+ // Store lock held. The pack holds every program compiled or loaded since it
+ // was created; per-program files of earlier builds join it on a match.
+-bool load_cached(Store& s, Key key, const Prepared& p, Binary& candidate, size_t& size) {
++// Store lock held: the in-memory pack only.
++bool load_packed(Store& s, Key key, const Prepared& p, Binary& candidate, size_t& size) {
+   load_pack(s);
+ 
+   if (const auto packed = s.pack.find({key.first, uint32_t(key.second)}); packed != s.pack.end()) {
+@@ -530,14 +605,23 @@
+     s.pack.erase(packed);
+   }
+ 
+-  if (candidate)
+-    return true;
++  return candidate != nullptr;
++}
+ 
++std::mutex& cache_io_mutex() {
++  static std::mutex value;
++  return value;
++}
++
++// 02.34: no store lock: per-program files from before the pack (slow directory lookups).
++bool load_cached(Store& s, Key key, const Prepared& p, Binary& candidate, size_t& size) {
++  (void)s;
+   const bool matching = read_text(p.base.string() + ".version", 256) == p.cacheVersion && read_text(p.base.string() + ".cg", MaxProgramBytes) == p.cg;
+   const std::string cached = matching ? read_text(p.base.string() + ".gxp", MaxProgramBytes) : std::string{};
+ 
+   if (adopt(candidate, cached, key.second)) {
+     size = cached.size();
++    std::lock_guard io(cache_io_mutex());
+     append_pack(key, p.sourceHash, candidate.get(), size);
+     return true;
+   }
+@@ -665,9 +749,8 @@
+     AURORA_THROW(std::runtime_error("Cannot create the shader cache directory"));
+   // Invalidate the old transaction before publishing changed source. A
+   // failed compilation must never make an old GXP appear to match new Cg.
+-  write_text(base.string() + ".version", "incomplete");
+-  write_text(cgPath, cg);
+-  write_text(base.string() + ".origin.json", p.metadata);
++  // 02.34: no per-program files on the way (cache.pack and glsl.index hold the result);
++  // the Cg and its origin are written only when a compile fails, for diagnosis.
+   start_compiler(store());
+ 
+   if (cg.size() > MaxProgramBytes)
+@@ -724,19 +807,12 @@
+   // get another chance). A first try that ends in a fatal error or a crash leaves "1": the
+   // next start tries the other way once (O0, light loop unrolled); a second leaves "2" and
+   // the program is skipped from then on.
+-  const auto attemptPath = base.string() + ".t32"; // 02.32: fresh markers (memory fix)
+-  int attempts = 0;
+-  if (FILE* f = std::fopen(attemptPath.c_str(), "rb")) {
+-    attempts = std::fgetc(f) - '0';
+-    std::fclose(f);
+-    if (attempts < 1 || attempts > 9)
+-      attempts = 1;
+-  }
++  const int attempts = attempts_of(shaderId);
+   if (attempts >= 2)
+-    AURORA_THROW(std::runtime_error("skipped: it broke the shader compiler twice (delete " + attemptPath + " to retry)"));
++    AURORA_THROW(std::runtime_error("skipped: it broke the shader compiler twice (see failed.txt)"));
+   if (g_compilerBroken)
+     AURORA_THROW(std::runtime_error("deferred: the shader compiler is unavailable after a fatal error; compiled on the next start"));
+-  write_text(attemptPath, attempts == 0 ? "1" : "2");
++  compiling_mark(shaderId);
+   const bool safeVertex = stage == RuntimeShaderStage::Vertex;
+   const bool retry = attempts > 0;
+   std::string rewritten;
+@@ -768,18 +844,17 @@
+     else
+       compiled = run("O1 without fast math", SHARK_OPT_SAFE, SHARK_DISABLE);
+   }
++  compiling_mark("");
+   if (!compiled) {
+     if (fatal()) {
+       g_compilerBroken = true;
+       ShaderLog.report(LOG_ERROR, "vita-shader-compiler-broken by {}: later programs wait for the next start", shaderId);
+-      // "1" stays after a first try: the next start tries the other way.
+-      if (retry)
+-        write_text(attemptPath, "2");
++      attempts_add(shaderId, 1); // a first try leaves 1: the next start tries the other way
+     } else {
+-      write_text(attemptPath, "2");
++      attempts_add(shaderId, 2 - attempts);
+     }
+-  } else {
+-    std::filesystem::remove(attemptPath, error);
++    write_text(cgPath, cg);
++    write_text(base.string() + ".origin.json", p.metadata);
+   }
+ #else
+   (void)origin;
+@@ -800,8 +875,7 @@
+   if (!valid_program(candidate.get(), size, stage))
+     AURORA_THROW(std::runtime_error("Runtime GXM compiler returned invalid GXP; Cg/origin saved for " + id(hash, stage)));
+ 
+-  write_file(binaryPath, candidate.get(), size);
+-  write_text(base.string() + ".version", p.cacheVersion);
++  (void)binaryPath;
+ }
+ 
+ // Store lock held.
+@@ -843,26 +917,47 @@
+   const uint64_t started = sceKernelGetSystemTimeWide();
+   const Prepared p = prepare(entry, key); // the slow GLSL-to-Cg translation
+   const uint64_t translated = sceKernelGetSystemTimeWide();
+-  lock.lock();
+   Binary candidate(nullptr, std::free);
+   size_t size = 0;
+-  uint64_t compileUs = 0;
+-
+-  if (!load_cached(s, key, p, candidate, size)) {
+-    lock.unlock();
++  uint64_t compileUs = 0, ioUs = 0;
++  // 02.34: the store lock is held only for in-memory work. Reading old per-program files
++  // and appending to the pack used to happen under it, and every draw that asked whether
++  // its program was ready waited for that file work (the 15 s freezes while compiling).
++  lock.lock();
++  bool have = load_packed(s, key, p, candidate, size);
++  lock.unlock();
++  if (!have) {
++    const uint64_t ioStart = sceKernelGetSystemTimeWide();
++    have = load_cached(s, key, p, candidate, size);
++    ioUs += sceKernelGetSystemTimeWide() - ioStart;
++  }
++  if (!have) {
+     {
+       std::lock_guard compiler(compiler_mutex());
+       const uint64_t compilerStart = sceKernelGetSystemTimeWide();
+       compile(key, p, entry.origin, candidate, size);
+       compileUs = sceKernelGetSystemTimeWide() - compilerStart;
+     }
+-    lock.lock();
+-    append_pack(key, p.sourceHash, candidate.get(), size);
++    const uint64_t ioStart = sceKernelGetSystemTimeWide();
++    {
++      std::lock_guard io(cache_io_mutex());
++      append_pack(key, p.sourceHash, candidate.get(), size);
++    }
++    ioUs += sceKernelGetSystemTimeWide() - ioStart;
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+     g_compiled.fetch_add(1, std::memory_order_relaxed);
+ #endif
+   }
+-  append_index(s, glsl_key(entry, key), p.sourceHash);
++  const uint64_t glsl = glsl_key(entry, key);
++  lock.lock();
++  const bool indexChanged = index_update(s, glsl, p.sourceHash);
++  lock.unlock();
++  if (indexChanged) {
++    const uint64_t ioStart = sceKernelGetSystemTimeWide();
++    std::lock_guard io(cache_io_mutex());
++    append_index_file(glsl, p.sourceHash);
++    ioUs += sceKernelGetSystemTimeWide() - ioStart;
++  }
+   // Retain the actual runtime compiler output for offline ABI/USSE diagnosis.
+   if (const char* dump = std::getenv("MH3_GXM_SHADER_DUMP"); dump && *dump) {
+     const std::filesystem::path directory(dump);
+@@ -872,12 +967,13 @@
+     write_text(captured.string() + ".cg", p.cg);
+     write_text(captured.string() + ".origin.json", p.metadata);
+   }
++  lock.lock();
+   const auto* program = install(s, entry, candidate, size);
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+   const uint64_t now = sceKernelGetSystemTimeWide();
+-  ShaderLog.info("vita-shader-ready id={} queue_ms={} translate_ms={} compile_io_ms={} total_ms={} t_ms={}",
++  ShaderLog.info("vita-shader-ready id={} queue_ms={} translate_ms={} compile_ms={} io_ms={} total_ms={} t_ms={}",
+                  id(key.first, key.second), (started - requestedAt) / 1000, (translated - started) / 1000,
+-                 compileUs / 1000, (now - requestedAt) / 1000, now / 1000);
++                 compileUs / 1000, ioUs / 1000, (now - requestedAt) / 1000, now / 1000);
+ #endif
+   return program;
+ }
+@@ -1003,11 +1099,13 @@
+     }
+   }
+   std::vector<std::string> ids;
+-  std::error_code error;
+-  for (const auto& entry : std::filesystem::directory_iterator(Directory, error)) {
+-    const auto name = entry.path().filename().string();
+-    if (name.size() > 6 && name.compare(name.size() - 4, 4, ".t32") == 0 && name.find("_v.") != std::string::npos)
+-      ids.push_back(name.substr(0, name.size() - 4));
++  {
++    // 02.34: the vertex programs in failed.txt (no directory scan).
++    std::lock_guard guard(attempts_mutex());
++    attempts_load_locked();
++    for (const auto& [id, n] : attempts_map())
++      if (n > 0 && id.size() > 2 && id.compare(id.size() - 2, 2, "_v") == 0)
++        ids.push_back(id);
+   }
+   for (const auto& [key, result] : results) {
+     const auto id = key.substr(0, key.find(' '));
+@@ -1089,7 +1187,7 @@
+     // 02.30: a program that already broke the compiler (or was being compiled when the
+     // game died) goes after every other waiting program, so they reach the cache first.
+     if (!jobs().empty() && job.deferrals < 64 &&
+-        std::filesystem::exists(std::string(Directory) + "/" + id(job.key.first, job.key.second) + ".t32")) {
++        attempts_of(id(job.key.first, job.key.second)) > 0) {
+       ++job.deferrals;
+       jobs().push_back(job);
+       continue;
