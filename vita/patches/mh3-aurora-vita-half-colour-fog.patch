@@ -1,0 +1,27 @@
+diff --git a/lib/gfx/cg_shader.cpp b/lib/gfx/cg_shader.cpp
+--- a/lib/gfx/cg_shader.cpp
++++ b/lib/gfx/cg_shader.cpp
+@@ -196,7 +196,7 @@
+     s = std::regex_replace(s, std::regex("\\b" + from + "\\b"), to);
+ }
+ 
+-const std::map<std::string, std::string> types{{"hvec3", "half3"},   {"hvec4", "half4"},     {"vec2", "float2"},   {"vec3", "float3"},     {"vec4", "float4"},   {"ivec2", "int2"},    {"ivec3", "int3"},     {"ivec4", "int4"},
++const std::map<std::string, std::string> types{{"hfloat", "half"},   {"hvec3", "half3"},   {"hvec4", "half4"},     {"vec2", "float2"},   {"vec3", "float3"},     {"vec4", "float4"},   {"ivec2", "int2"},    {"ivec3", "int3"},     {"ivec4", "int4"},
+                                                {"uvec2", "uint2"},   {"uvec3", "uint3"},     {"uvec4", "uint4"},   {"bvec2", "bool2"},   {"bvec3", "bool3"},    {"bvec4", "bool4"},
+                                                {"mat4", "float4x4"}, {"mat3x4", "float4x3"}, {"mat2", "float2x2"}, {"mat3", "float3x3"}, {"usampler2D", "int"}, {"isampler2D", "sampler2D"}};
+ std::string type(const std::string& name) {
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -2052,7 +2052,10 @@
+     }
+ 
+     if (g_vitaShaderTest != 4 && g_vitaFog != 2) // FOG OFF / SHADER TEST 4: no fog (its maths is then dead code)
+-      fragmentFn += "\n    prev = vec4f(mix(prev.rgb, ubuf.fog.color.rgb, clamp(fogZ, 0.0, 1.0)), prev.a);";
++      // 02.38: with HALF COLOUR every argument is half; lerp(half3, float3, float) is ambiguous in Cg.
++      fragmentFn += halfColour ?
++          "\n    prev = hvec4(mix(prev.rgb, hvec3(ubuf.fog.color.rgb), hfloat(clamp(fogZ, 0.0, 1.0))), prev.a);" :
++          "\n    prev = vec4f(mix(prev.rgb, ubuf.fog.color.rgb, clamp(fogZ, 0.0, 1.0)), prev.a);";
+   }
+ 
+   if (info.usedIndTexMtxs.any()) {
