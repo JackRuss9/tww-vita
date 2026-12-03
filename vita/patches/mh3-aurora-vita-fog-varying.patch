@@ -1,0 +1,89 @@
+diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -301,9 +301,11 @@
+   float pad = FLT_MAX;
+   Vec4<float> rangeBase;
+   std::array<Vec4<float>, 3> rangeK;
++  // 02.40: fog depth from a z/w varying instead of WPOS (see fog_uniform).
++  Vec4<float> vitaDepth;
+ };
+ 
+-static_assert(sizeof(Fog) == 96);
++static_assert(sizeof(Fog) == 112);
+ struct AttrArray {
+   const void* data;
+   u32 size;
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -1926,6 +1926,12 @@
+   // SHADER TEST 6: fog without any fragment-position read (depth fixed at 0.5).
+   if (g_vitaShaderTest == 6)
+     fogDepthExpr = "0.5";
++  // 02.40: fast fog reads z/w from a varying (no fragment position input).
++  // GXM has TEXCOORD0..9 for varyings: keep WPOS when they are all taken.
++  const bool fogVarying = info.usesFog && fastTex && !usesZTextureDepth && g_vitaShaderTest != 6 &&
++                          varyings.size() < 10;
++  if (fogVarying)
++    varying("vec2", "fogzw");
+   std::string fogZCoordExpr =
+       fmt::format("u32(round(clamp({}, 0.0, 1.0) * 16777216.0))", fogDepthExpr);
+   if (usesZTextureDepth) {
+@@ -1980,10 +1986,17 @@
+         "    float pad;\n"
+         "    vec4 range_base;\n"
+         "    vec4 range_k[3];\n"
++        "    vec4 vita_depth;\n"
+         "};";
+     uniBufAttrs += "\n    Fog fog;";
+ 
+-    if (fastTex && !usesZTextureDepth) {
++    if (fogVarying) {
++      fragmentFn += (config.fogType & 0x8u) == 0 ?
++          "\n    // Fog"
++          "\n    float fogZe = ubuf.fog.range_base.z * in.fogzw.y / (ubuf.fog.vita_depth.x * in.fogzw.y + ubuf.fog.vita_depth.y * in.fogzw.x);" :
++          "\n    // Fog"
++          "\n    float fogZe = ubuf.fog.vita_depth.z + ubuf.fog.vita_depth.w * (in.fogzw.x / in.fogzw.y);";
++    } else if (fastTex && !usesZTextureDepth) {
+       // Float fog depth: the same terms without the 24-bit integer round trip.
+       fragmentFn += (config.fogType & 0x8u) == 0 ?
+           fmt::format("\n    // Fog"
+@@ -2439,8 +2452,9 @@
+   const auto vertexMain = rename_members(fmt::format(R"""(
+     uint vidx = uint(gl_VertexID);{0}
+     vec4 out_pos;{1}{2}
+-    gl_Position = aur_position(out_pos);)""",
+-                                                     vtxInAttrs, vtxXfrAttrsPre, vtxXfrAttrs),
++    gl_Position = aur_position(out_pos);{3})""",
++                                                     vtxInAttrs, vtxXfrAttrsPre, vtxXfrAttrs,
++                                                     fogVarying ? "\n    v_fogzw = out_pos.zw;" : ""),
+                                          "out.pos", "out_pos", "out.", "v_");
+   const auto fragmentMain =
+       rename_members(fmt::format("{}{}\n{}", fragmentFnPre, fragmentFn, fragmentReturn), "in.pos", "gl_FragCoord",
+diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
+--- a/lib/gx/shader_info.cpp
++++ b/lib/gx/shader_info.cpp
+@@ -68,6 +68,22 @@
+   fog.rangeBase = {screenSpaceCenter, rangeEnabled ? rangeWidth : 1.0f, state.aRaw * 16777216.0f,
+                    std::ldexp(1.0f, 24 - static_cast<int>(state.bShift))};
+ 
++  // 02.40: the fog depth comes from an interpolated (z, w) varying instead of the fragment
++  // position (WPOS, which makes the Vita fragment programs ~3 KB bigger). The window depth is
++  // minD + (maxD - minD) * z/w, so the GX fog depth is D0 + D1 * z/w and both fog forms fold to:
++  //   perspective: a*2^24 / (P + Q * z/w)  ->  a*2^24 * w / (P * w + Q * z)
++  //   orthographic: R + S * z/w
++  {
++    const auto& vp = g_gxState.renderViewport;
++    const float minD = std::clamp(UseReversedZ ? 1.f - vp.zfar : vp.znear, 0.f, 1.f);
++    const float maxD = std::clamp(UseReversedZ ? 1.f - vp.znear : vp.zfar, 0.f, 1.f);
++    const float d0 = UseReversedZ ? 1.f - minD : minD;
++    const float d1 = UseReversedZ ? -(maxD - minD) : (maxD - minD);
++    const float w = std::ldexp(1.0f, 24 - static_cast<int>(state.bShift));
++    const float b = static_cast<float>(state.bMagnitude);
++    fog.vitaDepth = {b - w * d0, -w * d1, state.aRaw * d0, state.aRaw * d1};
++  }
++
+   std::array<float, 12> rangeK{};
+   size_t kIndex = 0;
+ 
