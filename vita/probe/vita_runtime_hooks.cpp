@@ -305,6 +305,9 @@ void tww_vita_prof_proc(int name, int draw, unsigned long long us)
 // knows which group each draw belongs to (ids as in aurora lib/gxm/vita_profile.hpp).
 extern "C" int tww_vita_gpu_profile;
 int tww_vita_gpu_profile = 0;
+// 02.49: skeleton (weighted envelope) models also take the native vertex path (d_a_bg.cpp).
+extern "C" int tww_vita_native_skinned;
+int tww_vita_native_skinned = 1;
 static const char *const kVitaPhases[] = {"", "sky", "opa_bg", "shadow_image", "shadow", "alpha_model",
                                           "light_model", "opa_p", "opa", "xlu_bg", "xlu_p1", "xlu",
                                           "particle", "particle_wind", "particle_toon", "filter", "spot",

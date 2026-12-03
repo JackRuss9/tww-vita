@@ -1,0 +1,30 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -2717,7 +2717,7 @@
+ constexpr u32 WindfallIntegrated = 2;
+ constexpr u32 WorldGeometry = 3;
+ std::atomic<u32> s_worldArrayBytes{};
+-constexpr u32 WorldArrayBudget = 6 * 1024 * 1024;
++constexpr u32 WorldArrayBudget = 10 * 1024 * 1024; // tww-vita 02.49: skinned models too (was 6 MiB)
+ 
+ std::atomic<u32>& room_array_bytes(u32 mode) noexcept;
+ 
+@@ -3027,7 +3027,7 @@
+ constexpr u32 ExtraPreparedShapeBudget = 512 * 1024;
+ static std::atomic<u32> s_extraPreparedBytes{};
+ static std::atomic<u32> s_worldPreparedBytes{};
+-constexpr u32 WorldPreparedShapeBudget = 4 * 1024 * 1024;
++constexpr u32 WorldPreparedShapeBudget = 6 * 1024 * 1024; // tww-vita 02.49 (was 4 MiB)
+ 
+ static std::atomic<u32>& prepared_shape_bytes(u32 mode) noexcept {
+   if (mode == WorldGeometry)
+@@ -3577,7 +3577,7 @@
+   const u32 bytes = u32(shape.vertexCount) * layout.stride;
+   const u32 mappedBytes = (bytes + 4095u) & ~4095u;
+   constexpr u32 NativeRoomBudget = 3 * 1024 * 1024;
+-  constexpr u32 WorldNativeBudget = 8 * 1024 * 1024;
++  constexpr u32 WorldNativeBudget = 14 * 1024 * 1024; // tww-vita 02.49 (was 8 MiB)
+   const bool world = shape.nativeMode == WorldGeometry;
+   auto& allocated = world ? s_worldNativeBytes : s_nativeRoomBytes;
+   const auto budget = world ? WorldNativeBudget : NativeRoomBudget;

@@ -1,0 +1,20 @@
+diff --git a/game/src/d/actor/d_a_bg.cpp b/game/src/d/actor/d_a_bg.cpp
+--- a/game/src/d/actor/d_a_bg.cpp
++++ b/game/src/d/actor/d_a_bg.cpp
+@@ -96,8 +96,15 @@
+     return aurora_vita_register_room_arrays(owner, arrays, sizes, mode);
+ }
+ 
++// tww-vita 02.49 NATIVE SKINNED MODELS: weighted-envelope (skeleton) models keep static VTX1
++// arrays; the envelope matrices still come from GX each frame, like rigid joints. Models
++// skinned on the CPU swap their position arrays per frame, and the worker then sees arrays
++// that do not match the registered ones and draws them through GX as before.
++extern "C" int tww_vita_native_skinned;
++
+ void tww_vita_register_world_model(const void* owner, J3DModelData& model) {
+-    if (model.getWEvlpMtxNum() || !register_vita_model_arrays(owner, model, WorldGeometry))
++    if ((model.getWEvlpMtxNum() && !tww_vita_native_skinned) ||
++        !register_vita_model_arrays(owner, model, WorldGeometry))
+         return;
+     aurora_vita_note_world_model();
+     prepare_room_shapes(owner, model, WorldGeometry);
