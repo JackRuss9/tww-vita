@@ -1,0 +1,85 @@
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -32,6 +32,8 @@
+ static aurora::Module Log("aurora::gx");
+ 
+ namespace aurora::gx {
++// 02.44: see vitaBlendTest in ShaderConfig.
++bool g_vitaBlendTest = true;
+ 
+ namespace {
+ 
+@@ -2088,6 +2090,18 @@
+   config.depthUpdate = g_gxState.depthUpdate;
+   config.alphaUpdate = effective_alpha_update(g_gxState.pixelFmt, g_gxState.alphaUpdate);
+   config.colorUpdate = g_gxState.colorUpdate;
++
++  // 02.44 (Vita): a failed alpha test that only stops a blend can output zero instead of
++  // discarding when zero leaves the target untouched: no depth write, a source factor that
++  // zero cancels, a destination factor of one at zero alpha, and the alpha channel blended
++  // the same way (no constant destination alpha written).
++  config.shaderConfig.vitaBlendTest = 0;
++  if (g_vitaBlendTest && config.shaderConfig.alphaCompare && config.blendMode == GX_BM_BLEND &&
++      !config.depthUpdate && config.shaderConfig.zTexture == 0 &&
++      (config.blendFacSrc == GX_BL_SRCALPHA || config.blendFacSrc == GX_BL_ONE || config.blendFacSrc == GX_BL_ZERO) &&
++      (config.blendFacDst == GX_BL_INVSRCALPHA || config.blendFacDst == GX_BL_ONE) &&
++      (config.dstAlpha == UINT32_MAX || !config.alphaUpdate))
++    config.shaderConfig.vitaBlendTest = 1;
+ }
+ 
+ static TextureBindGroupCacheKey make_texture_bind_group_cache_key(const ShaderInfo& info) noexcept {
+@@ -2380,3 +2394,5 @@
+       .lodBias = lodBias,
+   };
+ }
++
++extern "C" void aurora_vita_set_blend_test(int enabled) { aurora::gx::g_vitaBlendTest = enabled != 0; }
+diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -606,7 +606,10 @@
+   u8 lineMode : 2 = 0; // 1 = GX_LINES, 2 = GX_LINESTRIP, 3 = GX_POINTS
+   u8 dualTexEnabled : 1 = 0;
+   u8 fogRangeAdjust : 1 = 0;
+-  u8 pad1 : 4 = 0;
++  // 02.44 (Vita): the alpha test of a blended draw that writes no depth becomes a zero
++  // output (src*0 + dst*1) instead of a discard: discard is very costly on PowerVR.
++  u8 vitaBlendTest : 1 = 0;
++  u8 pad1 : 3 = 0;
+   u8 numTexGens = 0;
+   u32 zTexture = 0; // bias[0:23], format[24:25], op[26:27]; 0 disables shader depth output.
+   std::array<AttrConfig, MaxVtxAttr> attrs;
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -2143,13 +2143,15 @@
+ 
+     const auto discard = alpha_compare_not(pass);
+ 
++    // 02.44: vitaBlendTest outputs zero (a no-op for its blend) instead of discarding.
++    const char* const reject = config.vitaBlendTest ? "prev = prev * 0.0;" : "discard;";
+     if (discard.constant == 1) {
+-      fragmentFn += "\n    // Alpha compare\n    discard;";
++      fragmentFn += fmt::format("\n    // Alpha compare\n    {}", reject);
+     } else if (discard.constant != 0) {
+       fragmentFn += "\n    // Alpha compare";
+       fragmentFn += nativeFloat?"\n    float alphaCompare = clamp(prev.a, 0.0, 1.0) * 255.0;":
+           "\n    uint alphaCompare = u32(round(clamp(prev.a, 0.0, 1.0) * 255.0));";
+-      fragmentFn += fmt::format("\n    if ({}) {{ discard; }}", discard.expr);
++      fragmentFn += fmt::format("\n    if ({}) {{ {} }}", discard.expr, reject);
+     }
+   }
+ 
+diff --git a/lib/gxm/renderer.cpp b/lib/gxm/renderer.cpp
+--- a/lib/gxm/renderer.cpp
++++ b/lib/gxm/renderer.cpp
+@@ -1664,6 +1664,8 @@
+     }
+ 
+     const auto id = r.name();
++    if (native.label.empty())
++      native.label = m_desc.label; // 02.44: scene names in vita-gpu-scene-shapes
+     r.programs.emplace(id, std::move(native));
+     m_desc.vertex.clear();
+     m_desc.fragment.clear();
