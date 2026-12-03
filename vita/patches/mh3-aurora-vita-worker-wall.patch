@@ -1,0 +1,187 @@
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -11,6 +11,7 @@
+ #include "gfx/common.hpp"
+ #include "gfx/efb_ram_copy.hpp"
+ #include "gx/fifo.hpp"
++#include "vita_wall.hpp"
+ #include "gx/shader_info.hpp"
+ #include "imgui.hpp"
+ #include "gfx/depth_peek.hpp"
+@@ -517,6 +518,7 @@
+ 
+ static bool begin_frame_body() noexcept {
+ #ifdef AURORA_ENABLE_GX
++  AURORA_VITA_WALL(WallBeginFrame);
+   gx::fifo::producer_acquire();
+   std::lock_guard gpuLock(g_rendererGpuMutex);
+ 
+@@ -633,6 +635,7 @@
+ 
+ static void end_frame_body() {
+ #ifdef AURORA_ENABLE_GX
++  AURORA_VITA_WALL(WallEndFrame);
+   gx::fifo::producer_acquire();
+   std::lock_guard gpuLock(g_rendererGpuMutex);
+ 
+@@ -671,7 +674,10 @@
+ #ifdef __vita__
+     const unsigned long long vprofRender = gx::g_vitaWorkerProf ? sceKernelGetProcessTimeWide() : 0;
+ #endif
+-    gfx::render(*frame, -1, true);
++    {
++      AURORA_VITA_WALL(WallRender);
++      gfx::render(*frame, -1, true);
++    }
+ #ifdef __vita__
+     if (gx::g_vitaWorkerProf) gx::g_vitaWorkerProfUs[19] += sceKernelGetProcessTimeWide() - vprofRender;
+     const unsigned long long vprofPresent = gx::g_vitaWorkerProf ? sceKernelGetProcessTimeWide() : 0;
+@@ -685,8 +691,11 @@
+       write_frame_capture(*capture, presentSource);
+     }
+ 
+-    present_frame(presentSource);
+-    gfx::after_submit();
++    {
++      AURORA_VITA_WALL(WallPresent);
++      present_frame(presentSource);
++      gfx::after_submit();
++    }
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+     // Mid-frame flushes can still use these uniforms for EFB readbacks.
+     // Here the finished frame, readbacks and presentation have all been queued.
+diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
+--- a/lib/dolphin/gx/GXFrameBuffer.cpp
++++ b/lib/dolphin/gx/GXFrameBuffer.cpp
+@@ -9,6 +9,7 @@
+ #include "../../gfx/efb_ram_copy.hpp"
+ #include "../../gfx/texture.hpp"
+ #include "../../gx/fifo.hpp"
++#include "../../vita_wall.hpp"
+ #include "../../internal.hpp"
+ #include "../../window.hpp"
+ #include "../../gfx/clear.hpp"
+@@ -543,6 +544,7 @@
+ }
+ 
+ static void copy_disp_impl(void* dest, GXBool clear) {
++  AURORA_VITA_WALL(WallCopyDisp);
+   (void)dest;
+   const auto rect = aurora::gx::map_logical_scissor(g_gxState.dispCopySrc);
+   const auto logicalDstWidth =
+@@ -636,6 +638,7 @@
+ }
+ 
+ static void copy_tex_impl(void* dest, GXBool clear) {
++  AURORA_VITA_WALL(WallCopyTex);
+   g_vitaTexCopies.fetch_add(1, std::memory_order_relaxed);
+   const auto sourceRect = map_texture_copy_source(g_gxState.texCopySrc, g_gxState.texCopySrcRenderSpace);
+   const auto rect = sourceRect.clearRect;
+diff --git a/lib/gx/fifo.cpp b/lib/gx/fifo.cpp
+--- a/lib/gx/fifo.cpp
++++ b/lib/gx/fifo.cpp
+@@ -4,6 +4,7 @@
+ #include <aurora/vita_host_alloc.hpp>
+ #endif
+ #include "fifo.hpp"
++#include "../vita_wall.hpp"
+ #include <aurora/fatal.hpp>
+ #include "command_processor.hpp"
+ #include "../gfx/common.hpp"
+@@ -366,6 +367,10 @@
+     task = std::move(sTasks.front());
+     sTasks.pop_front();
+   }
++#ifdef __vita__
++  ++aurora_vita_wall_us[aurora::WallTaskCount];
++  AURORA_VITA_WALL(WallTasks);
++#endif
+   task();
+ }
+ 
+@@ -593,6 +598,11 @@
+ extern "C" int aurora_vita_gx_thread() {
+   return aurora::gx::fifo::pipelined() ? 2 : aurora::gx::fifo::threaded() ? 1 : 0;
+ }
++unsigned long long aurora_vita_wall_us[16];
++extern "C" void aurora_vita_wall_totals(unsigned long long* out, unsigned count) {
++  for (unsigned i = 0; i < count && i < 16; ++i) out[i] = aurora_vita_wall_us[i];
++}
++extern "C" int aurora_vita_gx_worker_thid() { return aurora::gx::fifo::sWorkerThid; }
+ extern "C" void aurora_vita_gx_thread_totals(unsigned long long* workerUs, unsigned long long* waitUs,
+                                              unsigned long long* publishes) {
+   *workerUs = aurora::gx::fifo::sWorkerUs.load();
+diff --git a/lib/gxm/device.cpp b/lib/gxm/device.cpp
+--- a/lib/gxm/device.cpp
++++ b/lib/gxm/device.cpp
+@@ -25,6 +25,7 @@
+ #include <stdexcept>
+ #include <string>
+ #include <set>
++#include "../vita_wall.hpp"
+ 
+ // These firmware exports are in the SDK stub library but absent from its header.
+ extern "C" void sceGxmDepthStencilSurfaceSetBackgroundMask(SceGxmDepthStencilSurface*, SceBool);
+@@ -561,7 +562,10 @@
+ 
+   // Firmware retains fragment ordering, including render-to-fragment-texture.
+   // No fragment-to-vertex resource edge requires an explicit dependency.
+-  check(sceGxmBeginScene(m_context, 0, found->second, nullptr, nullptr, sync, color, depth), "begin scene");
++  {
++    AURORA_VITA_WALL(WallBeginScene);
++    check(sceGxmBeginScene(m_context, 0, found->second, nullptr, nullptr, sync, color, depth), "begin scene");
++  }
+   forget_raster_state();
+   m_inScene = true;
+   m_multisample = multisample;
+@@ -572,7 +576,13 @@
+     return;
+ 
+   const SceGxmNotification completion{m_notification, m_sceneSerial + 1};
+-  check(sceGxmEndScene(m_context, nullptr, &completion), "end scene");
++  {
++    AURORA_VITA_WALL(WallEndScene);
++    check(sceGxmEndScene(m_context, nullptr, &completion), "end scene");
++  }
++#ifdef __vita__
++  ++aurora_vita_wall_us[aurora::WallScenes];
++#endif
+   ++m_sceneSerial;
+   {
+     auto& shape = g_vitaSceneShapes[std::min(g_vitaShapeIndex, 15u)];
+@@ -685,6 +695,7 @@
+ 
+ void Device::flip() {
+   end();
++  AURORA_VITA_WALL(WallFlip);
+   const unsigned back = m_frames.slot();
+ 
+   if (const int request = g_commonDialogRequest.load(std::memory_order_acquire); request >= 0) {
+diff --git a/lib/vita_wall.hpp b/lib/vita_wall.hpp
+--- /dev/null
++++ b/lib/vita_wall.hpp
+@@ -0,0 +1,23 @@
++#pragma once
++// tww-vita 02.47 WORKER WALL: unsampled wall-clock time of the worker's big steps, so the
++// log shows where the GX worker's frame goes (and whether it waits for the GPU).
++#include <cstdint>
++#ifdef __vita__
++#include <psp2/kernel/processmgr.h>
++extern "C" unsigned long long aurora_vita_wall_us[16];
++namespace aurora {
++enum VitaWall : unsigned {
++  WallTasks = 0, WallTaskCount = 1, WallCopyTex = 2, WallCopyDisp = 3, WallBeginFrame = 4, WallEndFrame = 5,
++  WallRender = 6, WallPresent = 7, WallBeginScene = 8, WallEndScene = 9, WallFlip = 10, WallScenes = 11,
++};
++struct VitaWallScope {
++  unsigned slot;
++  unsigned long long start = sceKernelGetProcessTimeWide();
++  explicit VitaWallScope(unsigned s) : slot(s) {}
++  ~VitaWallScope() { aurora_vita_wall_us[slot] += sceKernelGetProcessTimeWide() - start; }
++};
++} // namespace aurora
++#define AURORA_VITA_WALL(slot) ::aurora::VitaWallScope vitaWall_##slot{::aurora::slot}
++#else
++#define AURORA_VITA_WALL(slot) ((void)0)
++#endif

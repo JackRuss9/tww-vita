@@ -7,6 +7,7 @@
 #include "pc/pc_harness.h"
 
 #include <cstdlib>
+#include <cstring>
 #include <exception>
 
 #include <aurora/aurora.h>
@@ -37,6 +38,8 @@ extern "C" int aurora_vita_gx_thread();
 extern "C" void aurora_vita_gx_thread_totals(unsigned long long* workerUs, unsigned long long* waitUs,
                                              unsigned long long* publishes);
 extern "C" void tww_vita_settings_frame();
+extern "C" void aurora_vita_wall_totals(unsigned long long* out, unsigned count);
+extern "C" int aurora_vita_gx_worker_thid();
 extern "C" void tww_vita_cores_frame();
 extern "C" void tww_vita_pgo_frame();
 extern "C" void tww_vita_autores_note(uint64_t now_us, uint64_t wait_us);
@@ -387,6 +390,50 @@ extern "C" void pc_frame_end()
             previous_wait = wait;
             previous_publishes = publishes;
             previous_forced = aurora_vita_fifo_forced();
+            {
+                // 02.47: where the worker's wall time goes (unsampled), and how much of each
+                // thread's wall time was real CPU (runClocks) versus waiting; per-core idle.
+                static unsigned long long previous_wall[16];
+                unsigned long long wall[16];
+                aurora_vita_wall_totals(wall, 16);
+                const auto w = [&](unsigned i) {
+                    return static_cast<unsigned long>((wall[i] - previous_wall[i]) / submitted / 100);
+                };
+                const auto wn = [&](unsigned i) {
+                    return static_cast<unsigned long>((wall[i] - previous_wall[i]) / submitted);
+                };
+                probe_log(boot_log, "vita-worker-wall-0.1ms tasks=%lu task_n=%lu copy_tex=%lu copy_disp=%lu begin_frame=%lu "
+                          "end_frame=%lu render=%lu present=%lu begin_scene=%lu end_scene=%lu flip=%lu scenes=%lu\n",
+                          w(0), wn(1), w(2), w(3), w(4), w(5), w(6), w(7), w(8), w(9), w(10), wn(11));
+                std::memcpy(previous_wall, wall, sizeof wall);
+                static unsigned long long previous_game_run, previous_worker_run, previous_idle[4];
+                const auto run_of = [](int thid) -> unsigned long long {
+                    if (thid < 0)
+                        return 0;
+                    SceKernelThreadInfo info{};
+                    info.size = sizeof info;
+                    return sceKernelGetThreadInfo(thid, &info) == 0 ? static_cast<unsigned long long>(info.runClocks) : 0;
+                };
+                const unsigned long long game_run = run_of(sceKernelGetThreadId());
+                const unsigned long long worker_run = run_of(aurora_vita_gx_worker_thid());
+                SceKernelSystemInfo sys{};
+                sys.size = sizeof sys;
+                unsigned long long idle[4]{};
+                if (sceKernelGetSystemInfo(&sys) == 0)
+                    for (int c = 0; c < 4; ++c)
+                        idle[c] = sys.cpuInfo[c].idleClock;
+                const unsigned long long span = now - last_report;
+                const auto pct = [&](int c) {
+                    return static_cast<unsigned long>(previous_idle[c] && span ? (idle[c] - previous_idle[c]) * 100 / span : 0);
+                };
+                probe_log(boot_log, "vita-thread-cpu-0.1ms game_run=%lu worker_run=%lu idle_pct c0=%lu c1=%lu c2=%lu c3=%lu\n",
+                          static_cast<unsigned long>(previous_game_run ? (game_run - previous_game_run) / submitted / 100 : 0),
+                          static_cast<unsigned long>(previous_worker_run ? (worker_run - previous_worker_run) / submitted / 100 : 0),
+                          pct(0), pct(1), pct(2), pct(3));
+                previous_game_run = game_run;
+                previous_worker_run = worker_run;
+                std::memcpy(previous_idle, idle, sizeof idle);
+            }
             {  // 01.99: newlib heap use (a long session ran out of it in 01.98)
                 const struct mallinfo mi = mallinfo();
                 probe_log(boot_log, "vita-heap used_kb=%u arena_kb=%u free_kb=%u limit_kb=%u\n",
