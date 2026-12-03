@@ -1,0 +1,15 @@
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -990,7 +990,10 @@
+   // usual size even when the TEV is trivial): the first one is logged whole, and the
+   // first four are compiled again in reduced copies to see which part makes them big.
+   static std::atomic<int> s_bigSeen{0};
+-  if (key.second == RuntimeShaderStage::Fragment && size > 3000 && !g_compilerBroken) {
++  // 02.42: off. The size is the uniform buffer layout (lit programs carry Light lights[8]
++  // ahead of the fragment uniforms), not code: no reduced copy got much smaller.
++  constexpr bool kFragmentLab = false;
++  if (kFragmentLab && key.second == RuntimeShaderStage::Fragment && size > 3000 && !g_compilerBroken) {
+     const int seen = s_bigSeen.fetch_add(1);
+     const std::string sid = id(key.first, key.second);
+     if (seen == 0) {

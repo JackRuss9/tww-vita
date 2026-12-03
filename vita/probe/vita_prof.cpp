@@ -7,7 +7,7 @@
 // in. A thread on another core reads those stacks 1000 times a second and
 // counts, per thread, the function on top (self time) and every function on
 // the stack (time including what it calls). Every 20 seconds the busiest
-// functions go to boot.log as addresses, which arm-vita-eabi-addr2line (or
+// functions go to tww.log as addresses, which arm-vita-eabi-addr2line (or
 // the ELF) turns into names.
 //
 // The hooks make every call more expensive, so the game runs slower in this

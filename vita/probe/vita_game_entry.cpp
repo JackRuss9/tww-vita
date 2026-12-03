@@ -185,7 +185,7 @@ extern "C" void tww_vita_end_host_alloc() { JKRPcEndHostAlloc(); }
 int main(int argc, char **argv)
 {
     sceIoMkdir(DataDir, 0777);
-    game_log = sceIoOpen("ux0:data/tww/boot.log", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    game_log = sceIoOpen("ux0:data/tww/tww.log", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     pc_milestone("vita-executable-entered");
     pc_milestone("vita-build-" TWW_VITA_GAME_VERSION);
     raise_clocks(game_log);
