@@ -312,10 +312,45 @@ static const char *const kVitaPhases[] = {"", "sky", "opa_bg", "shadow_image", "
                                           "light_model", "opa_p", "opa", "xlu_bg", "xlu_p1", "xlu",
                                           "particle", "particle_wind", "particle_toon", "filter", "spot",
                                           "maskoff", "motion_blur", "dof", "particle_proj", "invisible", "2d"};
+// 02.49 COVERAGE: J3D display lists per painter phase, counted on the game thread: shape
+// lists drawn natively (prepared) or through GX, and material lists replayed or translated.
+extern "C" void aurora_vita_dl_count_totals(unsigned long long *out);
+static unsigned long long g_dlByPhase[24][4], g_dlMark[4];
+static unsigned g_dlPhase;
+static void vita_dl_phase(unsigned next)
+{
+    unsigned long long now[4];
+    aurora_vita_dl_count_totals(now);
+    for (int k = 0; k < 4; ++k) {
+        g_dlByPhase[g_dlPhase < 24 ? g_dlPhase : 23][k] += now[k] - g_dlMark[k];
+        g_dlMark[k] = now[k];
+    }
+    g_dlPhase = next;
+}
+extern "C" void tww_vita_coverage_report(int fd, unsigned frames, void (*log)(int, const char *, ...))
+{
+    if (!frames)
+        return;
+    vita_dl_phase(g_dlPhase);
+    char line[900];
+    int n = std::snprintf(line, sizeof line, "vita-dl-coverage(shape_native/shape_gx/mat_prepared/mat_gx)");
+    for (unsigned i = 0; i < 24 && n < 860; ++i) {
+        const unsigned long long *c = g_dlByPhase[i];
+        if ((c[0] + c[1] + c[2] + c[3]) / frames == 0)
+            continue;
+        n += std::snprintf(line + n, sizeof line - n, " %s=%lu/%lu/%lu/%lu",
+                           i < sizeof kVitaPhases / sizeof kVitaPhases[0] ? (i ? kVitaPhases[i] : "pre") : "other",
+                           static_cast<unsigned long>(c[0] / frames), static_cast<unsigned long>(c[1] / frames),
+                           static_cast<unsigned long>(c[2] / frames), static_cast<unsigned long>(c[3] / frames));
+    }
+    log(fd, "%s\n", line);
+    std::memset(g_dlByPhase, 0, sizeof g_dlByPhase);
+}
 static void vita_gpu_phase(const char *name)
 {
     for (unsigned i = 1; i < sizeof kVitaPhases / sizeof kVitaPhases[0]; ++i) {
         if (std::strcmp(name, kVitaPhases[i]) == 0) {
+            vita_dl_phase(i);
             char marker[8];
             std::snprintf(marker, sizeof marker, "vp:%u", i);
             GXInsertDebugMarker(marker);

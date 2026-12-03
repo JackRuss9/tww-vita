@@ -1,0 +1,43 @@
+diff --git a/lib/dolphin/gx/GXDispList.cpp b/lib/dolphin/gx/GXDispList.cpp
+--- a/lib/dolphin/gx/GXDispList.cpp
++++ b/lib/dolphin/gx/GXDispList.cpp
+@@ -53,6 +53,9 @@
+   return bytesWritten;
+ }
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++extern unsigned long long aurora_vita_dl_counts[4];
++#endif
+ static void call_display_list(const void* data, u32 nbytes, [[maybe_unused]] int materialOrigin) {
+   // Flush any pending dirty state before calling
+   if (__gx->dirtyState != 0) {
+@@ -80,8 +83,12 @@
+   // GX THREAD: the list is copied into the FIFO for the worker, as upstream Aurora does.
+   if (aurora::gx::fifo::threaded()) {
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+-    if (materialOrigin >= 0 ? aurora_vita_queue_prepared_material(data, nbytes)
+-                 : aurora_vita_queue_prepared_shape(data, nbytes))
++    const bool prepared = materialOrigin >= 0 ? aurora_vita_queue_prepared_material(data, nbytes)
++                                              : aurora_vita_queue_prepared_shape(data, nbytes);
++    // tww-vita 02.49 COVERAGE: display lists by kind, counted on the game thread so the
++    // painter phase census (vita_runtime_hooks.cpp) can attribute them.
++    ++aurora_vita_dl_counts[(materialOrigin >= 0 ? 2 : 0) + (prepared ? 0 : 1)];
++    if (prepared)
+       return;
+ #endif
+     aurora::gx::fifo::write_data(data, nbytes);
+@@ -94,6 +101,14 @@
+   aurora::gx::fifo::process(static_cast<const u8*>(data), nbytes, true);
+ }
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++// 0 prepared shape lists, 1 other shape lists, 2 prepared material lists, 3 other material lists.
++unsigned long long aurora_vita_dl_counts[4];
++extern "C" void aurora_vita_dl_count_totals(unsigned long long* out) {
++  for (int i = 0; i < 4; ++i) out[i] = aurora_vita_dl_counts[i];
++}
++#endif
++
+ void GXCallDisplayList(const void* data, u32 nbytes) {
+   call_display_list(data, nbytes, -1);
+ }

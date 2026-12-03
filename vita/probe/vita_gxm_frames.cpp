@@ -40,6 +40,7 @@ extern "C" void aurora_vita_gx_thread_totals(unsigned long long* workerUs, unsig
 extern "C" void tww_vita_settings_frame();
 extern "C" void aurora_vita_wall_totals(unsigned long long* out, unsigned count);
 extern "C" int aurora_vita_gx_worker_thid();
+extern "C" void tww_vita_coverage_report(int fd, unsigned frames, void (*log)(int, const char *, ...));
 extern "C" void aurora_vita_census_take(unsigned long long* us, unsigned long long* native, unsigned long long* fallback,
                                         unsigned long long* draws);
 extern "C" void tww_vita_cores_frame();
@@ -454,6 +455,7 @@ extern "C" void pc_frame_end()
                     }
                     probe_log(boot_log, "%s\n", line);
                 }
+                tww_vita_coverage_report(boot_log, submitted, probe_log);
                 previous_game_run = game_run;
                 previous_worker_run = worker_run;
                 std::memcpy(previous_idle, idle, sizeof idle);
