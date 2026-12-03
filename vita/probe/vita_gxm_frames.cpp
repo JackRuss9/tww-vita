@@ -40,6 +40,8 @@ extern "C" void aurora_vita_gx_thread_totals(unsigned long long* workerUs, unsig
 extern "C" void tww_vita_settings_frame();
 extern "C" void aurora_vita_wall_totals(unsigned long long* out, unsigned count);
 extern "C" int aurora_vita_gx_worker_thid();
+extern "C" void aurora_vita_census_take(unsigned long long* us, unsigned long long* native, unsigned long long* fallback,
+                                        unsigned long long* draws);
 extern "C" void tww_vita_cores_frame();
 extern "C" void tww_vita_pgo_frame();
 extern "C" void tww_vita_autores_note(uint64_t now_us, uint64_t wait_us);
@@ -430,6 +432,28 @@ extern "C" void pc_frame_end()
                           static_cast<unsigned long>(previous_game_run ? (game_run - previous_game_run) / submitted / 100 : 0),
                           static_cast<unsigned long>(previous_worker_run ? (worker_run - previous_worker_run) / submitted / 100 : 0),
                           pct(0), pct(1), pct(2), pct(3));
+                {
+                    // 02.48: GX worker CPU per painter phase (0.1 ms per frame), with GX draws,
+                    // native (prepared) draws and native fallbacks per frame.
+                    static const char *const names[24] = {"pre", "sky", "opa_bg", "shadow_image", "shadow", "alpha_model",
+                        "light_model", "opa_p", "opa", "xlu_bg", "xlu_p1", "xlu", "particle", "particle_wind",
+                        "particle_toon", "filter", "spot", "maskoff", "motion_blur", "dof", "particle_proj",
+                        "invisible", "2d", "other"};
+                    unsigned long long us[24], native[24], fallback[24], draws[24];
+                    aurora_vita_census_take(us, native, fallback, draws);
+                    char line[900];
+                    int n = std::snprintf(line, sizeof line, "vita-worker-phase-0.1ms(us/draws/native/fallback)");
+                    for (int i = 0; i < 24 && n < 860; ++i) {
+                        if (us[i] / submitted < 50)
+                            continue;
+                        n += std::snprintf(line + n, sizeof line - n, " %s=%lu/%lu/%lu/%lu", names[i],
+                                           static_cast<unsigned long>(us[i] / submitted / 100),
+                                           static_cast<unsigned long>(draws[i] / submitted),
+                                           static_cast<unsigned long>(native[i] / submitted),
+                                           static_cast<unsigned long>(fallback[i] / submitted));
+                    }
+                    probe_log(boot_log, "%s\n", line);
+                }
                 previous_game_run = game_run;
                 previous_worker_run = worker_run;
                 std::memcpy(previous_idle, idle, sizeof idle);

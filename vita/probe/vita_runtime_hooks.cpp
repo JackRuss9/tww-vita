@@ -322,7 +322,8 @@ static void vita_gpu_phase(const char *name)
 }
 void pc_gpu_group(const char *name)
 {
-    if (tww_vita_gpu_profile && name)
+    // 02.48: the phase markers also feed the GX worker census (CPU time per painter phase).
+    if (name)
         vita_gpu_phase(name);
     if (!tww_vita_cpu_profile || !g_bucketName)
         return;

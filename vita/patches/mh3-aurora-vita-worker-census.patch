@@ -1,0 +1,177 @@
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -613,6 +613,9 @@
+ // Seals the frame on the producer and hands it to the render thread, which renders,
+ // resolves the frame-latent EFB readbacks, and presents.
+ static void end_frame_body();
++#ifdef __vita__
++extern "C" void aurora_vita_census_frame_end();
++#endif
+ 
+ void end_frame() {
+ #ifdef AURORA_ENABLE_GX
+@@ -636,6 +639,9 @@
+ static void end_frame_body() {
+ #ifdef AURORA_ENABLE_GX
+   AURORA_VITA_WALL(WallEndFrame);
++#ifdef __vita__
++  aurora_vita_census_frame_end();
++#endif
+   gx::fifo::producer_acquire();
+   std::lock_guard gpuLock(g_rendererGpuMutex);
+ 
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -33,6 +33,7 @@
+ 
+ #ifdef __vita__
+ #include <psp2/kernel/processmgr.h>
++#include "../vita_wall.hpp"
+ // CPU PROFILE (tww-vita): one GX command in eight is timed (s_vprofSampled), by kind, and
+ // a timed unmerged draw also times its parts; every command is counted. Slots:
+ // 0 merged draws, 1 unmerged draws, 2 BP, 3 CP, 4 XF, 5 indexed XF, 6 other (sampled us);
+@@ -573,6 +574,9 @@
+ static bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian);
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ static DrawStep handle_prepared_shape(const void* data);
++#ifdef __vita__
++extern std::atomic<unsigned long long> g_vitaCensusDraws;
++#endif
+ static void handle_prepared_material(u32 index);
+ #endif
+ 
+@@ -2585,6 +2589,9 @@
+ #endif
+ 
+ static DrawStep handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool bigEndian) {
++#ifdef __vita__
++  g_vitaCensusDraws.fetch_add(1, std::memory_order_relaxed);
++#endif
+ 
+   GXVtxFmt fmt = static_cast<GXVtxFmt>(cmd & CP_VAT_MASK);
+   GXPrimitive prim = primitive_from_draw_cmd(cmd);
+@@ -2742,9 +2749,13 @@
+ };
+ FastMap<const void*, RoomAsset> s_roomAssets; // keyed by immutable position array, under renderer GPU mutex
+ 
+-const std::shared_ptr<RoomArrays>* find_room_arrays() {
+-  if (!s_roomArraysEnabled.load(std::memory_order_relaxed) || g_gxState.blendMode != GX_BM_NONE ||
+-      !g_gxState.depthUpdate ||
++// tww-vita 02.48 NATIVE XLU: blended or no-depth-write draws of registered world/object
++// models may also use the resident arrays (prepared shapes only; see handle of
++// GX_LOAD_AURORA_PREPARED_SHAPE). The vertex data are the same; only raster state differs.
++std::atomic<bool> g_vitaNativeXlu{true};
++const std::shared_ptr<RoomArrays>* find_room_arrays(bool allowXlu = false) {
++  if (!s_roomArraysEnabled.load(std::memory_order_relaxed) ||
++      (!allowXlu && (g_gxState.blendMode != GX_BM_NONE || !g_gxState.depthUpdate)) ||
+       (g_gxState.vtxDesc[GX_VA_POS] != GX_INDEX8 && g_gxState.vtxDesc[GX_VA_POS] != GX_INDEX16))
+     return nullptr;
+ 
+@@ -3362,6 +3373,52 @@
+   stats[6] = s_materialRejectedOpcode.exchange(0, std::memory_order_relaxed);
+ }
+ 
++#ifdef __vita__
++// tww-vita 02.48 WORKER CENSUS: worker time between the painter's "vp:<id>" markers (ids as in
++// lib/gxm/vita_profile.hpp), with the prepared (native) draws and their fallbacks per phase.
++// Phase 0 is everything before the first marker of a frame; end_frame_body closes the frame.
++static unsigned long long s_censusUs[24], s_censusNative[24], s_censusFallback[24], s_censusDraws[24];
++static unsigned s_censusPhase = 0;
++static unsigned long long s_censusIdleMark = 0;
++static unsigned long long s_censusStart = 0, s_censusNativeMark = 0, s_censusFallbackMark = 0, s_censusDrawMark = 0;
++std::atomic<unsigned long long> g_vitaCensusDraws{0};
++static void vita_census_phase(unsigned next) {
++  const unsigned long long now = sceKernelGetProcessTimeWide();
++  const unsigned long long native = s_preparedDraws.load(std::memory_order_relaxed);
++  const unsigned long long fallback = s_preparedFallbacks.load(std::memory_order_relaxed);
++  const unsigned long long draws = g_vitaCensusDraws.load(std::memory_order_relaxed);
++  // Worker sleeps (waiting for the game thread to publish) are not the phase's cost.
++  const unsigned long long idle = aurora_vita_wall_us[aurora::WallWorkerIdle];
++  if (s_censusStart) {
++    const unsigned p = s_censusPhase < 24 ? s_censusPhase : 23;
++    const unsigned long long span = now - s_censusStart, slept = idle - s_censusIdleMark;
++    s_censusUs[p] += span > slept ? span - slept : 0;
++    // The stats counters are reset by the 10 s report (exchange): a negative step is a reset.
++    if (native >= s_censusNativeMark) s_censusNative[p] += native - s_censusNativeMark;
++    if (fallback >= s_censusFallbackMark) s_censusFallback[p] += fallback - s_censusFallbackMark;
++    if (draws >= s_censusDrawMark) s_censusDraws[p] += draws - s_censusDrawMark;
++  }
++  s_censusPhase = next;
++  s_censusStart = now;
++  s_censusNativeMark = native;
++  s_censusFallbackMark = fallback;
++  s_censusDrawMark = draws;
++  s_censusIdleMark = idle;
++}
++extern "C" void aurora_vita_census_frame_end() { vita_census_phase(0); }
++extern "C" void aurora_vita_census_take(unsigned long long* us, unsigned long long* native, unsigned long long* fallback,
++                                        unsigned long long* draws) {
++  for (int i = 0; i < 24; ++i) {
++    us[i] = s_censusUs[i];
++    native[i] = s_censusNative[i];
++    fallback[i] = s_censusFallback[i];
++    draws[i] = s_censusDraws[i];
++    s_censusUs[i] = s_censusNative[i] = s_censusFallback[i] = s_censusDraws[i] = 0;
++  }
++}
++extern "C" void aurora_vita_set_native_xlu(int enabled) { g_vitaNativeXlu.store(enabled != 0); }
++#endif
++
+ extern "C" bool aurora_vita_queue_prepared_shape(const void* original, u32 size) {
+   if (!s_preparedShapeEnabled.load(std::memory_order_relaxed))
+     return false;
+@@ -3830,13 +3887,14 @@
+   constexpr auto fmt = GX_VTXFMT0;
+   constexpr auto prim = GX_TRIANGLES; // The resident index stream is a triangle list.
+   const u32 stride = g_gxState.lastVtxFmt == fmt ? g_gxState.lastVtxSize : calculate_last_vtx_size(fmt);
+-  const auto* arrays = find_room_arrays();
++  const bool xluOk = shape->nativeMode == WorldGeometry && g_vitaNativeXlu.load(std::memory_order_relaxed);
++  const auto* arrays = find_room_arrays(xluOk);
+   const auto reject = [&] {
+     if (stride != shape->stride)
+       return NativeRoomReject::Stride;
+-    if (g_gxState.blendMode != GX_BM_NONE)
++    if (!xluOk && g_gxState.blendMode != GX_BM_NONE)
+       return NativeRoomReject::Blend;
+-    if (!g_gxState.depthUpdate)
++    if (!xluOk && !g_gxState.depthUpdate)
+       return NativeRoomReject::Depth;
+     if (!arrays)
+       return NativeRoomReject::Arrays;
+@@ -4257,6 +4315,10 @@
+     aurora_pop_debug_group();
+   } else if (subCmd == GX_LOAD_AURORA_DEBUG_MARKER_INSERT) {
+     auto label = read_string(data, pos, size, bigEndian);
++#ifdef __vita__
++    if (label.size() > 3 && label.compare(0, 3, "vp:") == 0)
++      vita_census_phase(static_cast<unsigned>(std::atoi(label.c_str() + 3)));
++#endif
+     gfx::insert_debug_marker(std::move(label));
+   }
+ 
+diff --git a/lib/gx/fifo.cpp b/lib/gx/fifo.cpp
+--- a/lib/gx/fifo.cpp
++++ b/lib/gx/fifo.cpp
+@@ -153,7 +153,9 @@
+     sWorkerStage.store(0);
+     sWorkerSleeping.store(true);
+     if (sPublished.load() == sProcessed.load()) {
++      const unsigned long long idleStart = sceKernelGetProcessTimeWide();
+       sceKernelWaitSema(sWake, 1, nullptr);
++      aurora_vita_wall_us[aurora::WallWorkerIdle] += sceKernelGetProcessTimeWide() - idleStart;
+       sWorkerSleeping.store(false);
+       continue;
+     }
+diff --git a/lib/vita_wall.hpp b/lib/vita_wall.hpp
+--- a/lib/vita_wall.hpp
++++ b/lib/vita_wall.hpp
+@@ -9,6 +9,7 @@
+ enum VitaWall : unsigned {
+   WallTasks = 0, WallTaskCount = 1, WallCopyTex = 2, WallCopyDisp = 3, WallBeginFrame = 4, WallEndFrame = 5,
+   WallRender = 6, WallPresent = 7, WallBeginScene = 8, WallEndScene = 9, WallFlip = 10, WallScenes = 11,
++  WallWorkerIdle = 12,
+ };
+ struct VitaWallScope {
+   unsigned slot;

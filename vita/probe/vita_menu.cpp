@@ -26,6 +26,7 @@ void aurora_vita_set_gpu_timing(int enabled);
 void aurora_vita_set_gpu_profile_skip(int skip);
 void aurora_vita_set_blend_test(int enabled);
 void aurora_vita_set_copy_filter(int enabled);
+void aurora_vita_set_native_xlu(int enabled);
 void aurora_vita_set_shader_test(int mode);
 void aurora_vita_set_fast_texcoords(int enabled);
 void aurora_vita_set_fog(int mode);
@@ -81,6 +82,7 @@ volatile int g_titleSparkle = 1; // live
 volatile int g_skipIntro = 0;    // read at start-up: 1 skips the legend and the prologue
 volatile int g_shaderTest = 0;   // read at start-up, diagnostic: 1 flat grey shading, 2 no alpha test, 3 no texture reads, 4 no fog, 5 fog without range adjust, 6 fog without position reads
 volatile int g_gpuTiming = 0;    // live diagnostic: GPU time of each scene (slow)
+volatile int g_nativeXlu = 1;    // 02.48: blended parts of registered models use the native vertex path
 volatile int g_lowresMist = 1;   // 02.46: mist at 1/4 resolution (pc_gpu_hooks.cpp)
 volatile int g_copyFilter = 0;   // 02.45: GX vertical copy filter on EFB copies
 volatile int g_blendTest = 1;    // 02.44: alpha test of blended draws as a zero output
@@ -174,6 +176,7 @@ const Item kItems[] = {
     {"blend_test", "ALPHA TEST AS BLEND", &g_blendTest, kOnOff, 2, ON_OFF, 1},
     {"copy_filter", "EFB COPY FILTER", &g_copyFilter, kOnOff, 2, ON_OFF, 0},
     {"lowres_mist", "LOW-RES MIST", &g_lowresMist, kOnOff, 2, ON_OFF, 1},
+    {"native_xlu", "NATIVE TRANSLUCENT SHAPES", &g_nativeXlu, kOnOff, 2, ON_OFF, 1},
     {"gpu_profile", "GPU PROFILE AUTO (SLOW, LOG)", &g_gpuProfile, kOnOff, 2, ON_OFF, 0},
     {"cmpr_bc1", "CMPR AS DXT1 (NEXT START)", &g_cmprBc1, kOnOff, 2, ON_OFF, 1, -1, -1, 0, 0},
     {"skip_intro", "SKIP INTRO (NEXT START)", &g_skipIntro, kOnOff, 2, ON_OFF, 0},
@@ -250,6 +253,8 @@ void step(const Item& it, int dir)
         aurora_vita_set_copy_filter(g_copyFilter);
     if (it.value == &g_lowresMist)
         tww_vita_mist_lowres = g_lowresMist ? 4 : 0;
+    if (it.value == &g_nativeXlu)
+        aurora_vita_set_native_xlu(g_nativeXlu);
     if (it.value == &g_gpuTiming || it.value == &g_gpuProfile)
         vita_apply_gpu_profile();
     if (it.value == &g_mergeRuns)
@@ -505,6 +510,8 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_set_copy_filter(g_copyFilter);
     tww_vita_mist_lowres = g_lowresMist ? 4 : 0;
     pc::writef(2, "vita-settings-0246 blend_test=%d copy_filter=%d lowres_mist=%d\n", int(g_blendTest), int(g_copyFilter), int(g_lowresMist));
+    aurora_vita_set_native_xlu(g_nativeXlu);
+    pc::writef(2, "vita-settings-0248 native_xlu=%d\n", int(g_nativeXlu));
     aurora_vita_set_shader_test(g_shaderTest);
     aurora_vita_set_fast_texcoords(g_fastTex);
     aurora_vita_set_fog(g_fog);
