@@ -1,0 +1,68 @@
+diff --git a/lib/gxm/device.cpp b/lib/gxm/device.cpp
+--- a/lib/gxm/device.cpp
++++ b/lib/gxm/device.cpp
+@@ -10,6 +10,7 @@
+ #include <aurora/gpu_completion.hpp>
+ #include <aurora/thread_role.hpp>
+ #include <psp2/display.h>
++#include <unordered_map>
+ #include <psp2/common_dialog.h>
+ #include <psp2/kernel/processmgr.h>
+ #include <psp2/kernel/sysmem.h>
+@@ -29,6 +30,7 @@
+ extern "C" bool sceGxmIsDebugVersion(void);
+ 
+ namespace aurora::gxm {
++std::unordered_map<SceGxmRenderTarget*, uint64_t> g_vitaTargetUse; // 02.36: last scene serial per target
+ namespace {
+ std::atomic<Device*> g_frameDevice{nullptr};
+ std::atomic<uint32_t> g_displayQueued{0}, g_displayCompleted{0};
+@@ -419,6 +421,7 @@
+       sceGxmSyncObjectDestroy(sync);
+   for (auto [size, target] : m_targets)
+     sceGxmDestroyRenderTarget(target);
++  g_vitaTargetUse.clear();
+ 
+   m_targets.clear();
+ 
+@@ -494,9 +497,39 @@
+     params.multisampleMode = multisample;
+     params.driverMemBlock = -1;
+     SceGxmRenderTarget* target = nullptr;
+-    check(sceGxmCreateRenderTarget(&params, &target), "create render target");
++    // 02.36: one render target per scene size, never freed, ran the GXM driver out of
++    // memory (805b0002) entering a warp jar: copies of screen regions come in many sizes.
++    // Past 24 targets, or when creation fails, wait for the GPU and destroy the targets no
++    // scene used in the last 64 scenes, then try again.
++    const auto evict = [&](uint32_t age) {
++      sceGxmFinish(m_context);
++      unsigned destroyed = 0;
++      for (auto it = m_targets.begin(); it != m_targets.end();) {
++        const auto use = g_vitaTargetUse.find(it->second);
++        const uint64_t last = use == g_vitaTargetUse.end() ? 0 : use->second;
++        if (m_sceneSerial - last > age) {
++          sceGxmDestroyRenderTarget(it->second);
++          if (use != g_vitaTargetUse.end())
++            g_vitaTargetUse.erase(use);
++          it = m_targets.erase(it);
++          ++destroyed;
++        } else
++          ++it;
++      }
++      static aurora::Module TargetLog("aurora::gxm::targets");
++      TargetLog.warn("vita-render-targets evicted={} kept={} for {}x{}", destroyed, m_targets.size(), width, height);
++    };
++    if (m_targets.size() >= 24)
++      evict(64);
++    int result = sceGxmCreateRenderTarget(&params, &target);
++    if (result == SCE_GXM_ERROR_OUT_OF_MEMORY) {
++      evict(1);
++      result = sceGxmCreateRenderTarget(&params, &target);
++    }
++    check(result, "create render target");
+     found = m_targets.emplace(key, target).first;
+   }
++  g_vitaTargetUse[found->second] = m_sceneSerial;
+ 
+   SceGxmDepthStencilSurface disabledDepth{}, sceneDepth;
+ 
