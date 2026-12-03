@@ -40,6 +40,7 @@ extern "C" void aurora_vita_gx_thread_totals(unsigned long long* workerUs, unsig
 extern "C" void tww_vita_settings_frame();
 extern "C" void aurora_vita_wall_totals(unsigned long long* out, unsigned count);
 extern "C" int aurora_vita_gx_worker_thid();
+extern "C" void aurora_vita_census_cmd_take(unsigned long long* out);
 extern "C" void tww_vita_coverage_report(int fd, unsigned frames, void (*log)(int, const char *, ...));
 extern "C" void aurora_vita_census_take(unsigned long long* us, unsigned long long* native, unsigned long long* fallback,
                                         unsigned long long* draws);
@@ -452,6 +453,20 @@ extern "C" void pc_frame_end()
                                            static_cast<unsigned long>(draws[i] / submitted),
                                            static_cast<unsigned long>(native[i] / submitted),
                                            static_cast<unsigned long>(fallback[i] / submitted));
+                    }
+                    probe_log(boot_log, "%s\n", line);
+                    // 02.51: register commands per phase and frame (bp/bp_same/cp/cp_same/xf/aurora).
+                    static unsigned long long cmds[24 * 6];
+                    aurora_vita_census_cmd_take(cmds);
+                    n = std::snprintf(line, sizeof line, "vita-worker-cmds(bp/bp_same/cp/cp_same/xf/aurora)");
+                    for (int i = 0; i < 24 && n < 820; ++i) {
+                        const unsigned long long *c = cmds + i * 6;
+                        if ((c[0] + c[2] + c[4] + c[5]) / submitted < 20)
+                            continue;
+                        n += std::snprintf(line + n, sizeof line - n, " %s=%lu/%lu/%lu/%lu/%lu/%lu", names[i],
+                                           static_cast<unsigned long>(c[0] / submitted), static_cast<unsigned long>(c[1] / submitted),
+                                           static_cast<unsigned long>(c[2] / submitted), static_cast<unsigned long>(c[3] / submitted),
+                                           static_cast<unsigned long>(c[4] / submitted), static_cast<unsigned long>(c[5] / submitted));
                     }
                     probe_log(boot_log, "%s\n", line);
                 }

@@ -1,0 +1,96 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -576,6 +576,8 @@
+ static DrawStep handle_prepared_shape(const void* data);
+ #ifdef __vita__
+ extern std::atomic<unsigned long long> g_vitaCensusDraws;
++// 02.51: register commands seen by the worker: bp, bp unchanged, cp, cp unchanged, xf, aurora.
++unsigned long long g_vitaCensusCmd[6];
+ #endif
+ static void handle_prepared_material(u32 index);
+ #endif
+@@ -840,7 +842,15 @@
+     const u32 merged = (g_gxState.bpRegCache[regId] & ~ssMask) | (value & ssMask);
+     value = (regId << 24) | (merged & 0x00FFFFFF);
+ 
++#ifdef __vita__
++    ++g_vitaCensusCmd[0];
++    if (g_gxState.bpRegCache[regId] == value) {
++      ++g_vitaCensusCmd[1];
++      return;
++    }
++#else
+     if (g_gxState.bpRegCache[regId] == value) return;
++#endif
+     g_gxState.bpRegCache[regId] = value;
+   }
+ 
+@@ -1673,7 +1683,15 @@
+ 
+ // CP register handler - decodes CP register writes and updates g_gxState
+ static void handle_cp(u8 addr, u32 value, bool bigEndian) {
++#ifdef __vita__
++  ++g_vitaCensusCmd[2];
++  if (cp_register_write_unchanged(addr, value)) {
++    ++g_vitaCensusCmd[3];
++    return;
++  }
++#else
+   if (cp_register_write_unchanged(addr, value)) return;
++#endif
+ 
+   switch (addr) {
+   // VCD low (0x50)
+@@ -1861,6 +1879,9 @@
+ 
+   u32 count = ((header >> 16) & 0xFFFF) + 1;
+   u32 addr = header & 0xFFFF;
++#ifdef __vita__
++  ++g_vitaCensusCmd[4];
++#endif
+   u32 dataBytes = count * 4;
+ 
+   // Log.warn("  xf: addr {:04x} count {} dataBytes {} pos {} -> {}", addr, count, dataBytes, pos, pos + dataBytes);
+@@ -3378,6 +3399,7 @@
+ // lib/gxm/vita_profile.hpp), with the prepared (native) draws and their fallbacks per phase.
+ // Phase 0 is everything before the first marker of a frame; end_frame_body closes the frame.
+ static unsigned long long s_censusUs[24], s_censusNative[24], s_censusFallback[24], s_censusDraws[24];
++static unsigned long long s_censusCmd[24][6], s_censusCmdMark[6];
+ static unsigned s_censusPhase = 0;
+ static unsigned long long s_censusIdleMark = 0;
+ static unsigned long long s_censusStart = 0, s_censusNativeMark = 0, s_censusFallbackMark = 0, s_censusDrawMark = 0;
+@@ -3397,7 +3419,9 @@
+     if (native >= s_censusNativeMark) s_censusNative[p] += native - s_censusNativeMark;
+     if (fallback >= s_censusFallbackMark) s_censusFallback[p] += fallback - s_censusFallbackMark;
+     if (draws >= s_censusDrawMark) s_censusDraws[p] += draws - s_censusDrawMark;
++    for (int k = 0; k < 6; ++k) s_censusCmd[p][k] += g_vitaCensusCmd[k] - s_censusCmdMark[k];
+   }
++  for (int k = 0; k < 6; ++k) s_censusCmdMark[k] = g_vitaCensusCmd[k];
+   s_censusPhase = next;
+   s_censusStart = now;
+   s_censusNativeMark = native;
+@@ -3416,6 +3440,13 @@
+     s_censusUs[i] = s_censusNative[i] = s_censusFallback[i] = s_censusDraws[i] = 0;
+   }
+ }
++extern "C" void aurora_vita_census_cmd_take(unsigned long long* out /* [24][6] */) {
++  for (int i = 0; i < 24; ++i)
++    for (int k = 0; k < 6; ++k) {
++      out[i * 6 + k] = s_censusCmd[i][k];
++      s_censusCmd[i][k] = 0;
++    }
++}
+ extern "C" void aurora_vita_set_native_xlu(int enabled) { g_vitaNativeXlu.store(enabled != 0); }
+ #endif
+ 
+@@ -4165,6 +4196,9 @@
+   }
+ 
+   u16 subCmd = read_u16(data + pos, bigEndian);
++#ifdef __vita__
++  ++g_vitaCensusCmd[5];
++#endif
+   pos += 2;
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
