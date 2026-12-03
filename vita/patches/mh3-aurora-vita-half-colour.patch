@@ -1,0 +1,167 @@
+diff --git a/lib/gfx/cg_shader.cpp b/lib/gfx/cg_shader.cpp
+--- a/lib/gfx/cg_shader.cpp
++++ b/lib/gfx/cg_shader.cpp
+@@ -196,7 +196,7 @@
+     s = std::regex_replace(s, std::regex("\\b" + from + "\\b"), to);
+ }
+ 
+-const std::map<std::string, std::string> types{{"vec2", "float2"},   {"vec3", "float3"},     {"vec4", "float4"},   {"ivec2", "int2"},    {"ivec3", "int3"},     {"ivec4", "int4"},
++const std::map<std::string, std::string> types{{"hvec3", "half3"},   {"hvec4", "half4"},     {"vec2", "float2"},   {"vec3", "float3"},     {"vec4", "float4"},   {"ivec2", "int2"},    {"ivec3", "int3"},     {"ivec4", "int4"},
+                                                {"uvec2", "uint2"},   {"uvec3", "uint3"},     {"uvec4", "uint4"},   {"bvec2", "bool2"},   {"bvec3", "bool3"},    {"bvec4", "bool4"},
+                                                {"mat4", "float4x4"}, {"mat3x4", "float4x3"}, {"mat2", "float2x2"}, {"mat3", "float3x3"}, {"usampler2D", "int"}, {"isampler2D", "sampler2D"}};
+ std::string type(const std::string& name) {
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -1076,6 +1076,12 @@
+ // adjustment: its per-pixel table lookup on the screen x was ~40 ms of the
+ // exterior's main scene), 2 OFF.
+ int g_vitaFog = 1;
++// tww-vita HALF COLOUR (next start, 02.37): the TEV colour registers, rasterised
++// colours, texture samples and konst colours of float-combiner fragment programs are
++// half4. The SGX's USSE runs F16 vector maths at twice the F32 rate and needs half the
++// registers; the GX TEV itself works in 8-10 bits per channel. Programs with indirect
++// texturing, Z textures or comparison stages keep floats.
++bool g_vitaHalfColour = true;
+ #endif
+ 
+ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeVertices,
+@@ -1301,6 +1307,20 @@
+   };
+ 
+   static std::array regName{"prev"sv, "tevreg0"sv, "tevreg1"sv, "tevreg2"sv};
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  bool halfColour = g_vitaHalfColour && nativeFloat && !usesZTextureDepth && config.numIndStages == 0 &&
++                    g_vitaShaderTest == 0;
++  for (u32 idx = 0; idx < config.tevStageCount && halfColour; ++idx) {
++    const auto& st = config.tevStages[idx];
++    if (st.colorOp.op > GX_TEV_SUB || st.alphaOp.op > GX_TEV_SUB || st.indTexMtxId != GX_ITM_OFF ||
++        st.indTexWrapS != GX_ITW_OFF || st.indTexWrapT != GX_ITW_OFF || st.indTexAddPrev)
++      halfColour = false;
++  }
++#else
++  constexpr bool halfColour = false;
++#endif
++  const char* const colourVec4 = halfColour ? "hvec4" : "vec4";
++  const size_t tevCodeBegin = fragmentFn.size();
+ 
+   for (u32 idx = 0; idx < config.tevStageCount; ++idx) {
+     const auto& stage = config.tevStages[idx];
+@@ -1353,23 +1373,47 @@
+       fragmentFn += fmt::format("\n    prev.a = {0}.a;", regName[lastStage.alphaOp.outReg]);
+     }
+   }
++  if (halfColour) {
++    // Only the TEV stages: constructors and konst colours become half.
++    std::string tev = fragmentFn.substr(tevCodeBegin);
++    const auto replaceAll = [&](std::string_view from, std::string_view to) {
++      for (size_t p = 0; (p = tev.find(from, p)) != std::string::npos;) {
++        if (p > 0 && (std::isalnum(static_cast<unsigned char>(tev[p - 1])) || tev[p - 1] == '_')) {
++          p += from.size();
++          continue;
++        }
++        tev.replace(p, from.size(), to);
++        p += to.size();
++      }
++    };
++    replaceAll("vec4f(", "hvec4(");
++    replaceAll("vec3f(", "hvec3(");
++    replaceAll("vec3(", "hvec3(");
++    for (int k = 0; k < 4; ++k)
++      if (tev.find(fmt::format("ubuf.kcolor{}", k)) != std::string::npos) {
++        replaceAll(fmt::format("ubuf.kcolor{}", k), fmt::format("hkcolor{}", k));
++        fragmentFnPre += fmt::format("\n    hvec4 hkcolor{0} = ubuf.kcolor{0};", k);
++      }
++    fragmentFn.resize(tevCodeBegin);
++    fragmentFn += tev;
++  }
+ 
+   const auto loadsTevRegs = info.loadsTevRegRgb | info.loadsTevRegAlpha;
+   const auto writesTevRegs = info.writesTevRegRgb | info.writesTevRegAlpha;
+ 
+   if (loadsTevRegs.test(0)) {
+     uniBufAttrs += "\n    vec4 tevprev;";
+-    fragmentFnPre += "\n    vec4 prev = ubuf.tevprev;";
++    fragmentFnPre += fmt::format("\n    {} prev = ubuf.tevprev;", colourVec4);
+   } else {
+-    fragmentFnPre += "\n    vec4 prev = vec4(0.0);";
++    fragmentFnPre += fmt::format("\n    {} prev = {}(0.0);", colourVec4, colourVec4);
+   }
+ 
+   for (int i = 1 /* Skip TEVPREV */; i < loadsTevRegs.size(); ++i) {
+     if (loadsTevRegs.test(i)) {
+       uniBufAttrs += fmt::format("\n    vec4 tevreg{};", i - 1);
+-      fragmentFnPre += fmt::format("\n    vec4 tevreg{0} = ubuf.tevreg{0};", i - 1);
++      fragmentFnPre += fmt::format("\n    {1} tevreg{0} = ubuf.tevreg{0};", i - 1, colourVec4);
+     } else if (writesTevRegs.test(i)) {
+-      fragmentFnPre += fmt::format("\n    vec4 tevreg{0} = vec4(0.0);", i - 1);
++      fragmentFnPre += fmt::format("\n    {1} tevreg{0} = {1}(0.0);", i - 1, colourVec4);
+     }
+   }
+ 
+@@ -1440,7 +1484,7 @@
+       vtxOutAttrs += varying("vec4", fmt::format("cc{}", i));
+       vtxXfrAttrs += lighting_func(config, cc, i, false);
+       vtxXfrAttrs += lighting_func(config, cca, i, true);
+-      fragmentFnPre += fmt::format("\n    vec4 rast{0} = in.cc{0};", i);
++      fragmentFnPre += fmt::format("\n    {1} rast{0} = in.cc{0};", i, colourVec4);
+     }
+   }
+ 
+@@ -1854,16 +1898,17 @@
+       if(directCoordinate && textureDependency.texCoordId>=0 &&
+          config.tcgs[textureDependency.texCoordId].type==GX_TG_MTX3x4 &&
+          (nativeNonzeroProjectiveMask & (1u<<textureDependency.texCoordId))) {
+-        fragmentFnPre+=fmt::format("\n    vec4 sampled{0} = textureProj(tex{1}, in.tex{2}_uvw.xyw);",
+-                                  i,textureDependency.texMapId,textureDependency.texCoordId);
+-      } else fragmentFnPre += fmt::format("\n    vec4 sampled{0} = texture(tex{1}, {2});", i,
+-                                         textureDependency.texMapId, uvIn);
++        fragmentFnPre+=fmt::format("\n    {3} sampled{0} = textureProj(tex{1}, in.tex{2}_uvw.xyw);",
++                                  i,textureDependency.texMapId,textureDependency.texCoordId,colourVec4);
++      } else fragmentFnPre += fmt::format("\n    {3} sampled{0} = texture(tex{1}, {2});", i,
++                                         textureDependency.texMapId, uvIn, colourVec4);
+     } else if (fastTex) {
+-      fragmentFnPre += fmt::format("\n    vec4 sampled{0} = texture(tex{1}, {2});", i, textureDependency.texMapId, uvIn);
++      fragmentFnPre += fmt::format("\n    {3} sampled{0} = texture(tex{1}, {2});", i, textureDependency.texMapId, uvIn,
++                                   colourVec4);
+     } else {
+       fragmentFnPre +=
+-          fmt::format("\n    vec4 sampled{0} = texture(tex{1}, {2}, ubuf.tex{1}_size_bias.z);", i,
+-                      textureDependency.texMapId, uvIn);
++          fmt::format("\n    {3} sampled{0} = texture(tex{1}, {2}, ubuf.tex{1}_size_bias.z);", i,
++                      textureDependency.texMapId, uvIn, colourVec4);
+     }
+     if (g_vitaShaderTest == 3) // SHADER TEST 3: no texture reads, the TEV maths stays
+       fragmentFnPre += fmt::format("\n    sampled{0} = vec4(0.5, 0.5, 0.5, 1.0);", i);
+@@ -2448,6 +2493,7 @@
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ // Set before aurora_initialize: pipelines built afterwards use the choice.
+ extern "C" void aurora_vita_set_float_tev(int enabled) { aurora::gx::g_vitaFloatTev = enabled != 0; }
++extern "C" void aurora_vita_set_half_colour(int enabled) { aurora::gx::g_vitaHalfColour = enabled != 0; }
+ extern "C" void aurora_vita_set_shader_test(int mode) { aurora::gx::g_vitaShaderTest = mode; }
+ extern "C" void aurora_vita_set_fast_texcoords(int enabled) { aurora::gx::g_vitaFastTexcoords = enabled; }
+ extern "C" void aurora_vita_set_fog(int mode) { aurora::gx::g_vitaFog = mode; }
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -841,7 +841,19 @@
+     } else if (safeVertex)
+       compiled = run(retry ? "O1 without fast math" : "O0 without fast math",
+                      retry ? SHARK_OPT_SAFE : SHARK_OPT_SLOW, SHARK_DISABLE);
+-    else
++    else if (cg.find("half4") != std::string::npos) {
++      // 02.37 HALF COLOUR: a half program the compiler rejects compiles with floats.
++      rewritten = cg;
++      replace_all(rewritten, "half4", "float4");
++      replace_all(rewritten, "half3", "float3");
++      source = &rewritten;
++      ShaderLog.info("vita-shader-half-fallback {}", shaderId);
++      compiled = run("O3 floats", SHARK_OPT_FAST, SHARK_ENABLE);
++      if (!compiled && !fatal()) {
++        shark_clear_output();
++        compiled = run("O1 floats without fast math", SHARK_OPT_SAFE, SHARK_DISABLE);
++      }
++    } else
+       compiled = run("O1 without fast math", SHARK_OPT_SAFE, SHARK_DISABLE);
+   }
+   compiling_mark("");

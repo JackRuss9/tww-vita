@@ -18,6 +18,7 @@ extern void (*volatile aurora_vita_overlay_hook)(void* address, unsigned stride,
 void aurora_vita_set_efb_scale(unsigned percent);
 void aurora_vita_apply_efb_scale(unsigned percent);
 void aurora_vita_set_float_tev(int enabled);
+void aurora_vita_set_half_colour(int enabled);
 void aurora_vita_set_gx_thread(int enabled);
 void aurora_vita_set_async_shaders(int enabled);
 void aurora_vita_set_cmpr_bc1(int enabled);
@@ -69,6 +70,7 @@ volatile int g_showFps = 1;
 volatile int g_resolution = 100; // percent of the GX frame in each dimension (live); 0: AUTO
 volatile int g_autoPercent = 100; // AUTO's current choice
 volatile int g_floatTev = 1;     // read at start-up
+volatile int g_halfColour = 1;   // read at start-up (02.37)
 volatile int g_audio = 1;        // read at start-up
 volatile int g_titleSparkle = 1; // live
 volatile int g_skipIntro = 0;    // read at start-up: 1 skips the legend and the prologue
@@ -87,7 +89,7 @@ volatile int g_fastArrays = 1;   // live: vertex arrays deduplicated by a sample
 volatile int g_roomArrays = 0;
 volatile int g_materialBindings = 0;
 volatile int g_staticTextureReuse = 0;
-volatile int g_asyncDepthPeek = 0;
+volatile int g_asyncDepthPeek = 1;
 volatile int g_preparedMaterials;
 volatile int g_nativeRoom;
 volatile int g_fixedWorldTev;
@@ -147,6 +149,7 @@ const Item kItems[] = {
     {"show_fps", "SHOW FPS", &g_showFps, kOnOff, 2, ON_OFF, 1},
     {"resolution", "RESOLUTION", &g_resolution, kScales, 7, PERCENT, 100, 0, 0},
     {"float_tev", "FAST COLOUR MIXING (NEXT START)", &g_floatTev, kOnOff, 2, ON_OFF, 1, -1, -1, 0},
+    {"half_colour", "HALF PRECISION COLOUR (NEXT START)", &g_halfColour, kOnOff, 2, ON_OFF, 1, -1, -1, 0},
     {"audio", "AUDIO (NEXT START)", &g_audio, kOnOff, 2, ON_OFF, 1},
     {"fog", "FOG (NEXT START)", &g_fog, kGxThread, 3, FOG_MODE, 1, -1, -1, 0},
     {"fast_tex", "FAST TEXCOORDS (NEXT START)", &g_fastTex, kGxThread, 3, FAST_TEX, 1, -1, -1, 0},
@@ -173,7 +176,7 @@ const Item kItems[] = {
     {"room_arrays", "RESIDENT ROOM GEOMETRY", &g_roomArrays, kOnOff, 2, ON_OFF, 1, 0},
     {"material_bindings", "REUSE MATERIAL BINDINGS", &g_materialBindings, kOnOff, 2, ON_OFF, 1, 0},
     {"static_texture_reuse", "STATIC TEXTURE REUSE", &g_staticTextureReuse, kOnOff, 2, ON_OFF, 0},
-    {"async_depth_peek", "ASYNC DEPTH READBACK", &g_asyncDepthPeek, kOnOff, 2, ON_OFF, 0},
+    {"async_depth_peek2", "ASYNC DEPTH READBACK", &g_asyncDepthPeek, kOnOff, 2, ON_OFF, 1},
     {"prepared_materials2", "PREPARED MATERIALS", &g_preparedMaterials, kOnOff, 2, ON_OFF, 1},
     {"native_room", "GXM DIRECT", &g_nativeRoom, kNativeGxm, 4, WINDFALL_GXM, 1, 0},
     {"fixed_world_tev", "FIXED WORLD SHADER", &g_fixedWorldTev, kOnOff, 2, ON_OFF, 0},
@@ -466,6 +469,8 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_show_fps = g_showFps;
     aurora_vita_set_efb_scale(unsigned(g_resolution ? g_resolution : g_autoPercent));
     aurora_vita_set_float_tev(g_floatTev);
+    aurora_vita_set_half_colour(g_halfColour);
+    pc::writef(2, "vita-settings-0237 half_colour=%d async_depth_peek=%d\n", int(g_halfColour), int(g_asyncDepthPeek));
     aurora_vita_set_gx_thread(g_gxThread);
     aurora_vita_set_async_shaders(g_asyncShaders);
     aurora_vita_set_cmpr_bc1(g_cmprBc1);
