@@ -1,0 +1,98 @@
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -9,6 +9,7 @@
+ #include <dolphin/gx/GXEnum.h>
+ 
+ #include <array>
++#include <cstring>
+ #include <cctype>
+ #include <vector>
+ #include <mutex>
+@@ -1986,7 +1987,9 @@
+       // Float fog depth: the same terms without the 24-bit integer round trip.
+       fragmentFn += (config.fogType & 0x8u) == 0 ?
+           fmt::format("\n    // Fog"
+-                      "\n    float fogZe = (ubuf.fog.a * 16777216.0) / (ubuf.fog.b - clamp({0}, 0.0, 1.0) * (16777216.0 * exp2(-ubuf.fog.pad)));",
++                      // 02.39: a * 2^24 and 2^(24 - shift) come precomputed in range_base.zw
++                      // (fog_uniform): no per-pixel exp2 of a uniform.
++                      "\n    float fogZe = ubuf.fog.range_base.z / (ubuf.fog.b - clamp({0}, 0.0, 1.0) * ubuf.fog.range_base.w);",
+                       fogDepthExpr) :
+           fmt::format("\n    // Fog"
+                       "\n    float fogZe = ubuf.fog.a * clamp({0}, 0.0, 1.0);", fogDepthExpr);
+@@ -2051,6 +2054,27 @@
+       break;
+     }
+ 
++    if (halfColour) {
++      // 02.39: the fog factor (0..1) and its exp2 in half.
++      const size_t fogFrom = fragmentFn.rfind("\n    float fogF = ");
++      if (fogFrom != std::string::npos) {
++        std::string tail = fragmentFn.substr(fogFrom);
++        for (const std::string_view from : {"float fogF = ", "float fogZ = "}) {
++          const size_t at = tail.find(from);
++          if (at != std::string::npos)
++            tail.replace(at, 5, "hfloat");
++        }
++        const size_t fAt = tail.find("hfloat fogF = ");
++        if (fAt != std::string::npos) {
++          const size_t exprStart = fAt + std::strlen("hfloat fogF = ");
++          const size_t semi = tail.find(';', exprStart);
++          tail.insert(semi, ")");
++          tail.insert(exprStart, "hfloat(");
++        }
++        fragmentFn.resize(fogFrom);
++        fragmentFn += tail;
++      }
++    }
+     if (g_vitaShaderTest != 4 && g_vitaFog != 2) // FOG OFF / SHADER TEST 4: no fog (its maths is then dead code)
+       // 02.38: with HALF COLOUR every argument is half; lerp(half3, float3, float) is ambiguous in Cg.
+       fragmentFn += halfColour ?
+diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
+--- a/lib/gx/shader_info.cpp
++++ b/lib/gx/shader_info.cpp
+@@ -63,7 +63,10 @@
+   const int rangeCenter = static_cast<int>(rangeBase & 0x3ffu) - 342;
+   const float screenSpaceCenter = rangeEnabled ? ((static_cast<float>(rangeCenter) / rangeWidth) * 2.0f) - 1.0f
+                                                : 0.0f;
+-  fog.rangeBase = {screenSpaceCenter, rangeEnabled ? rangeWidth : 1.0f, 0.0f, 0.0f};
++  // 02.39: z/w carry the perspective fog terms a * 2^24 and 2^(24 - shift), so the
++  // fragment shader does not compute exp2 of a uniform per pixel.
++  fog.rangeBase = {screenSpaceCenter, rangeEnabled ? rangeWidth : 1.0f, state.aRaw * 16777216.0f,
++                   std::ldexp(1.0f, 24 - static_cast<int>(state.bShift))};
+ 
+   std::array<float, 12> rangeK{};
+   size_t kIndex = 0;
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -983,9 +983,27 @@
+   const auto* program = install(s, entry, candidate, size);
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+   const uint64_t now = sceKernelGetSystemTimeWide();
+-  ShaderLog.info("vita-shader-ready id={} queue_ms={} translate_ms={} compile_ms={} io_ms={} total_ms={} t_ms={}",
+-                 id(key.first, key.second), (started - requestedAt) / 1000, (translated - started) / 1000,
++  ShaderLog.info("vita-shader-ready id={} bytes={} queue_ms={} translate_ms={} compile_ms={} io_ms={} total_ms={} t_ms={}",
++                 id(key.first, key.second), size, (started - requestedAt) / 1000, (translated - started) / 1000,
+                  compileUs / 1000, ioUs / 1000, (now - requestedAt) / 1000, now / 1000);
++  // 02.39: the heavy fragment programs (compiled > 3 KB, several times the usual size):
++  // log the body of aur_main, the GX-specific part, to see what makes them big.
++  static std::atomic<int> s_bigLogged{0};
++  if (key.second == RuntimeShaderStage::Fragment && size > 3000 && s_bigLogged.fetch_add(1) < 12) {
++    const size_t from = p.cg.find("void aur_main()");
++    const size_t to = p.cg.find("\nfloat4 main(", from == std::string::npos ? 0 : from);
++    if (from != std::string::npos) {
++      const std::string body = p.cg.substr(from, (to == std::string::npos ? p.cg.size() : to) - from);
++      size_t line = 0;
++      for (size_t at = 0; at < body.size() && line < 120; ++line) {
++        size_t end = body.find('\n', at);
++        if (end == std::string::npos)
++          end = body.size();
++        ShaderLog.info("vita-shader-src {} {}", id(key.first, key.second), body.substr(at, end - at));
++        at = end + 1;
++      }
++    }
++  }
+ #endif
+   return program;
+ }
