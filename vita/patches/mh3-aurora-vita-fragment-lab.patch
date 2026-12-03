@@ -1,0 +1,128 @@
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -2493,7 +2493,9 @@
+     vertexSource=fmt::format("{}{}{}\nvoid main() {{{}\n}}\n",uniformBlock,attributes,vertexVaryings,vertexMain);
+   }
+ 
++  // 02.41: the comment changes every fragment source once, so the fragment lab sees them.
+   const auto fragmentSource = fmt::format(R"""({0}{1}{2}
++// vita 02.41
+ layout(location = 0) out vec4 frag_color;
+ {3}
+ 
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -986,23 +986,98 @@
+   ShaderLog.info("vita-shader-ready id={} bytes={} queue_ms={} translate_ms={} compile_ms={} io_ms={} total_ms={} t_ms={}",
+                  id(key.first, key.second), size, (started - requestedAt) / 1000, (translated - started) / 1000,
+                  compileUs / 1000, ioUs / 1000, (now - requestedAt) / 1000, now / 1000);
+-  // 02.39: the heavy fragment programs (compiled > 3 KB, several times the usual size):
+-  // log the body of aur_main, the GX-specific part, to see what makes them big.
+-  static std::atomic<int> s_bigLogged{0};
+-  if (key.second == RuntimeShaderStage::Fragment && size > 3000 && s_bigLogged.fetch_add(1) < 12) {
+-    const size_t from = p.cg.find("void aur_main()");
+-    const size_t to = p.cg.find("\nfloat4 main(", from == std::string::npos ? 0 : from);
+-    if (from != std::string::npos) {
+-      const std::string body = p.cg.substr(from, (to == std::string::npos ? p.cg.size() : to) - from);
+-      size_t line = 0;
+-      for (size_t at = 0; at < body.size() && line < 120; ++line) {
+-        size_t end = body.find('\n', at);
++  // 02.41 FRAGMENT LAB: the heavy fragment programs (compiled > 3 KB, several times the
++  // usual size even when the TEV is trivial): the first one is logged whole, and the
++  // first four are compiled again in reduced copies to see which part makes them big.
++  static std::atomic<int> s_bigSeen{0};
++  if (key.second == RuntimeShaderStage::Fragment && size > 3000 && !g_compilerBroken) {
++    const int seen = s_bigSeen.fetch_add(1);
++    const std::string sid = id(key.first, key.second);
++    if (seen == 0) {
++      for (size_t at = 0, line = 0; at < p.cg.size() && line < 400; ++line) {
++        size_t end = p.cg.find('\n', at);
+         if (end == std::string::npos)
+-          end = body.size();
+-        ShaderLog.info("vita-shader-src {} {}", id(key.first, key.second), body.substr(at, end - at));
++          end = p.cg.size();
++        if (end > at)
++          ShaderLog.info("vita-shader-src {} {}", sid, p.cg.substr(at, end - at));
+         at = end + 1;
+       }
+     }
++    if (seen < 4) {
++      lock.unlock();
++      {
++        std::lock_guard compiler(compiler_mutex());
++        const auto cut = [](std::string src, const std::string& from, const std::string& to) {
++          const size_t a = src.find(from);
++          if (a == std::string::npos)
++            return std::string{};
++          size_t b = src.find(to, a);
++          const size_t alpha = src.find("    // Alpha compare", a);
++          if (alpha != std::string::npos && alpha < b)
++            b = alpha;
++          return b == std::string::npos ? std::string{} : src.erase(a, b - a);
++        };
++        const auto swap = [](std::string src, const std::string& from, const std::string& to) {
++          if (src.find(from) == std::string::npos)
++            return std::string{};
++          replace_all(src, from, to);
++          return src;
++        };
++        std::string floats = p.cg;
++        replace_all(floats, "half4", "float4");
++        replace_all(floats, "half3", "float3");
++        replace_all(floats, "half(", "float(");
++        replace_all(floats, "half ", "float ");
++        std::string fogConst;
++        if (const size_t a = p.cg.find("float fogZe = "); a != std::string::npos) {
++          const size_t e = p.cg.find(';', a);
++          fogConst = p.cg;
++          fogConst.replace(a, e - a, "float fogZe = 0.5");
++        }
++        const struct {
++          const char* name;
++          std::string source;
++          shark_opt opt;
++          int fast;
++        } variants[] = {
++            {"full", p.cg, SHARK_OPT_FAST, SHARK_ENABLE},
++            {"full-nofastmath", p.cg, SHARK_OPT_FAST, SHARK_DISABLE},
++            {"full-O1", p.cg, SHARK_OPT_SAFE, SHARK_DISABLE},
++            {"floats", floats == p.cg ? std::string{} : floats, SHARK_OPT_FAST, SHARK_ENABLE},
++            {"nofog", cut(p.cg, "    // Fog", "    frag_color"), SHARK_OPT_FAST, SHARK_ENABLE},
++            {"fogconst", fogConst, SHARK_OPT_FAST, SHARK_ENABLE},
++            {"fogmul", swap(p.cg, "/ (ubuf.fog.vita_depth", "* (ubuf.fog.vita_depth"), SHARK_OPT_FAST, SHARK_ENABLE},
++            {"nofogcolor", swap(p.cg, "ubuf.fog.color.rgb", "prev.bgr"), SHARK_OPT_FAST, SHARK_ENABLE},
++            {"nosample", swap(p.cg, "tex2D(", "aur_lab_tex("), SHARK_OPT_FAST, SHARK_ENABLE},
++        };
++        for (const auto& v : variants) {
++          if (v.source.empty()) {
++            ShaderLog.info("vita-shader-lab-frag {} {} n/a", sid, v.name);
++            continue;
++          }
++          std::string src = v.source;
++          if (std::string_view(v.name) == "nosample")
++            src = "float4 aur_lab_tex(sampler2D s, float2 uv) { return float4(uv, uv); }\n" + src;
++          uint32_t labSize = static_cast<uint32_t>(src.size());
++          compilerError[0] = '\0';
++          const auto begin = std::chrono::steady_clock::now();
++          const auto* result = shark_compile_shader_extended(src.c_str(), &labSize, SHARK_FRAGMENT_SHADER, v.opt,
++                                                             v.fast, SHARK_DISABLE, SHARK_ENABLE);
++          const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - begin).count();
++          const bool fatal = !result && std::strstr(compilerError, "fatal") != nullptr;
++          ShaderLog.info("vita-shader-lab-frag {} {} {} bytes={} ms={} {}", sid, v.name,
++                         result ? "ok" : (fatal ? "fatal" : "fail"), result ? labSize : 0, ms,
++                         result ? "" : compilerError);
++          shark_clear_output();
++          if (fatal) {
++            g_compilerBroken = true;
++            ShaderLog.report(LOG_ERROR, "vita-shader-lab-frag stopped: the compiler is broken until the next start");
++            break;
++          }
++        }
++      }
++      lock.lock();
++    }
+   }
+ #endif
+   return program;
