@@ -28,6 +28,7 @@ void aurora_vita_set_blend_test(int enabled);
 void aurora_vita_set_copy_filter(int enabled);
 void aurora_vita_set_native_xlu(int enabled);
 void aurora_vita_set_bp_filter(int enabled);
+void aurora_vita_set_async_offscreen(int enabled);
 void aurora_vita_set_shader_test(int mode);
 void aurora_vita_set_fast_texcoords(int enabled);
 void aurora_vita_set_fog(int mode);
@@ -84,6 +85,7 @@ volatile int g_titleSparkle = 1; // live
 volatile int g_skipIntro = 0;    // read at start-up: 1 skips the legend and the prologue
 volatile int g_shaderTest = 0;   // read at start-up, diagnostic: 1 flat grey shading, 2 no alpha test, 3 no texture reads, 4 no fog, 5 fog without range adjust, 6 fog without position reads
 volatile int g_gpuTiming = 0;    // live diagnostic: GPU time of each scene (slow)
+volatile int g_asyncOffscreen = 1; // 02.53: offscreen switches (low-res mist) without FIFO drains
 volatile int g_bpFilter = 1; // 02.52: the game thread drops BP writes the worker would ignore
 volatile int g_nativeSkinned = 1; // 02.49: skeleton models registered for the native path as they load
 volatile int g_nativeXlu = 1;    // 02.48: blended parts of registered models use the native vertex path
@@ -183,6 +185,7 @@ const Item kItems[] = {
     {"native_xlu", "NATIVE TRANSLUCENT SHAPES", &g_nativeXlu, kOnOff, 2, ON_OFF, 1},
     {"native_skinned", "NATIVE SKINNED MODELS (NEXT AREA)", &g_nativeSkinned, kOnOff, 2, ON_OFF, 1},
     {"bp_filter", "SKIP REPEATED GX STATE", &g_bpFilter, kOnOff, 2, ON_OFF, 1},
+    {"async_offscreen", "ASYNC OFFSCREEN (NO DRAINS)", &g_asyncOffscreen, kOnOff, 2, ON_OFF, 1},
     {"gpu_profile", "GPU PROFILE AUTO (SLOW, LOG)", &g_gpuProfile, kOnOff, 2, ON_OFF, 0},
     {"cmpr_bc1", "CMPR AS DXT1 (NEXT START)", &g_cmprBc1, kOnOff, 2, ON_OFF, 1, -1, -1, 0, 0},
     {"skip_intro", "SKIP INTRO (NEXT START)", &g_skipIntro, kOnOff, 2, ON_OFF, 0},
@@ -265,6 +268,8 @@ void step(const Item& it, int dir)
         tww_vita_native_skinned = g_nativeSkinned;
     if (it.value == &g_bpFilter)
         aurora_vita_set_bp_filter(g_bpFilter);
+    if (it.value == &g_asyncOffscreen)
+        aurora_vita_set_async_offscreen(g_asyncOffscreen);
     if (it.value == &g_gpuTiming || it.value == &g_gpuProfile)
         vita_apply_gpu_profile();
     if (it.value == &g_mergeRuns)
@@ -525,6 +530,8 @@ extern "C" void tww_vita_settings_load()
     pc::writef(2, "vita-settings-0248 native_xlu=%d native_skinned=%d\n", int(g_nativeXlu), int(g_nativeSkinned));
     aurora_vita_set_bp_filter(g_bpFilter);
     pc::writef(2, "vita-settings-0252 bp_filter=%d\n", int(g_bpFilter));
+    aurora_vita_set_async_offscreen(g_asyncOffscreen);
+    pc::writef(2, "vita-settings-0253 async_offscreen=%d\n", int(g_asyncOffscreen));
     aurora_vita_set_shader_test(g_shaderTest);
     aurora_vita_set_fast_texcoords(g_fastTex);
     aurora_vita_set_fog(g_fog);
