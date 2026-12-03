@@ -1,0 +1,306 @@
+diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
+--- a/lib/gfx/common.cpp
++++ b/lib/gfx/common.cpp
+@@ -76,6 +76,9 @@
+   } data;
+ };
+ } // namespace aurora::gfx
++#ifdef TWW_GXM_RUNTIME_SHADERS
++namespace aurora::gxm { extern int g_vitaPhase; }
++#endif
+ 
+ void aurora_set_guest_write_hooks(AuroraGuestWriteGenerationCallback generation, AuroraGuestWriteNotifyCallback notify) {
+   aurora::g_guestWriteGenerationHook = generation;
+@@ -1744,6 +1747,10 @@
+       }
+     } break;
+     case CommandType::DebugMarker:
++#ifdef TWW_GXM_RUNTIME_SHADERS
++      if (cmd.data.debugMarkerIndex & 0x40000000u)
++        gxm::g_vitaPhase = static_cast<int>(cmd.data.debugMarkerIndex & 0xffu);
++#endif
+       break;
+     }
+   }
+@@ -1935,6 +1942,13 @@
+ }
+ 
+ void insert_debug_marker(std::string label) {
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  // 02.43 GPU PROFILE: "vp:<n>" marks the game's painter phase n, executed in draw order.
++  if (label.size() > 3 && label.compare(0, 3, "vp:") == 0) {
++    push_command(CommandType::DebugMarker, {.debugMarkerIndex = 0x40000000u | (std::strtoul(label.c_str() + 3, nullptr, 10) & 0xffu)});
++    return;
++  }
++#endif
+ #if defined(AURORA_GFX_DEBUG_GROUPS)
+   auto idx = g_debugFrame.markers.size();
+   g_debugFrame.markers.emplace_back(std::move(label));
+diff --git a/lib/gxm/device.cpp b/lib/gxm/device.cpp
+--- a/lib/gxm/device.cpp
++++ b/lib/gxm/device.cpp
+@@ -2,6 +2,7 @@
+ #include "device.hpp"
+ #include <aurora/fatal.hpp>
+ #include "raster.hpp"
++#include "vita_profile.hpp"
+ #include "shader_bank.hpp"
+ #ifdef MH3_DEVELOPMENT
+ #include "runtime_shader.hpp"
+@@ -462,7 +463,14 @@
+ struct VitaSceneShape {
+   uint64_t draws = 0;
+   uint32_t count = 0, depthLoads = 0, depthStores = 0, w = 0, h = 0, offscreen = 0;
++  char tag[28]{}; // 02.43: first program the scene used
+ };
++// 02.43 GPU PROFILE: the game's painter phase of the draws being submitted (GX worker),
++// per-group draw counts (draws, blended, alpha-tested) and the group/kind skipped.
++int g_vitaPhase = 0;
++std::atomic<uint32_t> g_vitaGroupDraws[VitaGroupCount][3]{};
++std::atomic<int> g_vitaProfileSkip{0};
++char g_vitaSceneTag[28]{};
+ VitaSceneShape g_vitaSceneShapes[16];
+ unsigned g_vitaShapeIndex = 0, g_vitaShapeDraws = 0;
+ bool g_vitaShapeDepthLoad = false, g_vitaShapeDepthStore = false;
+@@ -574,6 +582,9 @@
+     shape.depthStores += g_vitaShapeDepthStore;
+     shape.w = g_vitaSceneW;
+     shape.h = g_vitaSceneH;
++    if (g_vitaSceneTag[0])
++      std::memcpy(shape.tag, g_vitaSceneTag, sizeof shape.tag);
++    g_vitaSceneTag[0] = '\0';
+     const bool display = g_vitaSceneW == Width && g_vitaSceneH == Height;
+     g_vitaShapeIndex = display ? 0 : g_vitaShapeIndex + 1;
+   }
+@@ -946,10 +957,20 @@
+   *depthPasses = aurora::gxm::g_vitaDepthPasses.load();
+ }
+ 
++extern "C" void aurora_vita_set_gpu_profile_skip(int skip) {
++  aurora::gxm::g_vitaProfileSkip.store(std::clamp(skip, 0, aurora::gxm::VitaSkipCount - 1));
++}
++extern "C" int aurora_vita_gpu_profile_skip() { return aurora::gxm::g_vitaProfileSkip.load(); }
++extern "C" int aurora_vita_gpu_profile_skip_count() { return aurora::gxm::VitaSkipCount; }
++extern "C" const char* aurora_vita_gpu_profile_skip_name(int skip) {
++  return aurora::gxm::VitaSkipNames[std::clamp(skip, 0, aurora::gxm::VitaSkipCount - 1)];
++}
++
+ extern "C" void aurora_vita_set_gpu_timing(int enabled) { aurora::gxm::g_vitaGpuTiming.store(enabled != 0); }
+ 
+ extern "C" void aurora_vita_log_gpu_scenes() {
+   using namespace aurora::gxm;
++  const uint32_t frameCount = g_vitaSceneShapes[0].count ? g_vitaSceneShapes[0].count : 1;
+   {
+     // 02.34: one line per window: scene place:WxH draws/scene, depth loads/stores per frame.
+     static aurora::Module ShapeLog("aurora::gxm::scenes");
+@@ -959,15 +980,37 @@
+       auto& sh = g_vitaSceneShapes[i];
+       if (!sh.count)
+         continue;
+-      line += fmt::format(" {}:{}x{} n={} d={} dl={} ds={}", i, sh.w, sh.h, sh.count, sh.draws / sh.count,
+-                          sh.depthLoads, sh.depthStores);
++      line += fmt::format(" {}:{}x{} n={} d={} dl={} ds={}{}{}", i, sh.w, sh.h, sh.count, sh.draws / sh.count,
++                          sh.depthLoads, sh.depthStores, sh.tag[0] ? " p=" : "", sh.tag);
+       sh = VitaSceneShape{};
+     }
+     if (!line.empty())
+       ShapeLog.info("vita-gpu-scene-shapes frames~{}{}", frames, line);
+   }
++  {
++    // 02.43: draws per frame of each painter group: all/blended/alpha-tested.
++    static aurora::Module GroupLog("aurora::gxm::groups");
++    std::string line;
++    for (unsigned g = 0; g < VitaGroupCount; ++g) {
++      const uint32_t d = g_vitaGroupDraws[g][0].exchange(0), b = g_vitaGroupDraws[g][1].exchange(0),
++                     a = g_vitaGroupDraws[g][2].exchange(0);
++      if (d)
++        line += fmt::format(" {}={}/{}/{}", VitaGroupNames[g], d / frameCount, b / frameCount, a / frameCount);
++    }
++    if (!line.empty())
++      GroupLog.info("vita-gpu-groups draws/blend/alphatest per frame:{}", line);
++  }
+   if (!g_vitaGpuTiming.load())
+     return;
++  {
++    uint64_t total = 0;
++    for (unsigned i = 0; i < 16; ++i)
++      total += g_vitaScenesTimed[i].us;
++    const uint32_t timedFrames = g_vitaScenesTimed[0].count ? g_vitaScenesTimed[0].count : 1;
++    static aurora::Module TotalLog("aurora::gxm::timing");
++    TotalLog.warn("vita-gpu-frame-ms total={:.2f} skip={}", double(total) / 1000.0 / timedFrames,
++                  VitaSkipNames[std::clamp(g_vitaProfileSkip.load(), 0, VitaSkipCount - 1)]);
++  }
+   for (unsigned i = 0; i < 16; ++i) {
+     auto& st = g_vitaScenesTimed[i];
+     if (!st.count)
+diff --git a/lib/gxm/raster.cpp b/lib/gxm/raster.cpp
+--- a/lib/gxm/raster.cpp
++++ b/lib/gxm/raster.cpp
+@@ -1,4 +1,5 @@
+ #include "raster.hpp"
++#include "vita_profile.hpp"
+ #include <aurora/fatal.hpp>
+ #include <algorithm>
+ #include <cstring>
+@@ -255,6 +256,7 @@
+ 
+   if (!enabled) {
+     rectangle(targetWidth, targetHeight, 0, 0, targetWidth, targetHeight, SCE_GXM_STENCIL_FUNC_ALWAYS);
++    small_region(context, targetWidth, targetHeight);
+     return;
+   }
+ 
+@@ -263,5 +265,16 @@
+   const int32_t right = std::clamp(int64_t(x) + std::max(width, 0), int64_t(0), int64_t(targetWidth));
+   const int32_t bottom = std::clamp(int64_t(y) + std::max(height, 0), int64_t(0), int64_t(targetHeight));
+   rectangle(targetWidth, targetHeight, left, top, right - left, bottom - top, SCE_GXM_STENCIL_FUNC_ALWAYS);
++  small_region(context, targetWidth, targetHeight);
++}
++
++// 02.43 GPU PROFILE "small": the 3D scene (the 960-wide EFB) is shaded only inside a
++// 240x136 window at its centre. Geometry and vertex work stay the same, so what remains of
++// the scene's GPU time is the per-draw/vertex part.
++void PixelClip::small_region(SceGxmContext* context, uint32_t targetWidth, uint32_t targetHeight) {
++  if (g_vitaProfileSkip.load(std::memory_order_relaxed) != VitaSkipSmall || targetWidth < 900 || targetHeight < 500)
++    return;
++  const uint32_t x = (targetWidth - 240) / 2, y = (targetHeight - 136) / 2;
++  sceGxmSetRegionClip(context, SCE_GXM_REGION_CLIP_OUTSIDE, x, y, x + 239, y + 135);
+ }
+ } // namespace aurora::gxm
+diff --git a/lib/gxm/raster.hpp b/lib/gxm/raster.hpp
+--- a/lib/gxm/raster.hpp
++++ b/lib/gxm/raster.hpp
+@@ -21,6 +21,7 @@
+   explicit PixelClip(Device& device);
+   ~PixelClip();
+   void apply(uint32_t targetWidth, uint32_t targetHeight, bool enabled, int32_t x, int32_t y, int32_t width, int32_t height);
++  void small_region(SceGxmContext* context, uint32_t targetWidth, uint32_t targetHeight);
+ 
+ private:
+   void rectangle(uint32_t targetWidth, uint32_t targetHeight, int32_t x, int32_t y, int32_t width, int32_t height, SceGxmStencilFunc func);
+diff --git a/lib/gxm/renderer.cpp b/lib/gxm/renderer.cpp
+--- a/lib/gxm/renderer.cpp
++++ b/lib/gxm/renderer.cpp
+@@ -51,6 +51,7 @@
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ namespace aurora::gxm { extern std::atomic<unsigned> g_vitaDraws; }
++#include "vita_profile.hpp"
+ #endif
+ 
+ namespace aurora::gl {
+@@ -449,6 +450,13 @@
+     }
+   }
+ 
++  // 02.43 GPU PROFILE: count the draw under the game's painter group; true to drop it.
++  bool vita_profile_skips() {
++    const auto found = programs.find(state.program);
++    const bool alphaTest = found != programs.end() && found->second.usesDiscard;
++    return gxm::vita_profile_skips(state.raster.blend, alphaTest);
++  }
++
+   void prepare(GLuint id) {
+     auto found = programs.find(id);
+ 
+@@ -457,6 +465,14 @@
+ 
+     auto& native = found->second;
+     scene();
++    if (!g_vitaSceneTag[0]) {
++      const size_t n = std::min(native.label.size(), sizeof g_vitaSceneTag - 1);
++      std::memcpy(g_vitaSceneTag, native.label.data(), n);
++      g_vitaSceneTag[n] = '\0';
++      for (size_t i = 0; i < n; ++i)
++        if (g_vitaSceneTag[i] == ' ')
++          g_vitaSceneTag[i] = '_';
++    }
+     viewport();
+     apply_raster(state.raster, device.context());
+     auto blend = blend_info(state.raster, state.blendColor);
+@@ -1933,6 +1949,8 @@
+       return;
+ 
+     auto& r = renderer();
++    if (r.vita_profile_skips())
++      return;
+     r.prepare(r.state.program);
+     r.draws.draw(indexCount, indexOffset, instances, arrays, vertices, indices);
+     r.capture_draw("indexed", r.state.program, 0, indexCount, instances);
+@@ -1964,6 +1982,8 @@
+     return;
+   guarded([&] {
+     auto& r = renderer();
++    if (r.vita_profile_skips())
++      return;
+     r.prepare(r.state.program);
+     auto* context = r.device.context();
+     check(sceGxmSetVertexStream(context, 0, vertices), "bind Windfall native vertices");
+diff --git a/lib/gxm/vita_profile.hpp b/lib/gxm/vita_profile.hpp
+--- /dev/null
++++ b/lib/gxm/vita_profile.hpp
+@@ -0,0 +1,64 @@
++#pragma once
++// 02.43 GPU PROFILE: the game marks its painter phases in the GX stream ("vp:<phase>",
++// see tww-vita vita_runtime_hooks.cpp), the renderer counts the draws of each group and,
++// per 10 s window, skips one group or kind of draw so the GPU time it costs shows up.
++#include <atomic>
++#include <cstdint>
++
++namespace aurora::gxm {
++// Phase ids written by the game (same order as tww-vita kVitaPhases).
++// 0 other, 1 sky, 2 opa_bg, 3 shadow_image, 4 shadow, 5 alpha_model, 6 light_model, 7 opa_p,
++// 8 opa, 9 xlu_bg, 10 xlu_p1, 11 xlu, 12 particle, 13 particle_wind, 14 particle_toon,
++// 15 filter, 16 spot, 17 maskoff, 18 motion_blur, 19 dof, 20 particle_proj, 21 invisible, 22 2d.
++constexpr int VitaGroupCount = 9;
++inline constexpr const char* VitaGroupNames[VitaGroupCount] = {"other", "sky", "bg", "actor", "xlu_bg",
++                                                               "xlu", "particle", "post", "2d"};
++inline int vita_phase_group(int phase) {
++  switch (phase) {
++  case 1: return 1;
++  case 2: return 2;
++  case 3: case 4: case 5: case 6: case 7: case 8: return 3;
++  case 9: return 4;
++  case 10: case 11: return 5;
++  case 12: case 13: case 14: case 20: return 6;
++  case 15: case 16: case 17: case 18: case 19: case 21: return 7;
++  case 22: return 8;
++  default: return 0;
++  }
++}
++
++// Skip modes: 1..8 skip one group, then every blended draw, every alpha-tested draw, and
++// "small": only a 240x136 window of the 3D scene is shaded (vertex work unchanged).
++enum VitaSkip : int {
++  VitaSkipNone = 0,
++  VitaSkipBg, VitaSkipActor, VitaSkipXluBg, VitaSkipXlu, VitaSkipParticle, VitaSkipPost, VitaSkip2d, VitaSkipSky,
++  VitaSkipBlend, VitaSkipAlphaTest, VitaSkipSmall,
++  VitaSkipCount
++};
++inline constexpr const char* VitaSkipNames[VitaSkipCount] = {
++    "none", "bg", "actor", "xlu_bg", "xlu", "particle", "post", "2d", "sky", "blended", "alphatest", "small"};
++inline constexpr int VitaSkipGroup[VitaSkipCount] = {-1, 2, 3, 4, 5, 6, 7, 8, 1, -1, -1, -1};
++
++extern int g_vitaPhase;
++extern std::atomic<uint32_t> g_vitaGroupDraws[VitaGroupCount][3];
++extern std::atomic<int> g_vitaProfileSkip;
++extern char g_vitaSceneTag[28];
++
++// Counts the draw; true when the current skip mode drops it.
++inline bool vita_profile_skips(bool blended, bool alphaTest) {
++  const int group = vita_phase_group(g_vitaPhase);
++  g_vitaGroupDraws[group][0].fetch_add(1, std::memory_order_relaxed);
++  if (blended)
++    g_vitaGroupDraws[group][1].fetch_add(1, std::memory_order_relaxed);
++  if (alphaTest)
++    g_vitaGroupDraws[group][2].fetch_add(1, std::memory_order_relaxed);
++  const int skip = g_vitaProfileSkip.load(std::memory_order_relaxed);
++  if (skip == VitaSkipNone || skip == VitaSkipSmall)
++    return false;
++  if (skip == VitaSkipBlend)
++    return blended;
++  if (skip == VitaSkipAlphaTest)
++    return alphaTest;
++  return VitaSkipGroup[skip] == group;
++}
++} // namespace aurora::gxm

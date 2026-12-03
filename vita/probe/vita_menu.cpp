@@ -23,6 +23,7 @@ void aurora_vita_set_gx_thread(int enabled);
 void aurora_vita_set_async_shaders(int enabled);
 void aurora_vita_set_cmpr_bc1(int enabled);
 void aurora_vita_set_gpu_timing(int enabled);
+void aurora_vita_set_gpu_profile_skip(int skip);
 void aurora_vita_set_shader_test(int mode);
 void aurora_vita_set_fast_texcoords(int enabled);
 void aurora_vita_set_fog(int mode);
@@ -31,6 +32,7 @@ extern int tww_vita_fast_grass_enabled;
 extern "C" int tww_vita_grass_density; // d_grass.cpp (switchwaker-vita-fast-grass.patch)
 extern "C" int tww_vita_draw_distance; // m_Do_lib.cpp (switchwaker-vita-draw-distance.patch)
 extern "C" int tww_vita_cpu_profile; // vita_runtime_hooks.cpp, f_pc_manager.cpp (switchwaker-vita-cpu-profile.patch)
+extern "C" int tww_vita_gpu_profile; // vita_runtime_hooks.cpp: painter phase markers (02.43)
 extern "C" void aurora_vita_set_merge_runs(int enabled);
 extern "C" void aurora_vita_set_gx_queue(int frames);
 extern "C" void aurora_vita_set_publish_batch(int bytes);
@@ -76,6 +78,14 @@ volatile int g_titleSparkle = 1; // live
 volatile int g_skipIntro = 0;    // read at start-up: 1 skips the legend and the prologue
 volatile int g_shaderTest = 0;   // read at start-up, diagnostic: 1 flat grey shading, 2 no alpha test, 3 no texture reads, 4 no fog, 5 fog without range adjust, 6 fog without position reads
 volatile int g_gpuTiming = 0;    // live diagnostic: GPU time of each scene (slow)
+volatile int g_gpuProfile = 0;   // 02.43: GPU timing + one painter group skipped per 10 s window
+// GPU PROFILE implies GPU TIMING; the 10 s report (vita_gxm_frames.cpp) moves the skip on.
+void vita_apply_gpu_profile()
+{
+    tww_vita_gpu_profile = g_gpuProfile ? 1 : 0;
+    aurora_vita_set_gpu_profile_skip(0);
+    aurora_vita_set_gpu_timing(g_gpuTiming || g_gpuProfile);
+}
 volatile int g_fog = 1;          // read at start-up: 0 FULL, 1 FAST (no range adjustment), 2 OFF
 volatile int g_fastTex = 1;      // read at start-up: float texture coordinates and fog; 1 PIXEL, 2 VERTEX (slow vertex recompiles)
 volatile int g_cmprBc1 = 1;      // read at start-up: CMPR textures stay compressed (UBC1) when enabled
@@ -155,6 +165,7 @@ const Item kItems[] = {
     {"fast_tex", "FAST TEXCOORDS (NEXT START)", &g_fastTex, kGxThread, 3, FAST_TEX, 1, -1, -1, 0},
     {"shader_test", "SHADER TEST (NEXT START)", &g_shaderTest, kShaderTests, 7, SHADER_TEST, 0},
     {"gpu_timing", "GPU TIMING (SLOW, LOG)", &g_gpuTiming, kOnOff, 2, ON_OFF, 0},
+    {"gpu_profile", "GPU PROFILE AUTO (SLOW, LOG)", &g_gpuProfile, kOnOff, 2, ON_OFF, 0},
     {"cmpr_bc1", "CMPR AS DXT1 (NEXT START)", &g_cmprBc1, kOnOff, 2, ON_OFF, 1, -1, -1, 0, 0},
     {"skip_intro", "SKIP INTRO (NEXT START)", &g_skipIntro, kOnOff, 2, ON_OFF, 0},
     {"title_sparkle", "TITLE SPARKLE", &g_titleSparkle, kOnOff, 2, ON_OFF, 1},
@@ -224,8 +235,8 @@ void step(const Item& it, int dir)
         aurora_vita_show_fps = g_showFps;
     if (it.value == &g_asyncShaders)
         aurora_vita_set_async_shaders(g_asyncShaders);
-    if (it.value == &g_gpuTiming)
-        aurora_vita_set_gpu_timing(g_gpuTiming);
+    if (it.value == &g_gpuTiming || it.value == &g_gpuProfile)
+        vita_apply_gpu_profile();
     if (it.value == &g_mergeRuns)
         aurora_vita_set_merge_runs(g_mergeRuns);
     if (it.value == &g_gxQueue)
@@ -474,7 +485,7 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_set_gx_thread(g_gxThread);
     aurora_vita_set_async_shaders(g_asyncShaders);
     aurora_vita_set_cmpr_bc1(g_cmprBc1);
-    aurora_vita_set_gpu_timing(g_gpuTiming);
+    vita_apply_gpu_profile();
     aurora_vita_set_shader_test(g_shaderTest);
     aurora_vita_set_fast_texcoords(g_fastTex);
     aurora_vita_set_fog(g_fog);

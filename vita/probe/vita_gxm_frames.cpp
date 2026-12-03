@@ -216,6 +216,11 @@ extern "C" void aurora_vita_world_geometry_stats(uint32_t* stats);
 extern "C" void aurora_vita_fixed_world_tev_stats(uint32_t* stats);
 extern "C" void aurora_vita_log_waits(unsigned frames);
 extern "C" void aurora_vita_log_gpu_scenes();
+extern "C" void aurora_vita_set_gpu_profile_skip(int skip);
+extern "C" const char* aurora_vita_gpu_profile_skip_name(int skip);
+extern "C" int aurora_vita_gpu_profile_skip();
+extern "C" int aurora_vita_gpu_profile_skip_count();
+extern "C" int tww_vita_gpu_profile;
 extern "C" void aurora_vita_log_copies(void (*sink)(const char*));
 static void copies_sink(const char* line);
 extern "C" unsigned aurora_vita_fifo_capacity();
@@ -409,7 +414,13 @@ extern "C" void pc_frame_end()
             previous_copies = copies;
         }
         aurora_vita_log_waits(submitted);
+        // 02.43 GPU PROFILE: name the skip of the window just measured, then move to the next.
+        const int profile_skip = aurora_vita_gpu_profile_skip();
+        if (tww_vita_gpu_profile)
+            probe_log(boot_log, "vita-gpu-profile window=%s\n", aurora_vita_gpu_profile_skip_name(profile_skip));
         aurora_vita_log_gpu_scenes();
+        if (tww_vita_gpu_profile)
+            aurora_vita_set_gpu_profile_skip((profile_skip + 1) % aurora_vita_gpu_profile_skip_count());
         aurora_vita_log_copies(copies_sink);
         for (unsigned i = 0; i < 7; ++i)
             previous_phase[i] = phase[i];

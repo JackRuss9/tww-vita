@@ -8,6 +8,7 @@
 
 #include <dolphin/mtx.h>
 #include <dolphin/os.h>
+#include <dolphin/gx/GXAurora.h>
 #include <dolphin/si.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/processmgr.h>
@@ -300,8 +301,29 @@ void tww_vita_prof_proc(int name, int draw, unsigned long long us)
     g_profProc[draw][name] += us;
     ++g_profCount[draw][name];
 }
+// 02.43 GPU PROFILE: the painter phase goes into the GX stream as "vp:<id>" so the renderer
+// knows which group each draw belongs to (ids as in aurora lib/gxm/vita_profile.hpp).
+extern "C" int tww_vita_gpu_profile;
+int tww_vita_gpu_profile = 0;
+static const char *const kVitaPhases[] = {"", "sky", "opa_bg", "shadow_image", "shadow", "alpha_model",
+                                          "light_model", "opa_p", "opa", "xlu_bg", "xlu_p1", "xlu",
+                                          "particle", "particle_wind", "particle_toon", "filter", "spot",
+                                          "maskoff", "motion_blur", "dof", "particle_proj", "invisible", "2d"};
+static void vita_gpu_phase(const char *name)
+{
+    for (unsigned i = 1; i < sizeof kVitaPhases / sizeof kVitaPhases[0]; ++i) {
+        if (std::strcmp(name, kVitaPhases[i]) == 0) {
+            char marker[8];
+            std::snprintf(marker, sizeof marker, "vp:%u", i);
+            GXInsertDebugMarker(marker);
+            return;
+        }
+    }
+}
 void pc_gpu_group(const char *name)
 {
+    if (tww_vita_gpu_profile && name)
+        vita_gpu_phase(name);
     if (!tww_vita_cpu_profile || !g_bucketName)
         return;
     const unsigned long long now = sceKernelGetProcessTimeWide();
