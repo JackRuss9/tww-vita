@@ -25,6 +25,7 @@ void aurora_vita_set_cmpr_bc1(int enabled);
 void aurora_vita_set_gpu_timing(int enabled);
 void aurora_vita_set_gpu_profile_skip(int skip);
 void aurora_vita_set_blend_test(int enabled);
+void aurora_vita_set_copy_filter(int enabled);
 void aurora_vita_set_shader_test(int mode);
 void aurora_vita_set_fast_texcoords(int enabled);
 void aurora_vita_set_fog(int mode);
@@ -79,6 +80,7 @@ volatile int g_titleSparkle = 1; // live
 volatile int g_skipIntro = 0;    // read at start-up: 1 skips the legend and the prologue
 volatile int g_shaderTest = 0;   // read at start-up, diagnostic: 1 flat grey shading, 2 no alpha test, 3 no texture reads, 4 no fog, 5 fog without range adjust, 6 fog without position reads
 volatile int g_gpuTiming = 0;    // live diagnostic: GPU time of each scene (slow)
+volatile int g_copyFilter = 0;   // 02.45: GX vertical copy filter on EFB copies
 volatile int g_blendTest = 1;    // 02.44: alpha test of blended draws as a zero output
 volatile int g_gpuProfile = 0;   // 02.43: GPU timing + one painter group skipped per 10 s window
 // GPU PROFILE implies GPU TIMING; the 10 s report (vita_gxm_frames.cpp) moves the skip on.
@@ -168,6 +170,7 @@ const Item kItems[] = {
     {"shader_test", "SHADER TEST (NEXT START)", &g_shaderTest, kShaderTests, 7, SHADER_TEST, 0},
     {"gpu_timing", "GPU TIMING (SLOW, LOG)", &g_gpuTiming, kOnOff, 2, ON_OFF, 0},
     {"blend_test", "ALPHA TEST AS BLEND", &g_blendTest, kOnOff, 2, ON_OFF, 1},
+    {"copy_filter", "EFB COPY FILTER", &g_copyFilter, kOnOff, 2, ON_OFF, 0},
     {"gpu_profile", "GPU PROFILE AUTO (SLOW, LOG)", &g_gpuProfile, kOnOff, 2, ON_OFF, 0},
     {"cmpr_bc1", "CMPR AS DXT1 (NEXT START)", &g_cmprBc1, kOnOff, 2, ON_OFF, 1, -1, -1, 0, 0},
     {"skip_intro", "SKIP INTRO (NEXT START)", &g_skipIntro, kOnOff, 2, ON_OFF, 0},
@@ -240,6 +243,8 @@ void step(const Item& it, int dir)
         aurora_vita_set_async_shaders(g_asyncShaders);
     if (it.value == &g_blendTest)
         aurora_vita_set_blend_test(g_blendTest);
+    if (it.value == &g_copyFilter)
+        aurora_vita_set_copy_filter(g_copyFilter);
     if (it.value == &g_gpuTiming || it.value == &g_gpuProfile)
         vita_apply_gpu_profile();
     if (it.value == &g_mergeRuns)
@@ -492,7 +497,8 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_set_cmpr_bc1(g_cmprBc1);
     vita_apply_gpu_profile();
     aurora_vita_set_blend_test(g_blendTest);
-    pc::writef(2, "vita-settings-0244 blend_test=%d\n", int(g_blendTest));
+    aurora_vita_set_copy_filter(g_copyFilter);
+    pc::writef(2, "vita-settings-0245 blend_test=%d copy_filter=%d\n", int(g_blendTest), int(g_copyFilter));
     aurora_vita_set_shader_test(g_shaderTest);
     aurora_vita_set_fast_texcoords(g_fastTex);
     aurora_vita_set_fog(g_fog);

@@ -1,0 +1,38 @@
+diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
+--- a/lib/gfx/common.cpp
++++ b/lib/gfx/common.cpp
+@@ -608,6 +608,10 @@
+   push_draw_command(ShaderDrawCommand{.type = ShaderType::Clear, .clear = data});
+ }
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++std::atomic_bool g_vitaCopyFilter{false};
++#endif
++
+ void resolve_pass(TextureHandle texture, ClipRect rect, bool clearColor, bool clearAlpha, bool clearDepth, Vec4<float> clearColorValue, float clearDepthValue, GXTexFmt resolveFormat,
+                   const Vec4<float>* sourceRectPixels, bool halfScale, const std::array<u32, 3>* copyFilterCoefficients, bool forceOpaqueAlpha, float copyFilterRowStride, bool clampTop,
+                   bool clampBottom, bool persistentCopy) {
+@@ -651,7 +655,13 @@
+   }
+ 
+   const auto filter = copyFilterCoefficients != nullptr ? *copyFilterCoefficients : std::array<u32, 3>{0, 64, 0};
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  // 02.45 (Vita): the vertical copy filter (deflicker blur) triples the texture reads of an
++  // EFB copy; a full-screen copy with it costs ~7 ms of GPU per frame. Off by default.
++  const bool filterActive = g_vitaCopyFilter.load(std::memory_order_relaxed) && filter != std::array<u32, 3>{0, 64, 0};
++#else
+   const bool filterActive = filter != std::array<u32, 3>{0, 64, 0};
++#endif
+   const auto samplingPlan = make_resolve_sampling_plan(texture, resolveFormat, rect, sourceRect, halfScale, filterActive, forceOpaqueAlpha);
+ 
+   // The resolve samples this pass's EFB before the following pass clears it.
+@@ -1984,3 +1994,9 @@
+ const AuroraStats* aurora_get_stats() {
+   return &aurora::gfx::g_stats;
+ }
++
++#ifdef TWW_GXM_RUNTIME_SHADERS
++extern "C" void aurora_vita_set_copy_filter(int enabled) {
++  aurora::gfx::g_vitaCopyFilter.store(enabled != 0, std::memory_order_relaxed);
++}
++#endif
