@@ -498,7 +498,37 @@ void pc_play_draw()
 }
 }
 
-void pc_kyr_draw_mist(PcFnRef draw) { draw(); }
+// 02.46: pc_kyr_draw_mist is SwitchWaker's own (native/src/pc/game_hooks/pc_gpu_hooks.cpp):
+// the mist ("moya", up to 100 camera-facing sprites, blended, no depth test) drawn into a
+// target a quarter of the EFB's width and height and composited. In Dragon Roost Cavern
+// the mist alone cost ~75 ms of GPU per frame at full resolution.
+extern "C" int tww_vita_mist_lowres;
+int tww_vita_mist_lowres = 4; // vita_menu.cpp LOW-RES MIST (4 or 0)
+extern "C" unsigned aurora_vita_efb_width();
+extern "C" unsigned aurora_vita_efb_height();
+extern "C" int pc_mist_lowres(void) { return tww_vita_mist_lowres; }
+extern "C" void* pc_mist_lowres_target(unsigned int* w, unsigned int* h)
+{
+    const int div = tww_vita_mist_lowres;
+    if (div < 2)
+        return nullptr;
+    // The 640x480 logical viewport in EFB pixels: the EFB is 640x528 logical units.
+    const unsigned efbW = aurora_vita_efb_width(), efbH = aurora_vita_efb_height() * 480u / 528u;
+    const unsigned tw = (efbW + div - 1) / div, th = (efbH + div - 1) / div;
+    if (tw < 16 || th < 16 || tw > 512 || th > 512)
+        return nullptr;
+    // GXCopyTex names the copy texture by its destination address: RGBA8 4x4 tiles.
+    alignas(64) static unsigned char buffer[512 * 512 * 4];
+    static unsigned lastW, lastH;
+    if (tw != lastW || th != lastH) {
+        lastW = tw;
+        lastH = th;
+        std::fprintf(stderr, "vita-mist-lowres target=%ux%u efb=%ux%u\n", tw, th, efbW, efbH);
+    }
+    *w = tw;
+    *h = th;
+    return buffer;
+}
 
 // GXM keeps EFB copies on the GPU. The photo identification pass sees an empty shutter region.
 void pc_efb_peek_request(u16, u16, u16, u16, void (*done)()) { if (done) done(); }

@@ -2053,3 +2053,21 @@ mismo blit hacia la pantalla cuesta 1,5 ms; la diferencia es el filtro vertical 
 - Opción **EFB COPY FILTER** (desactivada por defecto): sin ella las copias EFB→textura se
   hacen sin el filtro vertical (antiparpadeo), una lectura por píxel.
 - Parche nuevo: `mh3-aurora-vita-copy-filter.patch`.
+
+## 02.46 — niebla a 1/4 de resolución
+
+A/B de 02.45 con GPU TIMING en la sala 2 del volcán: sin el filtro de copia, la pasada
+`TexCopyConv_Blit` baja de 6,92 a 2,68 ms por frame (en todo el juego). ALPHA TEST AS BLEND
+apenas cambia el total (~125-140 ms en ambos casos).
+
+Lo que se come la GPU en esa sala es la niebla ("moya", `drawCloudShadow` en
+d_kankyo_rain.cpp): hasta 100 sprites encarados a la cámara, con mezcla, recorte alfa y sin
+test de profundidad, cada uno casi a pantalla completa (~75 ms por frame). SwitchWaker ya
+trae la solución (`pc_kyr_draw_mist`, native/src/pc/game_hooks/pc_gpu_hooks.cpp,
+COS_MIST_LOWRES): dibuja los sprites en un objetivo de 1/4 de ancho y alto y lo compone con
+la misma mezcla (S' = M + S(1-D)); la diferencia medida en PC es de 7/255 como máximo.
+
+- pc_gpu_hooks.cpp entra en la build de Vita (antes `pc_kyr_draw_mist` era un stub que
+  dibujaba a resolución completa); `pc_mist_lowres`/`pc_mist_lowres_target` son de Vita
+  (objetivo de 240x135 para el EFB de 960x594).
+- Opción **LOW-RES MIST** (activada).

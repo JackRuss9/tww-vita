@@ -61,7 +61,7 @@ target_include_directories(switchwaker_assets PUBLIC
   "${TWW_SWITCHWAKER_ASSETS}/include"
   "${TWW_AURORA_DIR}/include")
 
-set(TWW_VITA_GAME_VERSION 02.45)
+set(TWW_VITA_GAME_VERSION 02.46)
 set(sw_game "${TWW_SWITCHWAKER_DIR}/game")
 set(sw_native "${TWW_SWITCHWAKER_DIR}/native")
 set(aurora_os "${TWW_AURORA_DIR}/lib/dolphin/os")
@@ -176,6 +176,7 @@ if(TWW_BUILD_GAME_OBJECTS)
     "${sw_game}/src/dolphin/gf/GFTev.cpp"
     "${sw_game}/src/dolphin/gf/GFTransform.cpp"
     "${sw_native}/src/helpers/offset_ptr.cpp"
+    "${sw_native}/src/pc/game_hooks/pc_gpu_hooks.cpp"
     "${sw_native}/src/pc/game_hooks/pc_j3d_hooks.cpp"
     "${sw_native}/src/pc/game_hooks/pc_j3d_transform.cpp"
     "${sw_native}/src/pc/game_hooks/pc_jkr_heap.cpp"
