@@ -1,0 +1,126 @@
+diff --git a/lib/dolphin/gx/GXDispList.cpp b/lib/dolphin/gx/GXDispList.cpp
+--- a/lib/dolphin/gx/GXDispList.cpp
++++ b/lib/dolphin/gx/GXDispList.cpp
+@@ -88,6 +88,9 @@
+     // tww-vita 02.49 COVERAGE: display lists by kind, counted on the game thread so the
+     // painter phase census (vita_runtime_hooks.cpp) can attribute them.
+     ++aurora_vita_dl_counts[(materialOrigin >= 0 ? 2 : 0) + (prepared ? 0 : 1)];
++    // 02.52: a prepared shape is geometry only; anything else may load BP registers.
++    if (!prepared || materialOrigin >= 0)
++      aurora::gx::fifo::invalidate_bp_shadow();
+     if (prepared)
+       return;
+ #endif
+@@ -97,6 +100,7 @@
+   }
+ 
+   // Decode the display list immediately while its borrowed resources are valid.
++  aurora::gx::fifo::invalidate_bp_shadow();
+   aurora::gx::fifo::drain();
+   aurora::gx::fifo::process(static_cast<const u8*>(data), nbytes, true);
+ }
+@@ -131,6 +135,7 @@
+   }
+ 
+   // Decode little-endian lists separately after finishing the normal FIFO work.
++  aurora::gx::fifo::invalidate_bp_shadow();
+   aurora::gx::fifo::drain();
+ 
+   // Process the display list through the command processor (little-endian)
+diff --git a/lib/dolphin/gx/__gx.h b/lib/dolphin/gx/__gx.h
+--- a/lib/dolphin/gx/__gx.h
++++ b/lib/dolphin/gx/__gx.h
+@@ -32,11 +32,7 @@
+   } while (0)
+ 
+ // BP (RAS) register write: opcode 0x61, then 32-bit value (upper 8 bits = reg ID)
+-#define GX_WRITE_RAS_REG(value)                                                                                        \
+-  do {                                                                                                                 \
+-    GX_WRITE_U8(0x61);                                                                                                 \
+-    GX_WRITE_U32(value);                                                                                               \
+-  } while (0)
++#define GX_WRITE_RAS_REG(value) aurora::gx::fifo::write_bp(static_cast<uint32_t>(value))
+ 
+ // CP register write with base/stride tracking for indexed arrays
+ // GX_WRITE_SOME_REG2: CP array base address
+diff --git a/lib/gx/fifo.cpp b/lib/gx/fifo.cpp
+--- a/lib/gx/fifo.cpp
++++ b/lib/gx/fifo.cpp
+@@ -38,6 +38,11 @@
+ uint32_t sBufferSize = 0;
+ uint32_t sBufferCapacity = 0;
+ bool sInDisplayList = false;
++uint32_t sBpShadow[256];
++uint8_t sBpValid[256];
++bool sBpMaskPending = false;
++bool sBpFilter = true;
++uint32_t sBpSkipped = 0;
+ uint8_t* sDlBuffer = nullptr;
+ uint32_t sDlSize = 0;
+ uint32_t sDlWritePos = 0;
+@@ -601,6 +606,11 @@
+   return aurora::gx::fifo::pipelined() ? 2 : aurora::gx::fifo::threaded() ? 1 : 0;
+ }
+ unsigned long long aurora_vita_wall_us[16];
++extern "C" void aurora_vita_set_bp_filter(int enabled) {
++  aurora::gx::fifo::invalidate_bp_shadow();
++  aurora::gx::fifo::detail::sBpFilter = enabled != 0;
++}
++extern "C" unsigned aurora_vita_bp_skipped() { return aurora::gx::fifo::detail::sBpSkipped; }
+ extern "C" void aurora_vita_wall_totals(unsigned long long* out, unsigned count) {
+   for (unsigned i = 0; i < count && i < 16; ++i) out[i] = aurora_vita_wall_us[i];
+ }
+diff --git a/lib/gx/fifo.hpp b/lib/gx/fifo.hpp
+--- a/lib/gx/fifo.hpp
++++ b/lib/gx/fifo.hpp
+@@ -19,6 +19,14 @@
+ extern uint8_t* sDlBuffer;
+ extern uint32_t sDlSize;
+ extern uint32_t sDlWritePos;
++// tww-vita 02.52 BP SHADOW: the last value the game thread sent for each BP register.
++// The worker drops a BP write equal to its cached value anyway (handle_bp), so the game
++// thread can drop it first and spare both the FIFO bytes and the worker's dispatch.
++extern uint32_t sBpShadow[256];
++extern uint8_t sBpValid[256];
++extern bool sBpMaskPending;
++extern bool sBpFilter;
++extern uint32_t sBpSkipped;
+ } // namespace detail
+ 
+ void init();
+@@ -82,6 +90,35 @@
+   write_data(&out, sizeof(out));
+ }
+ 
++// Forget the BP shadow: the worker may have received BP writes the game thread did not
++// track (a display list's bytes, a replayed material).
++inline void invalidate_bp_shadow() {
++  std::memset(detail::sBpValid, 0, sizeof(detail::sBpValid));
++  detail::sBpMaskPending = false;
++}
++
++inline void write_bp(const uint32_t value) {
++  if (!detail::sInDisplayList && detail::sBpFilter) {
++    const uint32_t reg = value >> 24;
++    if (reg == 0xFE) {
++      // The next write is merged under this mask on the worker: send it and forget it.
++      detail::sBpMaskPending = true;
++    } else if (detail::sBpMaskPending) {
++      detail::sBpMaskPending = false;
++      detail::sBpValid[reg] = 0;
++    } else if (reg != 0x52) { // 0x52 (copy execute) is also changed by the worker's copies
++      if (detail::sBpValid[reg] && detail::sBpShadow[reg] == value) {
++        ++detail::sBpSkipped;
++        return;
++      }
++      detail::sBpShadow[reg] = value;
++      detail::sBpValid[reg] = 1;
++    }
++  }
++  write_u8(0x61);
++  write_u32(value);
++}
++
+ // Display list recording
+ void begin_display_list(uint8_t* buf, uint32_t size);
+ uint32_t end_display_list();
