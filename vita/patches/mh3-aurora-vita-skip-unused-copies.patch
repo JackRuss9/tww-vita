@@ -1,0 +1,86 @@
+diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
+--- a/lib/dolphin/gx/GXFrameBuffer.cpp
++++ b/lib/dolphin/gx/GXFrameBuffer.cpp
+@@ -15,6 +15,9 @@
+ #include "../vi/vi_internal.hpp"
+ 
+ #include <algorithm>
++#include <map>
++#include <mutex>
++#include <string>
+ #include <cmath>
+ #include <cstdio>
+ #include <cstdlib>
+@@ -569,6 +572,50 @@
+   aurora::gx::set_display_copy_present_source();
+ }
+ 
++// 02.35 SKIP UNUSED COPIES: an EFB copy the game repeats every frame but nothing has
++// sampled for a while (32+ frames) is not performed: no resolve and, above all, no scene
++// split (each split reloads and stores the whole 960x594 EFB colour and depth). Every 8th
++// frame it is still performed, so a texture that suddenly gets used is at most 8 frames
++// old; once sampled, it is copied every frame again. Only copies that clear nothing and
++// whose destination has no pending CPU read are skipped.
++std::atomic<bool> g_skipUnusedCopies{true};
++namespace {
++struct CopyStat {
++  u32 w = 0, h = 0, fmt = 0, performed = 0, skipped = 0, clears = 0, sampled = 0;
++};
++std::mutex g_copyStatsMutex;
++std::map<const void*, CopyStat>& copy_stats() {
++  static std::map<const void*, CopyStat> value;
++  return value;
++}
++void note_copy(const void* dest, u32 w, u32 h, u32 fmt, bool skipped, bool clears, bool sampledRecently) {
++  std::lock_guard guard(g_copyStatsMutex);
++  auto& st = copy_stats()[dest];
++  st.w = w;
++  st.h = h;
++  st.fmt = fmt;
++  (skipped ? st.skipped : st.performed) += 1;
++  st.clears += clears;
++  st.sampled += sampledRecently;
++}
++} // namespace
++
++extern "C" void aurora_vita_set_skip_unused_copies(int enabled) { g_skipUnusedCopies.store(enabled != 0); }
++extern "C" void aurora_vita_log_copies(void (*sink)(const char*)) {
++  std::string line = "vita-efb-copies";
++  {
++    std::lock_guard guard(g_copyStatsMutex);
++    for (const auto& [dest, st] : copy_stats()) {
++      char item[128];
++      std::snprintf(item, sizeof(item), " %p:%ux%u/f%u done=%u skip=%u clear=%u used=%u", dest, st.w, st.h, st.fmt,
++                    st.performed, st.skipped, st.clears, st.sampled);
++      line += item;
++    }
++    copy_stats().clear();
++  }
++  sink(line.c_str());
++}
++
+ void GXCopyTex(void* dest, GXBool clear) {
+   if (queue_copies()) {
+     aurora::gx::fifo::enqueue_task([dest, clear, snap = sCopyShadow] {
+@@ -654,6 +701,21 @@
+   if (aurora::gx::render_target_has_alpha(g_gxState.pixelFmt)) {
+     clearState.clearAlpha = clear && alphaUpdate;
+   }
++  {
++    const bool clears = clearState.clearColor || clearState.clearAlpha || clearState.clearDepth;
++    const bool sampledRecently = handle.lastSampledFrame != 0 && currentFrame - handle.lastSampledFrame <= 32;
++    const bool periodic = handle.lastProducedFrame != 0 && handle.lastProducedFrame + 1 >= currentFrame &&
++                          handle.revision >= 8;
++    const bool skip = g_skipUnusedCopies.load(std::memory_order_relaxed) && periodic && !sampledRecently &&
++                      !clears && !scaledSizeChanged && (currentFrame & 7) != 0 &&
++                      !aurora::gfx::efb_ram::has_pending(dest);
++    note_copy(dest, logicalDstWidth, logicalDstHeight, texCopyFmt, skip, clears, sampledRecently);
++    if (skip) {
++      handle.lastProducedFrame = currentFrame;
++      g_gxState.copyTextures[dest] = handle;
++      return;
++    }
++  }
+   const auto copyFilter = combined_copy_filter_coefficients(g_gxState.copyFilterVFilter);
+   // Every GXCopyTex is observable texture data. Reusing a destination in this
+   // or the previous frame does not guarantee another redraw: menu thumbnail

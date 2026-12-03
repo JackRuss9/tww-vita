@@ -216,6 +216,8 @@ extern "C" void aurora_vita_world_geometry_stats(uint32_t* stats);
 extern "C" void aurora_vita_fixed_world_tev_stats(uint32_t* stats);
 extern "C" void aurora_vita_log_waits(unsigned frames);
 extern "C" void aurora_vita_log_gpu_scenes();
+extern "C" void aurora_vita_log_copies(void (*sink)(const char*));
+static void copies_sink(const char* line);
 extern "C" unsigned aurora_vita_fifo_capacity();
 extern "C" unsigned aurora_vita_fifo_forced();
 extern "C" unsigned int _newlib_heap_size_user;
@@ -408,6 +410,7 @@ extern "C" void pc_frame_end()
         }
         aurora_vita_log_waits(submitted);
         aurora_vita_log_gpu_scenes();
+        aurora_vita_log_copies(copies_sink);
         for (unsigned i = 0; i < 7; ++i)
             previous_phase[i] = phase[i];
         previous_drain_us = drain_us;
@@ -417,3 +420,5 @@ extern "C" void pc_frame_end()
         submitted = 0;
     }
 }
+
+static void copies_sink(const char* line) { probe_log(boot_log, "%s\n", line); }
