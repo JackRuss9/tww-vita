@@ -11,14 +11,21 @@ Comparado con el port de Monster Hunter Tri (36–43 fps lógicos en Vita), esta
 en rendimiento: allí se sustituyó la emulación del GX por dibujo nativo; aquí el juego aún
 codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma en el mar).
 
-1. **Perfilar el hilo del juego en el mar y la Fortaleza** (~50 ms/fotograma: qué actores y qué
-   parte del painter). Con CPU PROFILE (ya existía) — 02.65: pendiente del log.
-2. **Medir el audio emulado (DSP HLE de Dolphin + hilos de JAudio).** 02.65 añade
-   `vita-threads-cpu-0.1ms` (dsp, os<prioridad>). Si pesa: audio nativo como en MH3.
+1. ~~Perfilar el hilo del juego~~ (02.65, medido): en el mar el límite es el **worker GX**
+   (~48 ms CPU/fotograma); el hilo del juego gasta ~34 ms y espera ~15 ms al worker. Por actor:
+   jugador 1,5+1,5 ms, LOD de islas (`LODBG`, 50 llamadas) ~1+1,4 ms, `BG` 1,3 ms, escena 1,2 ms.
+   Dentro del worker, resolver texturas de los dibujos sin fusionar cuesta ~6–9 ms: candidato.
+2. ~~Medir el audio emulado~~ (02.65, medido): DSP ~6 ms + hilo de JAudio (prioridad 2)
+   12–30 ms por fotograma, en los núcleos auxiliares (comparten el 2 con el hilo de render;
+   el 3 llega al 100 % mientras compila shaders). Audio nativo: pendiente de decidir; ganancia
+   indirecta.
 3. **(Más adelante, el gran paso)** Dibujar los modelos J3D sin pasar por la emulación del GX
-   (como "GX replacement" de MH3): actores, partículas, HUD, agua. Muchas versiones.
-4. **GPU del bosque de Isla Initia (`A_mori`) y mar junto a la Fortaleza (`A_umikz`):** espera
-   de GPU 20–55 ms. Medir con GPU PROFILE AUTO (ya existía) y atacar los pases caros.
+   (como "GX replacement" de MH3): actores, partículas, HUD, agua. Muchas versiones. Es lo que
+   ataca el worker, el límite principal.
+4. **GPU del bosque de Isla Initia** (02.65, medido con GPU PROFILE AUTO): quitar los dibujos
+   con transparencia ahorra ~38 ms, los "pequeños" ~38, los actores ~33 y los de alpha test ~24
+   (de ~87 ms con la medición activa). Es el follaje y la hierba. Próximo: probar GRASS más bajo
+   y estudiar el alpha test (discard) del follaje.
 5. **(Más adelante)** Simulación a paso variable (MH3 "variable step"): lógica desacoplada de
    los 30 Hz. Arreglaría de raíz desfases como el del barril.
 
@@ -62,6 +69,10 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
 
 - 02.62: las cinemáticas de demo (JStudio) avanzan en tiempo real. Confirmado: secuestro de
   Abril casi perfecto.
+- **Cinemática de la torre de la Fortaleza (encuentras a Abril y el pájaro gigante se te lleva)
+  desincronizada** (02.65). Sí es una demo JStudio (`Demo07.arc`) y va a ~13 fps: la cámara va
+  en tiempo real, pero las animaciones de los actores que avanzan por su cuenta van por
+  fotograma de juego. La solución de fondo es el paso variable (punto 5).
 - **Lanzamiento en barril a la Fortaleza Prohibida sigue desincronizado.** Esa escena (en
   `A_umikz`, sin archivo `DemoXX.arc`) parece un evento con guion de actores, no una demo
   JStudio: sus esperas cuentan fotogramas de juego. Opciones: avanzar la lógica varias veces
@@ -71,7 +82,9 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
 
 ## Fallos vistos por revisar
 
-- (ninguno abierto ahora mismo; los objetos invisibles por shaders se arreglaron en la 02.61)
+- **Espuma blanca del mar "rayada" con negro** (02.65, detalle visual). Por revisar más adelante.
+- **02.63→02.66:** caída a ~2 fps navegando por la fusión por colores; corregido en la 02.66,
+  confirmar en el siguiente log que no vuelve (`vita-gxm-wait-ms staging=` debe estar cerca de 0).
 
 ## Por comprobar a lo largo del juego
 
