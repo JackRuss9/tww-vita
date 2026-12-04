@@ -86,7 +86,7 @@ volatile int g_titleSparkle = 1; // live
 volatile int g_skipIntro = 0;    // read at start-up: 1 skips the legend and the prologue
 volatile int g_shaderTest = 0;   // read at start-up, diagnostic: 1 flat grey shading, 2 no alpha test, 3 no texture reads, 4 no fog, 5 fog without range adjust, 6 fog without position reads
 volatile int g_gpuTiming = 0;    // live diagnostic: GPU time of each scene (slow)
-volatile int g_renderThread = 0; // 02.54: GPU submission on its own thread (core 2), experimental
+volatile int g_renderThread = 1; // 02.54: GPU submission on its own thread (core 2); default since 02.55
 volatile int g_asyncOffscreen = 1; // 02.53: offscreen switches (low-res mist) without FIFO drains
 volatile int g_bpFilter = 1; // 02.52: the game thread drops BP writes the worker would ignore
 volatile int g_nativeSkinned = 1; // 02.49: skeleton models registered for the native path as they load
@@ -188,7 +188,7 @@ const Item kItems[] = {
     {"native_skinned", "NATIVE SKINNED MODELS (NEXT AREA)", &g_nativeSkinned, kOnOff, 2, ON_OFF, 1},
     {"bp_filter", "SKIP REPEATED GX STATE", &g_bpFilter, kOnOff, 2, ON_OFF, 1},
     {"async_offscreen", "ASYNC OFFSCREEN (NO DRAINS)", &g_asyncOffscreen, kOnOff, 2, ON_OFF, 1},
-    {"render_thread", "RENDER THREAD (EXPERIMENTAL)", &g_renderThread, kOnOff, 2, ON_OFF, 0},
+    {"render_thread", "RENDER THREAD", &g_renderThread, kOnOff, 2, ON_OFF, 1},
     {"gpu_profile", "GPU PROFILE AUTO (SLOW, LOG)", &g_gpuProfile, kOnOff, 2, ON_OFF, 0},
     {"cmpr_bc1", "CMPR AS DXT1 (NEXT START)", &g_cmprBc1, kOnOff, 2, ON_OFF, 1, -1, -1, 0, 0},
     {"skip_intro", "SKIP INTRO (NEXT START)", &g_skipIntro, kOnOff, 2, ON_OFF, 0},
@@ -213,7 +213,7 @@ const Item kItems[] = {
     {"static_texture_reuse", "STATIC TEXTURE REUSE", &g_staticTextureReuse, kOnOff, 2, ON_OFF, 0},
     {"async_depth_peek2", "ASYNC DEPTH READBACK", &g_asyncDepthPeek, kOnOff, 2, ON_OFF, 1},
     {"prepared_materials2", "PREPARED MATERIALS", &g_preparedMaterials, kOnOff, 2, ON_OFF, 1},
-    {"native_room", "GXM DIRECT", &g_nativeRoom, kNativeGxm, 4, WINDFALL_GXM, 1, 0},
+    {"native_room", "GXM DIRECT", &g_nativeRoom, kNativeGxm, 4, WINDFALL_GXM, 3, 0},  // 02.55: WORLD by default
     {"fixed_world_tev", "FIXED WORLD SHADER", &g_fixedWorldTev, kOnOff, 2, ON_OFF, 0},
     {"efb_copy_pairs", "PAIR FRAMEBUFFER COPIES", &g_efbCopyPairs, kOnOff, 2, ON_OFF, 0},
     {"prepared_shapes", "PREPARED ROOM SHAPES", &g_preparedShapes, kOnOff, 2, ON_OFF, 1, 0},

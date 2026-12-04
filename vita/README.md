@@ -2212,3 +2212,13 @@ porque `gl::post` corría en línea en Vita.
   renderer a mitad de frame y hay que ver dónde.
 
 Parche: `mh3-aurora-vita-render-thread.patch`.
+
+### 02.55 — valores por defecto
+
+Probado en muchas salas sin cuelgues ni fallos visuales: RENDER THREAD (02.54) subió la sala 2
+de Dragon Roost de ~14,7 a ~17,6–18,2 fps.
+
+- **RENDER THREAD** pasa a estar activado por defecto (deja de ser experimental).
+- **GXM DIRECT** pasa a **WORLD** por defecto (antes BACKGROUNDS): es el modo que registra
+  modelos de objetos y personajes para la geometría nativa, del que dependen NATIVE
+  TRANSLUCENT SHAPES y NATIVE SKINNED MODELS.
