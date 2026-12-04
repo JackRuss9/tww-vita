@@ -213,6 +213,41 @@ int pc_gpu_groups_level = 0;
 // CPU PROFILE (vita_menu.cpp): the painter's time between its PC_GPU_GROUP markers, and each
 // game process's own execute and draw time (f_pc_manager.cpp), reported every 10 s.
 int tww_vita_cpu_profile = 0;
+// 02.65: CPU time of the game's other threads (audio, DVD, card...) and the DSP interrupt
+// thread, by name, from their run clocks; reported every 10 s (vita_gxm_frames.cpp).
+namespace {
+struct RegisteredThread { int thid; char name[12]; unsigned long long last; };
+RegisteredThread g_threads[24];
+int g_threadCount;
+}
+void tww_vita_thread_register(const char *name)
+{
+    const int n = __atomic_fetch_add(&g_threadCount, 1, __ATOMIC_RELAXED);
+    if (n >= 24)
+        return;
+    g_threads[n].thid = sceKernelGetThreadId();
+    std::snprintf(g_threads[n].name, sizeof g_threads[n].name, "%s", name);
+}
+void tww_vita_threads_report(int fd, unsigned int frames, void (*log)(int, const char *, ...))
+{
+    if (!frames)
+        return;
+    char line[600];
+    int n = std::snprintf(line, sizeof line, "vita-threads-cpu-0.1ms");
+    const int count = g_threadCount < 24 ? g_threadCount : 24;
+    for (int i = 0; i < count && n < 560; ++i) {
+        SceKernelThreadInfo info{};
+        info.size = sizeof info;
+        if (sceKernelGetThreadInfo(g_threads[i].thid, &info) != 0)
+            continue;
+        const unsigned long long run = info.runClocks;
+        if (g_threads[i].last)
+            n += std::snprintf(line + n, sizeof line - n, " %s=%lu", g_threads[i].name,
+                               static_cast<unsigned long>((run - g_threads[i].last) / frames / 100));
+        g_threads[i].last = run;
+    }
+    log(fd, "%s\n", line);
+}
 unsigned long long tww_vita_prof_now(void) { return sceKernelGetProcessTimeWide(); }
 namespace {
 constexpr int kProfNames = 1024;

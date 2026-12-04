@@ -5,6 +5,23 @@ cada versión. El detalle de lo ya hecho está en `README.md` (una sección por 
 
 Objetivos: buenos fps al 100 % de resolución, 16:9, sonido, jugable de principio a fin.
 
+## Hoja de ruta (acordada tras la 02.64)
+
+Comparado con el port de Monster Hunter Tri (36–43 fps lógicos en Vita), estamos a 2–3 veces
+en rendimiento: allí se sustituyó la emulación del GX por dibujo nativo; aquí el juego aún
+codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma en el mar).
+
+1. **Perfilar el hilo del juego en el mar y la Fortaleza** (~50 ms/fotograma: qué actores y qué
+   parte del painter). Con CPU PROFILE (ya existía) — 02.65: pendiente del log.
+2. **Medir el audio emulado (DSP HLE de Dolphin + hilos de JAudio).** 02.65 añade
+   `vita-threads-cpu-0.1ms` (dsp, os<prioridad>). Si pesa: audio nativo como en MH3.
+3. **(Más adelante, el gran paso)** Dibujar los modelos J3D sin pasar por la emulación del GX
+   (como "GX replacement" de MH3): actores, partículas, HUD, agua. Muchas versiones.
+4. **GPU del bosque de Isla Initia (`A_mori`) y mar junto a la Fortaleza (`A_umikz`):** espera
+   de GPU 20–55 ms. Medir con GPU PROFILE AUTO (ya existía) y atacar los pases caros.
+5. **(Más adelante)** Simulación a paso variable (MH3 "variable step"): lógica desacoplada de
+   los 30 Hz. Arreglaría de raíz desfases como el del barril.
+
 ## En curso
 
 - **Fotos de la Cámara Luminográfica.** 02.64 quita el cuelgue, pero la foto sale gris y el

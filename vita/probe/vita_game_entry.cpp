@@ -40,8 +40,16 @@ extern "C" unsigned tww_vita_helper_cpu_mask();
 
 void *thread_launch(OSThread *) { return JKRHeap::getCurrentHeap(); }
 
-void thread_start(OSThread *, void *heap)
+extern "C" void tww_vita_thread_register(const char *name);
+
+void thread_start(OSThread *thread, void *heap)
 {
+    {
+        // 02.65: named by OS priority for the CPU report (JAudio's threads are the high ones).
+        char name[12];
+        std::snprintf(name, sizeof name, "os%d", thread ? static_cast<int>(thread->priority) : -1);
+        tww_vita_thread_register(name);
+    }
     JKRHeap::sCurrentHeap = static_cast<JKRHeap *>(heap);
     // The game's own threads (audio, DVD, decompression, card) may run on any core:
     // they would otherwise inherit the game thread's core 0. Pinned to one core

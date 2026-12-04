@@ -1,0 +1,25 @@
+diff --git a/native/sdk/src/audio/DSP.cpp b/native/sdk/src/audio/DSP.cpp
+--- a/native/sdk/src/audio/DSP.cpp
++++ b/native/sdk/src/audio/DSP.cpp
+@@ -229,12 +229,21 @@
+     return gap;
+ }
+ 
++#if defined(__vita__)
++} // namespace
++extern "C" void tww_vita_thread_register(const char* name);
++namespace {
++#endif
+ void* InterruptThreadMain(void*) {
+ #if defined(__vita__)
+     // tww-vita: any core. Pinned to one core with the game's audio threads (01.60) the
+     // DSP boot hung: a thread waiting on another one of the same core never let it run.
+     // 01.95: the helper cores of CORE LAYOUT (vita_cores.cpp), always two of them.
+     sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), int(tww_vita_helper_cpu_mask()));
++    {
++        // 02.65: its CPU time in the 10 s report (vita_runtime_hooks.cpp).
++        tww_vita_thread_register("dsp");
++    }
+ #endif
+     {
+         std::lock_guard<std::mutex> os(Lock());

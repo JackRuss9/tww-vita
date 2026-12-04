@@ -237,6 +237,7 @@ extern "C" unsigned aurora_vita_fifo_capacity();
 extern "C" unsigned aurora_vita_fifo_forced();
 extern "C" unsigned int _newlib_heap_size_user;
 extern "C" void tww_vita_prof_report(int fd, unsigned int frames, void (*log)(int, const char *, ...));
+extern "C" void tww_vita_threads_report(int fd, unsigned int frames, void (*log)(int, const char *, ...));
 
 extern "C" void pc_tev_survey_location();
 extern "C" void aurora_vita_shader_seed_stats(uint32_t* stats);
@@ -505,6 +506,7 @@ extern "C" void pc_frame_end()
             }
         }
         tww_vita_prof_report(boot_log, submitted, probe_log);
+        tww_vita_threads_report(boot_log, submitted, probe_log);
         {
             // GPU passes per frame: scenes (each a full tile-memory load/store of
             // its target), their size in thousands of pixels, depth loads and
