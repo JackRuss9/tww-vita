@@ -17,6 +17,7 @@
 #include <aurora/vita_host_alloc.hpp>
 #include <psp2/io/fcntl.h>
 #include <psp2/kernel/threadmgr.h>
+extern "C" { volatile int tww_vita_auto_diag = 0; } // 02.82: menu AUTO SLOW-SCENE DIAG
 
 extern "C" unsigned int aurora_vita_presented_frames();
 extern "C" void tww_vita_gxm_wait_totals(uint64_t* staging, uint64_t* finish);
@@ -239,6 +240,7 @@ extern "C" unsigned aurora_vita_fifo_forced();
 extern "C" unsigned int _newlib_heap_size_user;
 extern "C" void tww_vita_prof_report(int fd, unsigned int frames, void (*log)(int, const char *, ...));
 extern "C" void aurora_vita_list_frame_end();
+extern "C" void aurora_vita_guest_writes_frame();
 extern "C" void aurora_vita_gx_list_report(unsigned frames, void (*sink)(const char*));
 extern "C" void tww_vita_threads_report(int fd, unsigned int frames, void (*log)(int, const char *, ...));
 
@@ -247,6 +249,7 @@ extern "C" void aurora_vita_shader_seed_stats(uint32_t* stats);
 
 extern "C" void pc_frame_end()
 {
+    aurora_vita_guest_writes_frame(); // 02.82 write-log epoch (safety net)
     aurora_vita_list_frame_end(); // 02.76 list repetition census: a new frame
     g_framesEnded.fetch_add(1);
     start_watchdog();
@@ -552,7 +555,9 @@ extern "C" void pc_frame_end()
             diag_recent[i] = diag_recent[i - 1];
         diag_recent[0] = submitted;
         diag_previous = submitted;
-        if (diag_step < 0 && !tww_vita_gpu_profile && (submitted < 80 || sudden)) {
+        // 02.82: off by default (AUTO SLOW-SCENE DIAG): its windows hide whole groups (the room, the
+        // lava, blended draws) while they measure, which looked like bugs during the Gohma fight.
+        if (tww_vita_auto_diag && diag_step < 0 && !tww_vita_gpu_profile && (submitted < 80 || sudden)) {
             if (sudden && submitted >= 80)
                 ++diag_sudden_done;
             diag_step = 0;

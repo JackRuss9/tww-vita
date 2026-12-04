@@ -39,6 +39,7 @@ extern int tww_vita_fast_grass_enabled;
 extern "C" int tww_vita_grass_density; // d_grass.cpp (switchwaker-vita-fast-grass.patch)
 extern "C" int tww_vita_draw_distance; // m_Do_lib.cpp (switchwaker-vita-draw-distance.patch)
 extern "C" int tww_vita_fire_lowres; // vita_runtime_hooks.cpp, JPAEmitterManager.cpp (switchwaker-vita-lowres-fire.patch)
+extern "C" volatile int tww_vita_auto_diag; // vita_gxm_frames.cpp (02.82)
 extern "C" int tww_vita_cpu_profile; // vita_runtime_hooks.cpp, f_pc_manager.cpp (switchwaker-vita-cpu-profile.patch)
 extern "C" int tww_vita_native_skinned; // vita_runtime_hooks.cpp (02.49)
 extern "C" int tww_vita_gpu_profile; // vita_runtime_hooks.cpp: painter phase markers (02.43)
@@ -47,6 +48,7 @@ extern "C" void aurora_vita_set_merge_runs(int enabled);
 extern "C" void aurora_vita_set_colour_merge(int enabled); // mh3-aurora-vita-colour-merge.patch
 extern "C" void aurora_vita_set_tex_id_merge(int enabled); // mh3-aurora-vita-tex-id-merge.patch
 extern "C" void aurora_vita_set_native_tex_memo(int enabled); // mh3-aurora-vita-native-tex-memo.patch
+extern "C" void aurora_vita_set_guest_tracking(int on); // mh3-aurora-vita-guest-writes.patch (02.82)
 extern "C" void aurora_vita_set_gx_queue(int frames);
 extern "C" void aurora_vita_set_publish_batch(int bytes);
 extern "C" void aurora_vita_set_fast_arrays(int enabled);
@@ -119,6 +121,7 @@ volatile int g_aspect = 1;       // read at start-up: 0 4:3, 1 16:9
 volatile int g_asyncShaders = 1; // live: 1 new shaders compile in the background
 volatile int g_gxThread = 2;     // read at start-up: 0 off, 1 on, 2 full
 volatile int g_nativeTexMemo = 1; // live: native texture bindings remembered (02.78)
+volatile int g_guestWrites = 1;   // live: texture caches trust the write log instead of re-hashing (02.82)
 volatile int g_texIdMerge = 1; // live: same image under a new texture id keeps merging (02.72)
 volatile int g_colourMerge = 1; // live: draws that differ only in TEV/konst colours merge (02.63)
 volatile int g_mergeRuns = 1;    // live: Aurora takes runs of strips in one pass
@@ -223,10 +226,12 @@ const Item kItems[] = {
     {"gx_thread", "GX THREAD (NEXT START)", &g_gxThread, kGxThread, 3, GX_MODE, 2},
     {"gx_queue", "GX QUEUE", &g_gxQueue, kQueue, 2, FRAMES, 1},
     {"cpu_profile", "CPU PROFILE (LOG)", &tww_vita_cpu_profile, kOnOff, 2, ON_OFF, 0},
+    {"auto_diag", "AUTO SLOW-SCENE DIAG (LOG)", &tww_vita_auto_diag, kOnOff, 2, ON_OFF, 0},
     {"merge_runs", "FAST STRIPS", &g_mergeRuns, kOnOff, 2, ON_OFF, 1},
     {"colour_merge", "MERGE COLOUR-ONLY DRAWS", &g_colourMerge, kOnOff, 2, ON_OFF, 1},
     {"tex_id_merge", "MERGE SAME-TEXTURE DRAWS", &g_texIdMerge, kOnOff, 2, ON_OFF, 1},
     {"native_tex_memo", "REMEMBER NATIVE TEXTURES", &g_nativeTexMemo, kOnOff, 2, ON_OFF, 1},
+    {"guest_writes", "TRACK TEXTURE WRITES", &g_guestWrites, kOnOff, 2, ON_OFF, 1},
     {"gx_batch", "GX BATCH", &g_gxBatch, kBatch, 3, KBYTES, 16},
     {"fast_arrays", "FAST ARRAYS", &g_fastArrays, kOnOff, 2, ON_OFF, 1},
     {"room_arrays", "RESIDENT ROOM GEOMETRY", &g_roomArrays, kOnOff, 2, ON_OFF, 1, 0},
@@ -308,6 +313,8 @@ void step(const Item& it, int dir)
         aurora_vita_set_tex_id_merge(g_texIdMerge);
     if (it.value == &g_nativeTexMemo)
         aurora_vita_set_native_tex_memo(g_nativeTexMemo);
+    if (it.value == &g_guestWrites)
+        aurora_vita_set_guest_tracking(g_guestWrites);
     if (it.value == &g_gxQueue)
         aurora_vita_set_gx_queue(g_gxQueue);
     if (it.value == &g_gxBatch)
@@ -576,6 +583,7 @@ extern "C" void tww_vita_settings_load()
     pc::writef(2, "vita-settings-0263 colour_merge=%d\n", g_colourMerge);
     pc::writef(2, "vita-settings-0272 tex_id_merge=%d\n", g_texIdMerge);
     pc::writef(2, "vita-settings-0278 native_tex_memo=%d\n", g_nativeTexMemo);
+    pc::writef(2, "vita-settings-0282 guest_writes=%d auto_diag=%d\n", g_guestWrites, tww_vita_auto_diag);
     aurora_vita_set_shader_test(g_shaderTest);
     aurora_vita_set_fast_texcoords(g_fastTex);
     aurora_vita_set_float_indirect(g_floatIndirect);
@@ -585,6 +593,7 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_set_colour_merge(g_colourMerge);
     aurora_vita_set_tex_id_merge(g_texIdMerge);
     aurora_vita_set_native_tex_memo(g_nativeTexMemo);
+    aurora_vita_set_guest_tracking(g_guestWrites);
     aurora_vita_set_gx_queue(g_gxQueue);
     aurora_vita_set_publish_batch(g_gxBatch * 1024);
     aurora_vita_set_fast_arrays(g_fastArrays);

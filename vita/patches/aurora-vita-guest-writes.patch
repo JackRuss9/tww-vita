@@ -1,0 +1,48 @@
+diff --git a/lib/dolphin/os/OSCache.cpp b/lib/dolphin/os/OSCache.cpp
+--- a/lib/dolphin/os/OSCache.cpp
++++ b/lib/dolphin/os/OSCache.cpp
+@@ -16,14 +16,24 @@
+ } // namespace
+ 
+ extern "C" {
+-void DCInvalidateRange(void*, u32) {}
+-void DCFlushRange(void*, u32) {}
+-void DCStoreRange(void*, u32) {}
+-void DCFlushRangeNoSync(void*, u32) {}
+-void DCStoreRangeNoSync(void*, u32) {}
++#if defined(__vita__)
++// tww-vita 02.82: on the GameCube these calls are how the game tells the hardware that the CPU
++// wrote memory the GPU will read. The Vita build records them so the texture caches can tell
++// which textures changed (aurora_vita_note_guest_write, GXM aurora OSMemory.cpp).
++void aurora_vita_note_guest_write(const void* p, u32 size);
++#define TWW_VITA_NOTE_WRITE(p, n) aurora_vita_note_guest_write(p, n)
++#else
++#define TWW_VITA_NOTE_WRITE(p, n) ((void)0)
++#endif
++void DCInvalidateRange(void* p, u32 n) { TWW_VITA_NOTE_WRITE(p, n); }
++void DCFlushRange(void* p, u32 n) { TWW_VITA_NOTE_WRITE(p, n); }
++void DCStoreRange(void* p, u32 n) { TWW_VITA_NOTE_WRITE(p, n); }
++void DCFlushRangeNoSync(void* p, u32 n) { TWW_VITA_NOTE_WRITE(p, n); }
++void DCStoreRangeNoSync(void* p, u32 n) { TWW_VITA_NOTE_WRITE(p, n); }
+ void DCZeroRange(void* addr, u32 nBytes) {
+   if (nBytes != 0) {
+     std::memset(addr, 0, nBytes);
++    TWW_VITA_NOTE_WRITE(addr, nBytes);
+   }
+ }
+ void DCTouchRange(void*, u32) {}
+@@ -38,9 +48,13 @@
+ }
+ void LCStoreBlocks(void* destAddr, void* srcTag, u32 numBlocks) {
+   std::memcpy(destAddr, srcTag, (numBlocks != 0 ? static_cast<size_t>(numBlocks) : 128) * 32);
++  TWW_VITA_NOTE_WRITE(destAddr, (numBlocks != 0 ? numBlocks : 128) * 32);
+ }
+ u32 LCLoadData(void* destAddr, void* srcAddr, u32 nBytes) { return copy_data(destAddr, srcAddr, nBytes); }
+-u32 LCStoreData(void* destAddr, void* srcAddr, u32 nBytes) { return copy_data(destAddr, srcAddr, nBytes); }
++u32 LCStoreData(void* destAddr, void* srcAddr, u32 nBytes) {
++  TWW_VITA_NOTE_WRITE(destAddr, nBytes);
++  return copy_data(destAddr, srcAddr, nBytes);
++}
+ 
+ u32 LCQueueLength(void) { return 0; }
+ void LCQueueWait(u32) {}

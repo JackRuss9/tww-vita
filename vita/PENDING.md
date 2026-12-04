@@ -148,3 +148,15 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
   "caída de la GPU en el mar".
 - **3a'**: caché de texturas nativas sin aciertos (`native_memo=0`); revisar con los contadores
   de la 02.81.
+
+## Tras el log de la 02.81 (Gohma + mar hasta Forest Haven)
+
+- Desenfoque arreglado (sin "epilepsia"). La primera caída del suelo bajo el dragón se vio mal y
+  hubo ratos de pantalla negra; la desaparición del jefe y la lava era el diagnóstico automático
+  (desactivado en la 02.82). Revisar tras la optimización general.
+- 3a': la caché de texturas nativas (02.78) no sirve (ninguna textura resuelta es nativa); la
+  02.82 ataca la causa (hash de todas las texturas cada fotograma). Comprobar `digests=`.
+- Mar abierto (`sea room=0`): 11–12 fps con 20–31 ms por fotograma esperando a la GPU. Es el
+  peor caso general ahora mismo: fase 3d.
+- Orden acordado con el usuario: primero optimización general (3a', 3b, 3c, 3d), después
+  tramos concretos (jefe Gohma, fuego de Ganondorf, etc.).

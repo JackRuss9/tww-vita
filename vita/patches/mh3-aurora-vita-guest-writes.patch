@@ -1,0 +1,116 @@
+diff --git a/lib/dolphin/os/OSMemory.cpp b/lib/dolphin/os/OSMemory.cpp
+--- a/lib/dolphin/os/OSMemory.cpp
++++ b/lib/dolphin/os/OSMemory.cpp
+@@ -174,3 +174,60 @@
+   const auto v = reinterpret_cast<uintptr_t>(p);
+   return v >= reinterpret_cast<uintptr_t>(MEM1Start) && v < reinterpret_cast<uintptr_t>(MEM1End) && (v & 3) == 0;
+ }
++
++// 02.82 (Vita, 3a'): guest write tracking for the texture caches. Without it every texture was
++// hashed byte by byte again after each GXInvalidateTexAll (JFWDisplay calls it every frame):
++// ~175 full digests a frame. A write counter per 4 KB page of MEM1 is bumped by the GameCube's
++// own "the CPU wrote this" signals (DCFlushRange/DCStoreRange/DCInvalidateRange/DCZeroRange,
++// see aurora-vita-guest-writes.patch), by every JKRHeap allocation (new archives) and by
++// aurora's own writes (EFB copies to RAM). A texture whose pages are untouched keeps its digest.
++// Safety net: the epoch moves every 128 frames, so a write none of these saw is caught within ~4 s.
++#include <atomic>
++namespace {
++constexpr uint32_t kGuestPageShift = 12;
++std::atomic<uint32_t>* s_guestPageGen = nullptr;
++uint32_t s_guestPages = 0;
++std::atomic<uint32_t> s_guestEpoch{1};
++std::atomic<int> s_guestTracking{1};
++} // namespace
++
++extern "C" void aurora_vita_note_guest_write(const void* p, uint32_t size) {
++  if (s_guestPageGen == nullptr || p == nullptr || size == 0) return;
++  const auto base = reinterpret_cast<uintptr_t>(MEM1Start);
++  const auto end = reinterpret_cast<uintptr_t>(MEM1End);
++  uintptr_t v = reinterpret_cast<uintptr_t>(p);
++  uintptr_t last = v + size - 1;
++  if (last < base || v >= end) return;
++  if (v < base) v = base;
++  if (last >= end) last = end - 1;
++  for (uintptr_t page = (v - base) >> kGuestPageShift, lastPage = (last - base) >> kGuestPageShift; page <= lastPage; ++page)
++    s_guestPageGen[page].fetch_add(1, std::memory_order_relaxed);
++}
++
++extern "C" uint64_t aurora_vita_guest_write_generation(const void* p, size_t size) {
++  if (s_guestPageGen == nullptr || !s_guestTracking.load(std::memory_order_relaxed) || p == nullptr || size == 0)
++    return UINT64_MAX;
++  const auto base = reinterpret_cast<uintptr_t>(MEM1Start);
++  const auto v = reinterpret_cast<uintptr_t>(p);
++  if (v < base || v + size > reinterpret_cast<uintptr_t>(MEM1End)) return UINT64_MAX;
++  uint64_t sum = 0;
++  for (uintptr_t page = (v - base) >> kGuestPageShift, lastPage = (v + size - 1 - base) >> kGuestPageShift; page <= lastPage; ++page)
++    sum += s_guestPageGen[page].load(std::memory_order_relaxed);
++  return (uint64_t(s_guestEpoch.load(std::memory_order_relaxed)) << 40) + (sum & ((uint64_t(1) << 40) - 1));
++}
++
++extern "C" void aurora_vita_guest_write_notify(const void* p, size_t size) { aurora_vita_note_guest_write(p, uint32_t(size)); }
++
++// Called once MEM1 exists; returns false if the table could not be allocated.
++extern "C" bool aurora_vita_guest_writes_init() {
++  if (s_guestPageGen != nullptr) return true;
++  if (MEM1Start == nullptr) return false;
++  s_guestPages = uint32_t((reinterpret_cast<uintptr_t>(MEM1End) - reinterpret_cast<uintptr_t>(MEM1Start)) >> kGuestPageShift) + 1;
++  s_guestPageGen = static_cast<std::atomic<uint32_t>*>(calloc(s_guestPages, sizeof(std::atomic<uint32_t>)));
++  return s_guestPageGen != nullptr;
++}
++extern "C" void aurora_vita_guest_writes_frame() {
++  static uint32_t frames = 0;
++  if ((++frames & 127) == 0) s_guestEpoch.fetch_add(1, std::memory_order_relaxed);
++}
++extern "C" void aurora_vita_set_guest_tracking(int on) { s_guestTracking.store(on, std::memory_order_relaxed); }
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -63,7 +63,7 @@
+ } // namespace aurora::gx::fifo
+ extern "C" void aurora_vita_set_tex_id_merge(int enabled) { aurora::gx::fifo::g_vitaTexIdMerge = enabled; }
+ extern "C" void aurora_vita_tex_resolve_counts(unsigned* out);
+-namespace aurora::gx { bool vita_may_be_copy_destination(const void* address) noexcept; }
++namespace aurora::gx { bool vita_may_be_copy_destination(const void* address) noexcept; unsigned vita_take_texture_digests() noexcept; }
+ namespace aurora::gx::fifo {
+ static unsigned short s_dirtyLines[64];
+ static unsigned s_dirtyLineCount = 0;
+@@ -3727,9 +3727,9 @@
+   {
+     unsigned tr[8];
+     aurora_vita_tex_resolve_counts(tr);
+-    std::snprintf(line, sizeof line, "vita-tex-resolve memo=%u identity=%u static_key=%u full=%u native_memo=%u tex_id_only=%u merge=%d full_native=%u full_generated=%u native_stores=%u",
++    std::snprintf(line, sizeof line, "vita-tex-resolve memo=%u identity=%u static_key=%u full=%u native_memo=%u tex_id_only=%u merge=%d full_native=%u full_generated=%u native_stores=%u digests=%u",
+                   tr[0] / frames, tr[1] / frames, tr[2] / frames, tr[3] / frames, tr[4] / frames, s_texIdOnlyLoads / frames, g_vitaTexIdMerge,
+-                  tr[5] / frames, tr[6] / frames, tr[7] / frames);
++                  tr[5] / frames, tr[6] / frames, tr[7] / frames, aurora::gx::vita_take_texture_digests() / frames);
+     sink(line);
+     s_texIdOnlyLoads = 0;
+   }
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -377,10 +377,12 @@
+   return static_cast<u64>(xxh3_hash_s(data, size));
+ }
+ 
++unsigned g_vitaTextureDigests = 0; // 02.82: full texture digests (byte hashes), per report
+ static bool source_matches_digest(const void* data, size_t size, u64 digest, u32 expectedSize) noexcept {
+   if (data == nullptr || size != expectedSize) {
+     return false;
+   }
++  ++g_vitaTextureDigests;
+ 
+   return digest_source_bytes(data, size) == digest;
+ }
+@@ -2353,6 +2355,11 @@
+   bump_texture_state();
+   clear_copy_texture_cache();
+ }
++unsigned vita_take_texture_digests() noexcept {
++  const unsigned n = g_vitaTextureDigests;
++  g_vitaTextureDigests = 0;
++  return n;
++}
+ } // namespace aurora::gx
+ 
+ static GLenum gl_wrap_mode(GXTexWrapMode mode) {

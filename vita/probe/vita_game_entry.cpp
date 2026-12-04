@@ -18,6 +18,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+extern "C" void aurora_set_guest_write_hooks(uint64_t (*generation)(const void*, size_t), void (*notify)(const void*, size_t));
+extern "C" bool aurora_vita_guest_writes_init();
+extern "C" uint64_t aurora_vita_guest_write_generation(const void* p, size_t size);
+extern "C" void aurora_vita_guest_write_notify(const void* p, size_t size);
 
 extern "C" {
 unsigned int _newlib_heap_size_user = 96 * 1024 * 1024;
@@ -175,6 +179,9 @@ extern "C" void pc_aurora_init(int argc, char **argv)
     // Muted: the game sees its audio as ready and never starts JAudio.
     if (tww_vita_audio_muted())
         mDoAud_zelAudio_c::onInitFlag();
+    // 02.82: guest write log for the texture caches (mh3-aurora-vita-guest-writes.patch).
+    if (aurora_vita_guest_writes_init())
+        aurora_set_guest_write_hooks(aurora_vita_guest_write_generation, aurora_vita_guest_write_notify);
     pc_milestone("vita-platform-ready");
 }
 

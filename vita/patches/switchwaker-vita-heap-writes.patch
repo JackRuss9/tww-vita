@@ -1,0 +1,26 @@
+diff --git a/game/src/JSystem/JKernel/JKRHeap.cpp b/game/src/JSystem/JKernel/JKRHeap.cpp
+--- a/game/src/JSystem/JKernel/JKRHeap.cpp
++++ b/game/src/JSystem/JKernel/JKRHeap.cpp
+@@ -157,11 +157,22 @@
+ }
+ 
+ /* 802B0494-802B0518       .text alloc__7JKRHeapFUli */
++#if defined(__vita__)
++extern "C" void aurora_vita_note_guest_write(const void* p, u32 size);
++#endif
+ void* JKRHeap::alloc(u32 size, int alignment) {
+     if (mInitFlag) {
+         JUT_WARN(308, "alloc %x byte in heap %x", size, this);
+     }
++#if defined(__vita__)
++    // 02.82: a new block may receive new textures (a room or object archive loaded where an
++    // older one lived): mark it written so the texture caches check its contents again.
++    void* block = do_alloc(size, alignment);
++    aurora_vita_note_guest_write(block, size);
++    return block;
++#else
+     return do_alloc(size, alignment);
++#endif
+ }
+ 
+ /* 802B0518-802B0560       .text free__7JKRHeapFPvP7JKRHeap */
