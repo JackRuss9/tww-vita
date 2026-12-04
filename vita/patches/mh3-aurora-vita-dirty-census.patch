@@ -1,0 +1,358 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -52,6 +52,46 @@
+ #endif
+ 
+ namespace aurora::gx::fifo {
++#ifdef __vita__
++// tww-vita 02.57 DIRTY CENSUS: which source lines marked the GX state dirty before each draw
++// that could not merge into the previous one, per painter phase (vita_census_phase). Logged as
++// vita-dirty lines: site line, draws it dirtied, and draws where it was the only reason.
++unsigned g_vitaDirtyPhase = 0;
++static unsigned short s_dirtyLines[64];
++static unsigned s_dirtyLineCount = 0;
++static unsigned long long s_dirtyPending = 0;
++static unsigned s_dirtyDraws[24], s_dirtyCleanDraws[24];
++static unsigned s_dirtySite[24][64], s_dirtyAlone[24][64];
++static inline void vita_dirty_site(unsigned line) noexcept {
++  for (unsigned i = 0; i < s_dirtyLineCount; ++i)
++    if (s_dirtyLines[i] == line) {
++      s_dirtyPending |= 1ull << i;
++      return;
++    }
++  if (s_dirtyLineCount < 64) {
++    s_dirtyLines[s_dirtyLineCount] = static_cast<unsigned short>(line);
++    s_dirtyPending |= 1ull << s_dirtyLineCount++;
++  }
++}
++static inline void vita_dirty_draw(bool dirty) noexcept {
++  const unsigned p = g_vitaDirtyPhase < 24 ? g_vitaDirtyPhase : 23;
++  if (!dirty) {
++    ++s_dirtyCleanDraws[p];
++  } else {
++    ++s_dirtyDraws[p];
++    const bool alone = s_dirtyPending && !(s_dirtyPending & (s_dirtyPending - 1));
++    for (unsigned i = 0; i < s_dirtyLineCount; ++i)
++      if (s_dirtyPending & (1ull << i)) {
++        ++s_dirtySite[p][i];
++        if (alone) ++s_dirtyAlone[p][i];
++      }
++  }
++  s_dirtyPending = 0;
++}
++#define VITA_STATE_DIRTY() do { g_gxState.stateDirty = true; vita_dirty_site(__LINE__); } while (0)
++#else
++#define VITA_STATE_DIRTY() (g_gxState.stateDirty = true)
++#endif
+ static Module Log("aurora::gx::fifo");
+ 
+ static gfx::port_capture::DrawState s_captureSource;
+@@ -346,7 +386,7 @@
+ 
+ // Marks draw state dirty *and* invalidates the resolved-pipeline memo.
+ static inline void mark_pipeline_state_dirty() noexcept {
+-  g_gxState.stateDirty = true;
++  VITA_STATE_DIRTY();
+   g_gxState.pipelineStateGeneration = next_gx_state_epoch();
+ }
+ 
+@@ -390,7 +430,7 @@
+     f32* flat = reinterpret_cast<f32*>(&mtx);
+ 
+     if (store_xf_floats(flat, data, len, bigEndian))
+-      g_gxState.stateDirty = true;
++      VITA_STATE_DIRTY();
+     return true;
+   } else if (addr < 0x0F0) {
+     // Texture matrices (0x078-0x0EF)
+@@ -406,7 +446,7 @@
+     f32* flat = reinterpret_cast<f32*>(&mtx);
+ 
+     if (store_xf_floats(flat, data, len, bigEndian))
+-      g_gxState.stateDirty = true;
++      VITA_STATE_DIRTY();
+     return true;
+   } else if (addr >= 0x400 && addr < 0x45A) {
+     // Normal matrices (0x400-0x459)
+@@ -425,7 +465,7 @@
+       changed |= store_xf_floats(flat + row * 4, data + row * 12, std::min<u32>(3, len - row * 3), bigEndian);
+ 
+     if (changed)
+-      g_gxState.stateDirty = true;
++      VITA_STATE_DIRTY();
+     return true;
+   } else if (addr >= 0x500 && addr < 0x5F0) {
+     // Post-transform texture matrices (0x500-0x5EF)
+@@ -438,7 +478,7 @@
+     f32* flat = reinterpret_cast<f32*>(&mtx);
+ 
+     if (store_xf_floats(flat + startOffset, data, len, bigEndian))
+-      g_gxState.stateDirty = true;
++      VITA_STATE_DIRTY();
+     return true;
+   } else if (addr >= 0x600 && addr < 0x680) {
+     // Lights (0x600-0x67F) - 8 lights, 16 values each
+@@ -501,7 +541,7 @@
+     }
+ 
+     g_gxState.preparedLightsDirty = true;
+-    g_gxState.stateDirty = true;
++    VITA_STATE_DIRTY();
+     return true;
+   }
+ 
+@@ -549,7 +589,7 @@
+     proj.m3[2] = -1.0f;
+   }
+ 
+-  g_gxState.stateDirty = true;
++  VITA_STATE_DIRTY();
+ }
+ 
+ // Forward declarations for register handlers
+@@ -691,7 +731,7 @@
+       // A merged draw retains its previous array uploads. Force a new draw so
+       // handle_draw_unmerged observes the invalidation and uploads fresh data.
+       // Pipeline configuration itself did not change.
+-      g_gxState.stateDirty = true;
++      VITA_STATE_DIRTY();
+       break;
+     }
+ 
+@@ -967,7 +1007,7 @@
+   // Indirect texture mask (0x0F).
+   case 0x0F:
+     g_gxState.indTexMask = static_cast<u8>(value & 0xFF);
+-    g_gxState.stateDirty = true;
++    VITA_STATE_DIRTY();
+     break;
+ 
+   // TEV indirect stages (0x10-0x1F)
+@@ -1028,7 +1068,7 @@
+     g_gxState.lineTexOffset = static_cast<GXTexOffset>(bp_get(value, 3, 16));
+     g_gxState.pointTexOffset = static_cast<GXTexOffset>(bp_get(value, 3, 19));
+     g_gxState.lineHalfAspect = bp_get(value, 1, 22) != 0;
+-    g_gxState.stateDirty = true;
++    VITA_STATE_DIRTY();
+     break;
+   }
+ 
+@@ -1281,7 +1321,7 @@
+     std::memcpy(&g_gxState.fog.aRaw, &a_bits, sizeof(g_gxState.fog.aRaw));
+     u32 b_s = g_gxState.fog.fog2Raw & 0x1F;
+     g_gxState.fog.a = std::ldexp(g_gxState.fog.aRaw, static_cast<int>(b_s));
+-    g_gxState.stateDirty = true;
++    VITA_STATE_DIRTY();
+     break;
+   }
+ 
+@@ -1292,7 +1332,7 @@
+     u32 b_s = g_gxState.fog.fog2Raw & 0x1F;
+     float B_mant = static_cast<float>(g_gxState.fog.bMagnitude) / 8388638.0f;
+     g_gxState.fog.b = std::ldexp(B_mant, static_cast<int>(b_s) - 1);
+-    g_gxState.stateDirty = true;
++    VITA_STATE_DIRTY();
+     break;
+   }
+ 
+@@ -1310,7 +1350,7 @@
+     g_gxState.fog.bMagnitude = bp_get(g_gxState.fog.fog1Raw, 24, 0);
+     float B_mant = static_cast<float>(g_gxState.fog.bMagnitude) / 8388638.0f;
+     g_gxState.fog.b = std::ldexp(B_mant, static_cast<int>(b_s) - 1);
+-    g_gxState.stateDirty = true;
++    VITA_STATE_DIRTY();
+     break;
+   }
+ 
+@@ -1343,7 +1383,7 @@
+         1.f,
+     };
+ 
+-    g_gxState.stateDirty = true;
++    VITA_STATE_DIRTY();
+     break;
+   }
+ 
+@@ -1374,7 +1414,7 @@
+           kc[1] = static_cast<float>(bp_get(value, 8, 12)) / 255.f; // G
+         }
+ 
+-        g_gxState.stateDirty = true;
++        VITA_STATE_DIRTY();
+       }
+     } else {
+       // TEV color register (11-bit signed components)
+@@ -1409,7 +1449,7 @@
+           cr[1] = static_cast<float>(g) / 255.f;
+         }
+ 
+-        g_gxState.stateDirty = true;
++        VITA_STATE_DIRTY();
+       }
+     }
+ 
+@@ -1458,7 +1498,7 @@
+ 
+     info.scaleExp = static_cast<s8>(info.adjScaleRaw) - 17;
+ 
+-    g_gxState.stateDirty = true;
++    VITA_STATE_DIRTY();
+     break;
+   }
+ 
+@@ -1496,7 +1536,7 @@
+       tcs.pointOffset = bp_get(value, 1, 19) != 0;
+     }
+ 
+-    g_gxState.stateDirty = true;
++    VITA_STATE_DIRTY();
+     break;
+   }
+ 
+@@ -1529,7 +1569,7 @@
+     u8 a = bp_get(value, 8, 8);
+     g_gxState.clearColor[0] = static_cast<float>(r) / 255.f;
+     g_gxState.clearColor[3] = static_cast<float>(a) / 255.f;
+-    g_gxState.stateDirty = true;
++    VITA_STATE_DIRTY();
+     break;
+   }
+   case 0x50: {
+@@ -1537,12 +1577,12 @@
+     u8 g = bp_get(value, 8, 8);
+     g_gxState.clearColor[2] = static_cast<float>(b) / 255.f;
+     g_gxState.clearColor[1] = static_cast<float>(g) / 255.f;
+-    g_gxState.stateDirty = true;
++    VITA_STATE_DIRTY();
+     break;
+   }
+   case 0x51: {
+     g_gxState.clearDepth = bp_get(value, 24, 0);
+-    g_gxState.stateDirty = true;
++    VITA_STATE_DIRTY();
+     break;
+   }
+   case 0xF4: {
+@@ -1640,7 +1680,7 @@
+       }
+ 
+       if (changed) {
+-        g_gxState.stateDirty = true;
++        VITA_STATE_DIRTY();
+         bump_texture_state();
+       }
+     } else {
+@@ -1924,31 +1964,31 @@
+       case 0x09:
+         // numChans
+         g_gxState.numChans = val;
+-        g_gxState.stateDirty = true;
++        VITA_STATE_DIRTY();
+         break;
+       case 0x0A:
+         // Ambient color 0
+         g_gxState.colorChannelState[GX_COLOR0].ambColor = unpack_color(val);
+         g_gxState.colorChannelState[GX_ALPHA0].ambColor = unpack_color(val);
+-        g_gxState.stateDirty = true;
++        VITA_STATE_DIRTY();
+         break;
+       case 0x0B:
+         // Ambient color 1
+         g_gxState.colorChannelState[GX_COLOR1].ambColor = unpack_color(val);
+         g_gxState.colorChannelState[GX_ALPHA1].ambColor = unpack_color(val);
+-        g_gxState.stateDirty = true;
++        VITA_STATE_DIRTY();
+         break;
+       case 0x0C:
+         // Material color 0
+         g_gxState.colorChannelState[GX_COLOR0].matColor = unpack_color(val);
+         g_gxState.colorChannelState[GX_ALPHA0].matColor = unpack_color(val);
+-        g_gxState.stateDirty = true;
++        VITA_STATE_DIRTY();
+         break;
+       case 0x0D:
+         // Material color 1
+         g_gxState.colorChannelState[GX_COLOR1].matColor = unpack_color(val);
+         g_gxState.colorChannelState[GX_ALPHA1].matColor = unpack_color(val);
+-        g_gxState.stateDirty = true;
++        VITA_STATE_DIRTY();
+         break;
+       case 0x0E:
+       case 0x0F:
+@@ -2190,7 +2230,7 @@
+   // The format is selected by the draw opcode, without a register write.
+   // Even equal-stride formats may decode bytes differently, so do not merge
+   // into a draw using the previous format's shader and uniform layout.
+-  g_gxState.stateDirty = true;
++  VITA_STATE_DIRTY();
+ 
+   return vtxSize;
+ }
+@@ -2645,6 +2685,9 @@
+     return DrawStep::Next;
+   }
+ 
++#ifdef __vita__
++  vita_dirty_draw(g_gxState.stateDirty);
++#endif
+   DrawData* mergeTarget = nullptr;
+ 
+   // Decide admission before allocating anything. The merged path needs only
+@@ -3423,6 +3466,7 @@
+   }
+   for (int k = 0; k < 6; ++k) s_censusCmdMark[k] = g_vitaCensusCmd[k];
+   s_censusPhase = next;
++  g_vitaDirtyPhase = next;
+   s_censusStart = now;
+   s_censusNativeMark = native;
+   s_censusFallbackMark = fallback;
+@@ -3447,6 +3491,30 @@
+       s_censusCmd[i][k] = 0;
+     }
+ }
++// 02.57: one line per phase with non-merging draws: phase, draws/frame (dirty, clean), then the
++// eight sites that dirtied most: L<line>:<draws per 10 frames>/<as the only reason, per 10 frames>.
++extern "C" void aurora_vita_dirty_report(unsigned frames, const char* const* names, void (*sink)(const char*)) {
++  if (!frames) frames = 1;
++  for (unsigned p = 0; p < 24; ++p) {
++    if (s_dirtyDraws[p] / frames >= 5) {
++      unsigned order[64];
++      for (unsigned i = 0; i < s_dirtyLineCount; ++i) order[i] = i;
++      std::sort(order, order + s_dirtyLineCount, [p](unsigned a, unsigned b) { return s_dirtySite[p][a] > s_dirtySite[p][b]; });
++      char line[512];
++      int n = std::snprintf(line, sizeof line, "vita-dirty %s draws=%u clean=%u", names[p], s_dirtyDraws[p] / frames,
++                            s_dirtyCleanDraws[p] / frames);
++      for (unsigned k = 0; k < 8 && k < s_dirtyLineCount && n < 460; ++k) {
++        const unsigned i = order[k];
++        if (!s_dirtySite[p][i]) break;
++        n += std::snprintf(line + n, sizeof line - n, " L%u:%u/%u", s_dirtyLines[i], s_dirtySite[p][i] * 10 / frames,
++                           s_dirtyAlone[p][i] * 10 / frames);
++      }
++      sink(line);
++    }
++    s_dirtyDraws[p] = s_dirtyCleanDraws[p] = 0;
++    for (unsigned i = 0; i < 64; ++i) s_dirtySite[p][i] = s_dirtyAlone[p][i] = 0;
++  }
++}
+ extern "C" void aurora_vita_set_native_xlu(int enabled) { g_vitaNativeXlu.store(enabled != 0); }
+ #endif
+ 
+@@ -4304,7 +4372,7 @@
+     slot = next;
+ 
+     if (changed) {
+-      g_gxState.stateDirty = true;
++      VITA_STATE_DIRTY();
+       bump_texture_state();
+     }
+   } else if (subCmd == GX_LOAD_AURORA_TLUT) {
+@@ -4324,7 +4392,7 @@
+     slot.tlutDataVersion = read_u32(data + pos, bigEndian);
+     pos += 4;
+     slot.set_no_cache(false); // Reset no-cache flag
+-    g_gxState.stateDirty = true;
++    VITA_STATE_DIRTY();
+     bump_texture_state();
+   } else if (subCmd == GX_LOAD_AURORA_DESTROY_TEXOBJ) {
+     CHECK(pos + 4 <= size, "GX_LOAD_AURORA_DESTROY_TEXOBJ read overrun");

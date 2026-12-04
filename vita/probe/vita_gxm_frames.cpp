@@ -41,6 +41,7 @@ extern "C" void tww_vita_settings_frame();
 extern "C" void aurora_vita_wall_totals(unsigned long long* out, unsigned count);
 extern "C" int aurora_vita_gx_worker_thid();
 extern "C" void aurora_vita_census_cmd_take(unsigned long long* out);
+extern "C" void aurora_vita_dirty_report(unsigned frames, const char* const* names, void (*sink)(const char*));
 extern "C" unsigned aurora_vita_bp_skipped();
 extern "C" void aurora_vita_render_thread_stats(unsigned long long* waitUs, unsigned long long* busyUs, unsigned long long* waits);
 extern "C" void tww_vita_coverage_report(int fd, unsigned frames, void (*log)(int, const char *, ...));
@@ -471,6 +472,8 @@ extern "C" void pc_frame_end()
                                            static_cast<unsigned long>(c[4] / submitted), static_cast<unsigned long>(c[5] / submitted));
                     }
                     probe_log(boot_log, "%s\n", line);
+                    // 02.57: what keeps draws from merging, per phase (vita-dirty lines).
+                    aurora_vita_dirty_report(submitted, names, copies_sink);
                 }
                 tww_vita_coverage_report(boot_log, submitted, probe_log);
                 {

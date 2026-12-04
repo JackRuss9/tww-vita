@@ -1,0 +1,77 @@
+diff --git a/game/include/d/d_drawlist.h b/game/include/d/d_drawlist.h
+--- a/game/include/d/d_drawlist.h
++++ b/game/include/d/d_drawlist.h
+@@ -363,6 +363,11 @@
+     bool isNoUse() { return mState == 0; }
+     bool isUse() { return mState != 0; }
+     bool checkKey(u32 i_key) { return mKey == i_key; }
++#ifdef __vita__
++    // 02.57: the silhouette pass (imageDraw) needs only state 1 and the key.
++    bool isDrawn() const { return mState == 1; }
++    u32 getKey() const { return mKey; }
++#endif
+ 
+     static const int MODEL_MAX = 0x1A;
+ 
+diff --git a/game/src/d/d_drawlist.cpp b/game/src/d/d_drawlist.cpp
+--- a/game/src/d/d_drawlist.cpp
++++ b/game/src/d/d_drawlist.cpp
+@@ -1608,21 +1608,41 @@
+ // 256x256 target (GXCreateFrameBuffer, as the low-res mist does) the EFB is not split.
+ extern "C" int tww_vita_shadow_offscreen;
+ int tww_vita_shadow_offscreen = 1;
++// 02.57 (Vita): each silhouette redraws its caster's whole model (~37 draws for Link, ~15 per
++// Bokoblin), ~4-5 ms of GX worker per frame in a fight. The shadow's matrices are rebuilt
++// every frame around the caster (set), so a silhouette drawn one frame earlier still lands in
++// the right place; only its pose is one frame old. With this on, each shadow redraws its
++// silhouette every other frame (alternating slots); a new caster in a slot draws at once.
++extern "C" int tww_vita_shadow_half_rate;
++int tww_vita_shadow_half_rate = 1;
+ #endif
+ 
+ void dDlst_shadowControl_c::imageDraw(Mtx mtx) {
+     #include "assets/l_matDL__imageDraw__21dDlst_shadowControl_cFPA4_f.h"
+ 
+ #ifdef __vita__
++    static u32 s_vitaShadowFrame;
++    static u32 s_vitaShadowKey[ARRAY_SIZE(mReal)];
++    bool vitaDraw[ARRAY_SIZE(mReal)];
++    bool vitaAny = false;
++    ++s_vitaShadowFrame;
++    for (s32 i = 0; i < (s32)ARRAY_SIZE(mReal); i++) {
++        bool draw = mReal[i].isDrawn();
++        if (draw && tww_vita_shadow_half_rate && mReal[i].getKey() == s_vitaShadowKey[i] &&
++            ((s_vitaShadowFrame + i) & 1) != 0)
++            draw = false;
++        if (draw)
++            s_vitaShadowKey[i] = mReal[i].getKey();
++        else if (!mReal[i].isDrawn())
++            s_vitaShadowKey[i] = 0;
++        vitaDraw[i] = draw;
++        vitaAny |= draw;
++    }
++    if (!vitaAny)
++        return;
+     const bool vitaOffscreen = tww_vita_shadow_offscreen != 0;
+-    if (vitaOffscreen) {
+-        bool any = false;
+-        for (s32 i = 0; i < (s32)ARRAY_SIZE(mReal); i++)
+-            any |= mReal[i].isUse();
+-        if (!any)
+-            return;
++    if (vitaOffscreen)
+         GXCreateFrameBuffer(256, 256);
+-    }
+ #endif
+     GXSetViewport(0.0f, 0.0f, 256.0f, 256.0f, 0.0f, 1.0f);
+     GXSetScissor(0, 0, 0x100, 0x100);
+@@ -1635,6 +1655,9 @@
+     j3dSys.setDrawModeOpaTexEdge();
+     dDlst_shadowReal_c * pReal = &mReal[0];
+     for (s32 i = 0; i < (s32)ARRAY_SIZE(mReal); i++, pReal++)
++#ifdef __vita__
++        if (vitaDraw[i])
++#endif
+         pReal->imageDraw(mtx);
+     GXSetClipMode(GX_CLIP_ENABLE);
+ #ifdef __vita__
