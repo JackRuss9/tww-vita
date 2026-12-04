@@ -122,7 +122,7 @@ volatile int g_preparedMaterials;
 volatile int g_nativeRoom;
 volatile int g_fixedWorldTev;
 volatile int g_shaderSeed = 1;
-volatile int g_shaderLab = 1; // 02.31
+volatile int g_shaderLab = 0; // 02.31; off since 02.60
 volatile int g_skipUnusedCopies = 1; // 02.35
 volatile int g_efbCopyPairs = 0;
 int g_preparedShapes = 0;
@@ -202,7 +202,7 @@ const Item kItems[] = {
     {"fast_grass", "FAST GRASS", &tww_vita_fast_grass_enabled, kOnOff, 2, ON_OFF, 1},
     {"grass_density", "GRASS DENSITY", &tww_vita_grass_density, kDensities, 3, PERCENT, 100, -1, 25},
     {"shader_seed", "BUNDLED SHADER BANK (NEXT START)", &g_shaderSeed, kOnOff, 2, ON_OFF, 1},
-    {"shader_lab", "SHADER LAB (NEXT START)", &g_shaderLab, kOnOff, 2, ON_OFF, 1},
+    {"shader_lab2", "SHADER LAB (NEXT START)", &g_shaderLab, kOnOff, 2, ON_OFF, 0},
     {"skip_unused_copies", "SKIP UNUSED COPIES", &g_skipUnusedCopies, kOnOff, 2, ON_OFF, 1},
     {"async_shaders", "BACKGROUND SHADERS", &g_asyncShaders, kOnOff, 2, ON_OFF, 1},
     {"core_layout", "CORE LAYOUT (NEXT START)", &tww_vita_core_layout, kOnOff, 2, CORES, 1},

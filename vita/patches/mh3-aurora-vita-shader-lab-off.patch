@@ -1,0 +1,15 @@
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -1171,7 +1171,10 @@
+ // "<id> <variant> ok|fail|fatal <ms>" after it). A fatal error breaks the compiler for the
+ // rest of the run, so the lab stops there and the next start goes on with the next copy.
+ // A "start" line with no result is a compile the game did not survive: counted as fatal.
+-std::atomic<bool> g_shaderLab{true};
++// 02.60: off by default. Every start it retried each failed vertex program at O0 first, and
++// that alone broke the compiler (fb7365d605a79ad0_v in 02.59): all new programs then waited
++// for the next start, the fallbacks of 02.58 never ran.
++std::atomic<bool> g_shaderLab{false};
+ 
+ namespace lab {
+ std::string replace_first(std::string s, const std::string& from, const std::string& to, bool& changed) {
