@@ -26,9 +26,9 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
    el worker en cada una:
    - 3a. Cobertura de modelos J3D: por qué cada forma/material cae a GX (`shape_gx`, `mat_gx`)
      y llevarlos al camino nativo (prepared shapes / native material).
-     02.69: hecho el primer paso (formas de modelos con caras deformables: Link, NPC). Por medir:
-     `vita-plain-prepared-shapes`, `vita-dl-coverage` y el worker en el mar/Fortaleza. Siguiente:
-     según `vita-prepare-archive`, las formas NBT/atributos directos y los materiales (`mat_gx`).
+     02.69: sin efecto — todos los modelos de archivos ya estaban preparados (0 deformables, 0 NBT,
+     0 no soportados). Las listas que van por GX vienen de otro sitio: 02.70 las censa por quien
+     llama (`vita-gx-lists`). Siguiente: identificarlas en el ELF y prepararlas.
    - 3b. Partículas (JPA) con lotes nativos (MH3 "particle batching").
    - 3c. 2D/HUD (J2D) nativo (MH3 "HUD and text"): ~200–300 dibujos por fotograma.
    - 3d. Superficie del mar y efectos de agua.
@@ -99,7 +99,8 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
   GPU ~300 ms por fotograma con ~420 partículas y ~320 dibujos 2D transparentes. No era la
   fusión por colores (la 02.66 da lo mismo). 02.67 confirmó: la escena 3D principal tarda
   ~450–500 ms de GPU (no son fondo, actores ni el 2D). Sospechosas: las partículas del fuego.
-  02.68 mide quitándolas y hace un censo de sus pipelines; falta ese log.
+  02.69 confirmó: sin partículas la GPU baja a ~37 ms. Son ~410 partículas aditivas con textura
+  indirecta (distorsión). 02.70 calcula ese indirecto en float: por medir.
 
 ## Por comprobar a lo largo del juego
 

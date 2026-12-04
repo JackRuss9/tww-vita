@@ -1,0 +1,178 @@
+diff --git a/lib/dolphin/gx/GXDispList.cpp b/lib/dolphin/gx/GXDispList.cpp
+--- a/lib/dolphin/gx/GXDispList.cpp
++++ b/lib/dolphin/gx/GXDispList.cpp
+@@ -4,6 +4,7 @@
+ #include "../../gx/command_processor.hpp"
+ #include "../../gx/fifo.hpp"
+ 
++#include <cstdio>
+ #include <cstring>
+ 
+ static __GXData_struct sSavedGXData;
+@@ -55,8 +56,48 @@
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ extern unsigned long long aurora_vita_dl_counts[4];
++// 02.70: who calls the display lists that still go through GX (shape lists not prepared and
++// material lists not prepared), by return address in the game, with the list size; reported
++// every 10 s so the addresses can be looked up in the ELF.
++namespace {
++struct DlCaller { const void* ra; u32 bytes; u32 count; u8 material; };
++DlCaller s_dlCallers[64];
++void note_gx_list(const void* ra, u32 bytes, bool material) {
++  unsigned h = (static_cast<unsigned>(reinterpret_cast<uintptr_t>(ra) >> 2) ^ bytes) & 63;
++  for (unsigned k = 0; k < 64; ++k, h = (h + 1) & 63) {
++    auto& e = s_dlCallers[h];
++    if (e.count == 0 || (e.ra == ra && e.bytes == bytes && e.material == material)) {
++      e.ra = ra;
++      e.bytes = bytes;
++      e.material = material;
++      ++e.count;
++      return;
++    }
++  }
++}
++} // namespace
++extern "C" void aurora_vita_gx_list_report(unsigned frames, void (*sink)(const char*)) {
++  if (!frames) frames = 1;
++  char line[900];
++  int n = std::snprintf(line, sizeof line, "vita-gx-lists(caller:bytes:per_frame)");
++  bool used[64] = {};
++  for (int k = 0; k < 16 && n < 840; ++k) {
++    int best = -1;
++    for (int i = 0; i < 64; ++i)
++      if (!used[i] && s_dlCallers[i].count && (best < 0 || s_dlCallers[i].count > s_dlCallers[best].count))
++        best = i;
++    if (best < 0 || s_dlCallers[best].count / frames == 0)
++      break;
++    used[best] = true;
++    n += std::snprintf(line + n, sizeof line - n, " %s%p:%u:%u", s_dlCallers[best].material ? "m" : "s",
++                       s_dlCallers[best].ra, s_dlCallers[best].bytes, s_dlCallers[best].count / frames);
++  }
++  sink(line);
++  std::memset(s_dlCallers, 0, sizeof s_dlCallers);
++}
+ #endif
+-static void call_display_list(const void* data, u32 nbytes, [[maybe_unused]] int materialOrigin) {
++static void call_display_list(const void* data, u32 nbytes, [[maybe_unused]] int materialOrigin,
++                              [[maybe_unused]] const void* caller = nullptr) {
+   // Flush any pending dirty state before calling
+   if (__gx->dirtyState != 0) {
+     __GXSetDirtyState();
+@@ -88,6 +129,8 @@
+     // tww-vita 02.49 COVERAGE: display lists by kind, counted on the game thread so the
+     // painter phase census (vita_runtime_hooks.cpp) can attribute them.
+     ++aurora_vita_dl_counts[(materialOrigin >= 0 ? 2 : 0) + (prepared ? 0 : 1)];
++    if (!prepared)
++      note_gx_list(caller, nbytes, materialOrigin >= 0);
+     // 02.52: a prepared shape is geometry only; anything else may load BP registers.
+     if (!prepared || materialOrigin >= 0)
+       aurora::gx::fifo::invalidate_bp_shadow();
+@@ -114,12 +157,12 @@
+ #endif
+ 
+ void GXCallDisplayList(const void* data, u32 nbytes) {
+-  call_display_list(data, nbytes, -1);
++  call_display_list(data, nbytes, -1, __builtin_return_address(0));
+ }
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ void aurora_vita_call_material_list(const void* data, u32 nbytes, u32 origin) {
+-  call_display_list(data, nbytes, origin);
++  call_display_list(data, nbytes, origin, __builtin_return_address(0));
+ }
+ #endif
+ 
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -1073,6 +1073,9 @@
+ // 1: the UV is scaled in the fragment shader (vertex programs unchanged, so
+ // their slow O1 compiles stay cached); 2: the vertex shader writes it.
+ int g_vitaFastTexcoords = 1;
++// 02.70: one indirect stage feeding one TEV stage (the fire of the Ganondorf story, heat haze)
++// computed in floats instead of the hardware's fixed-point integer steps.
++int g_vitaFloatIndirect = 1;
+ // tww-vita FOG (next start): 0 FULL (GX range adjustment), 1 FAST (no range
+ // adjustment: its per-pixel table lookup on the screen x was ~40 ms of the
+ // exterior's main scene), 2 OFF.
+@@ -1670,10 +1673,39 @@
+     }
+   };
+ 
++  // 02.70 FLOAT INDIRECT: the fire particles of the Ganondorf story (~400 additive quads a frame)
++  // cost ~330 ms of GPU with the integer fixed-point emulation of the indirect stage. For the plain
++  // case (one indirect stage, one TEV stage, 8-bit offsets, a static matrix, no wrap, no
++  // accumulation, no alpha bump) the same offset is computed in floats; the hardware's rounding
++  // of the >>3 and of the S17.7 coordinate is not reproduced (sub-texel differences).
++  bool floatInd = false;
++  int floatIndCoord = -1;
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  if (g_vitaFloatIndirect && fastTex && !nativeVertices && config.numIndStages == 1 && config.tevStageCount == 1) {
++    const auto& st = config.tevStages[0];
++    const auto dep = tev_stage_texture_dependency(config, 0);
++    floatIndCoord = tev_effective_texcoord(config, config.indStages[0].texCoordId);
++    floatInd = st.indTexStage == 0 && st.indTexFormat == GX_ITF_8 && st.indTexMtxId >= GX_ITM_0 &&
++               st.indTexMtxId <= GX_ITM_2 && tev_indirect_wrap_mask(st.indTexWrapS) == -1 &&
++               tev_indirect_wrap_mask(st.indTexWrapT) == -1 && !st.indTexAddPrev &&
++               st.indTexAlphaSel == GX_ITBA_OFF && dep.texCoordId >= 0 && dep.texMapId >= 0 &&
++               floatIndCoord >= 0 && zTexStage != 0;
++  }
++#endif
+   for (int i = 0; i < info.usedIndStages.size(); ++i) {
+     if (!info.usedIndStages.test(i)) {
+       continue;
+     }
++    if (floatInd) {
++      const auto& indStage = config.indStages[i];
++      fragmentFnPre += fmt::format(
++          "\n    // Indirect stage {0} (float)"
++          "\n    vec3 t_IndTexCoordF{0} = floor(texture(tex{2}, tex{1}_uv * ubuf.texcoord{1}_scale.xy / "
++          "(vec2({3:.1f}, {4:.1f}) * ubuf.tex{2}_size_bias.xy)).abg * 255.0 + 0.5);",
++          i, floatIndCoord, underlying(indStage.texMapId), float(1u << ind_scale_shift(indStage.scaleS)),
++          float(1u << ind_scale_shift(indStage.scaleT)));
++      continue;
++    }
+ 
+     const auto& indStage = config.indStages[i];
+     const int effectiveIndTexCoord = tev_effective_texcoord(config, indStage.texCoordId);
+@@ -1711,7 +1743,31 @@
+     const bool hasBaseCoord = textureDependency.texCoordId >= 0;
+     std::string uvIn;
+ 
+-    if (needsTevTexCoord) {
++    if (floatInd && i == 0) {
++      const u32 n = static_cast<u32>(textureDependency.texCoordId), m = static_cast<u32>(textureDependency.texMapId);
++      const u32 mtxIdx = stage.indTexMtxId - GX_ITM_0;
++      std::string bias = "vec3(0.0)";
++      if (stage.indTexBiasSel != GX_ITB_NONE) {
++        const bool bs = stage.indTexBiasSel == GX_ITB_S || stage.indTexBiasSel == GX_ITB_ST ||
++                        stage.indTexBiasSel == GX_ITB_SU || stage.indTexBiasSel == GX_ITB_STU;
++        const bool bt = stage.indTexBiasSel == GX_ITB_T || stage.indTexBiasSel == GX_ITB_ST ||
++                        stage.indTexBiasSel == GX_ITB_TU || stage.indTexBiasSel == GX_ITB_STU;
++        const bool bu = stage.indTexBiasSel == GX_ITB_U || stage.indTexBiasSel == GX_ITB_SU ||
++                        stage.indTexBiasSel == GX_ITB_TU || stage.indTexBiasSel == GX_ITB_STU;
++        bias = fmt::format("vec3({}, {}, {})", bs ? "-128.0" : "0.0", bt ? "-128.0" : "0.0", bu ? "-128.0" : "0.0");
++      }
++      fragmentFnPre += fmt::format(
++          "\n    // TEV stage 0 indirect (float)"
++          "\n    vec3 ind0_coordf = t_IndTexCoordF{0} + {1};"
++          "\n    vec4 ind0_m0 = vec4(ubuf.ind_mtx[{2}]);"
++          "\n    vec4 ind0_m1 = vec4(ubuf.ind_mtx[{3}]);"
++          "\n    vec2 ind0_offf = vec2(ind0_m0.x * ind0_coordf.x + ind0_m0.z * ind0_coordf.y + ind0_m1.x * ind0_coordf.z,"
++          "\n                         ind0_m0.y * ind0_coordf.x + ind0_m0.w * ind0_coordf.y + ind0_m1.y * ind0_coordf.z)"
++          " * (exp2(-ind0_m1.z) / 1024.0);"
++          "\n    vec2 ind0_uv = (tex{4}_uv * ubuf.texcoord{4}_scale.xy + ind0_offf) / ubuf.tex{5}_size_bias.xy;",
++          underlying(stage.indTexStage), bias, mtxIdx * 2, mtxIdx * 2 + 1, n, m);
++      uvIn = "ind0_uv";
++    } else if (needsTevTexCoord) {
+       fragmentFnPre += fmt::format("\n    // TEV stage {} indirect", i);
+ 
+       // Apply indirect texture matrix (produces an S17.7 fixed-point offset).
+@@ -2586,5 +2642,6 @@
+ extern "C" void aurora_vita_set_half_colour(int enabled) { aurora::gx::g_vitaHalfColour = enabled != 0; }
+ extern "C" void aurora_vita_set_shader_test(int mode) { aurora::gx::g_vitaShaderTest = mode; }
+ extern "C" void aurora_vita_set_fast_texcoords(int enabled) { aurora::gx::g_vitaFastTexcoords = enabled; }
++extern "C" void aurora_vita_set_float_indirect(int enabled) { aurora::gx::g_vitaFloatIndirect = enabled; }
+ extern "C" void aurora_vita_set_fog(int mode) { aurora::gx::g_vitaFog = mode; }
+ #endif
