@@ -2644,3 +2644,18 @@ que ver con la caché de texturas de la 02.78.
 - Aurora exporta `aurora_vita_in_mem1`.
 
 Parches: `switchwaker-vita-stale-hit-partner.patch`, `mh3-aurora-vita-mem1-check.patch`.
+
+## 02.80 — Bucles fuera de rango del juego original (Gohma)
+
+La 02.79 volvió a crashear en la sala de Gohma, ahora en `daBtd_Execute`. Causa real de los dos
+cierres: el código original recorre arrays más allá de su tamaño (`m6028[2]` con índices 0–6 en
+`d_a_btd.cpp`). En GameCube eso leía los campos vecinos sin más; GCC (-O3) lo trata como
+comportamiento indefinido y quitó la condición de salida del bucle, que acababa recorriendo
+memoria ajena y usando punteros basura (emisor `0xa0000` en la 02.79; compañero de golpe
+`0xfffd0007` en la 02.78).
+
+- Todo el juego se compila con `-fno-aggressive-loop-optimizations`: GCC ya no recorta bucles
+  así y el comportamiento vuelve a ser el de GameCube. Es una solución general para cualquier
+  actor con el mismo patrón, no solo Gohma.
+- Se mantiene la validación de la 02.79 como red de seguridad.
+- Con PGO se añade `-fprofile-correction`: el cambio de opciones deja el perfil algo desalineado y GCC lo corrige en vez de fallar.

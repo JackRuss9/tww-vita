@@ -26,7 +26,7 @@ if(TWW_VITA_PGO STREQUAL "generate")
 elseif(TWW_VITA_PGO STREQUAL "use")
   # The training build has edge counters only: no value profile to use.
   add_compile_options("-fprofile-use=${TWW_VITA_PGO_DIR}" "-fprofile-prefix-path=${CMAKE_BINARY_DIR}"
-    -fprofile-partial-training -fno-profile-values -fno-vpt -Wno-missing-profile -Wno-coverage-mismatch)
+    -fprofile-partial-training -fno-profile-values -fno-vpt -Wno-missing-profile -Wno-coverage-mismatch -fprofile-correction)
 endif()
 if(NOT VITA)
   message(FATAL_ERROR "This target requires the VitaSDK toolchain")
@@ -61,7 +61,7 @@ target_include_directories(switchwaker_assets PUBLIC
   "${TWW_SWITCHWAKER_ASSETS}/include"
   "${TWW_AURORA_DIR}/include")
 
-set(TWW_VITA_GAME_VERSION 02.79)
+set(TWW_VITA_GAME_VERSION 02.80)
 set(sw_game "${TWW_SWITCHWAKER_DIR}/game")
 set(sw_native "${TWW_SWITCHWAKER_DIR}/native")
 set(aurora_os "${TWW_AURORA_DIR}/lib/dolphin/os")
@@ -94,7 +94,7 @@ target_compile_features(tww_game_headers INTERFACE c_std_11 cxx_std_20)
 target_compile_definitions(tww_game_headers INTERFACE
   TARGET_PC=1 TWW_VITA_BOOT=1 MTX_USE_PS=1 VERSION=2 NDEBUG=1)
 target_compile_options(tww_game_headers INTERFACE
-  -fsigned-char -fno-strict-aliasing -ffunction-sections -fdata-sections
+  -fsigned-char -fno-strict-aliasing -fno-aggressive-loop-optimizations -ffunction-sections -fdata-sections
   -ftrivial-auto-var-init=zero -fno-lifetime-dse -Wno-multichar
   $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions;-fno-rtti;-fcheck-new;-Wno-write-strings;-Wno-narrowing;-Wno-changes-meaning>
   "$<$<COMPILE_LANGUAGE:CXX>:SHELL:-include '${sw_native}/include/pc/cos_pc_config.h'>"
