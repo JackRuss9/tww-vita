@@ -7,11 +7,10 @@ Objetivos: buenos fps al 100 % de resolución, 16:9, sonido, jugable de principi
 
 ## En curso
 
-- **Fusionar dibujos que solo cambian de color (TEV/konst).** Censo 02.57/02.62: el filtro de
-  calor (~160 dibujos/fotograma), partículas (100–400) y el cielo (30–110) solo cambian los
-  registros de color TEV; en el mar, `xlu_bg` cambia solo el konst color (~130/fotograma) en la
-  Fortaleza Prohibida. Plan: tabla de colores por tramo de vértices en el uniform, el shader
-  elige el tramo por `gl_VertexID`. Opción de menú y contador en el log.
+- **Fusionar dibujos que solo cambian de color (TEV/konst)** — 02.63, por medir. Comprobar en
+  el log `vita-colour-merge joined=` frente a `colour_only_breaks=`, que no haya colores
+  equivocados en partículas, cielo, filtro de calor y niebla del mar, y la ganancia de fps.
+  Si funciona, siguiente paso: lo mismo con las matrices (`xlu_bg` del mar, ~136/fotograma).
 
 ## Rendimiento (por orden de impacto según el log de la 02.62)
 

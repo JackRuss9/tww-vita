@@ -1,0 +1,502 @@
+diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
+--- a/lib/gfx/common.cpp
++++ b/lib/gfx/common.cpp
+@@ -1440,6 +1440,7 @@
+   gx::g_gxState.renderViewport = renderViewport;
+   gx::g_gxState.renderScissor = renderScissor;
+   gx::g_gxState.stateDirty = true;
++  gx::g_vitaNonColorDirty = true;
+   push_command(CommandType::SetViewport, Command::Data{.setViewport = viewport});
+   push_command(CommandType::SetScissor, Command::Data{.setScissor = scissor});
+   ++g_stagingSplitCount;
+@@ -1870,6 +1871,8 @@
+   return {ByteBuffer{g_indices().data() + range.offset, range.size}, range};
+ }
+ 
++uint8_t* vita_uniform_bytes(uint32_t offset) noexcept { return g_uniforms().data() + offset; }
++
+ std::pair<ByteBuffer, Range> map_uniform(size_t length) {
+   const auto range = map(g_uniforms(), length, g_uniformAlignment);
+   return {ByteBuffer{g_uniforms().data() + range.offset, range.size}, range};
+diff --git a/lib/gfx/common.hpp b/lib/gfx/common.hpp
+--- a/lib/gfx/common.hpp
++++ b/lib/gfx/common.hpp
+@@ -431,6 +431,8 @@
+ std::pair<ByteBuffer, Range> map_verts(size_t length);
+ std::pair<ByteBuffer, Range> map_indices(size_t length);
+ std::pair<ByteBuffer, Range> map_uniform(size_t length);
++// 02.63 (Vita): the staged uniform bytes at `offset` of the current batch (pointer valid until the next map/push).
++uint8_t* vita_uniform_bytes(uint32_t offset) noexcept;
+ std::pair<ByteBuffer, Range> copy_uniform(Range source);
+ std::pair<ByteBuffer, Range> map_storage(size_t length);
+ 
+diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
+--- a/lib/gfx/pipeline_cache.cpp
++++ b/lib/gfx/pipeline_cache.cpp
+@@ -57,6 +57,17 @@
+   return it != g_pipelines.end() ? it->second.get() : nullptr;
+ }
+ 
++bool vita_pipeline_ready(PipelineRef ref, bool poke) noexcept {
++  const Pipeline* pipeline = find_pipeline_object(ref);
++  if (pipeline == nullptr || !pipeline->program)
++    return false;
++  if (pipeline->program->loaded())
++    return true;
++  if (poke)
++    gl::post([program = pipeline->program] { program->get(); });
++  return false;
++}
++
+ void initialize_pipeline_cache() {}
+ 
+ void shutdown_pipeline_cache() {
+diff --git a/lib/gfx/pipeline_cache.hpp b/lib/gfx/pipeline_cache.hpp
+--- a/lib/gfx/pipeline_cache.hpp
++++ b/lib/gfx/pipeline_cache.hpp
+@@ -52,4 +52,9 @@
+ // Any thread. The pipeline stays alive until shutdown_pipeline_cache().
+ const Pipeline* find_pipeline_object(PipelineRef ref) noexcept;
+ 
++// 02.63 (Vita): any thread. True when the pipeline's program is ready to draw; with `poke`,
++// a program still compiling is asked for again on the render thread (only drawing asks
++// otherwise, and a pipeline nobody draws with would never notice its program finished).
++bool vita_pipeline_ready(PipelineRef ref, bool poke) noexcept;
++
+ } // namespace aurora::gfx
+diff --git a/lib/gl/gl.hpp b/lib/gl/gl.hpp
+--- a/lib/gl/gl.hpp
++++ b/lib/gl/gl.hpp
+@@ -288,6 +288,8 @@
+   [[nodiscard]] uint64_t fragment_hash() const noexcept { return m_fragmentHash; }
+   [[nodiscard]] bool uses_discard() const noexcept { return m_usesDiscard; }
+   [[nodiscard]] bool replaces_depth() const noexcept { return m_replacesDepth; }
++  // 02.63 (Vita): any thread; true once get() has produced the program.
++  [[nodiscard]] bool loaded() const noexcept { return __atomic_load_n(&m_program, __ATOMIC_ACQUIRE) != 0; }
+ 
+ private:
+   ProgramDesc m_desc;
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -88,9 +88,12 @@
+   }
+   s_dirtyPending = 0;
+ }
+-#define VITA_STATE_DIRTY() do { g_gxState.stateDirty = true; vita_dirty_site(__LINE__); } while (0)
++#define VITA_STATE_DIRTY() do { g_gxState.stateDirty = true; g_vitaNonColorDirty = true; vita_dirty_site(__LINE__); } while (0)
++// 02.63: TEV colour / konst colour writes; a draw that only these dirtied can join the colour table.
++#define VITA_COLOR_DIRTY() do { g_gxState.stateDirty = true; vita_dirty_site(__LINE__); } while (0)
+ #else
+-#define VITA_STATE_DIRTY() (g_gxState.stateDirty = true)
++#define VITA_STATE_DIRTY() (g_gxState.stateDirty = true, g_vitaNonColorDirty = true)
++#define VITA_COLOR_DIRTY() (g_gxState.stateDirty = true)
+ #endif
+ static Module Log("aurora::gx::fifo");
+ 
+@@ -1414,7 +1417,7 @@
+           kc[1] = static_cast<float>(bp_get(value, 8, 12)) / 255.f; // G
+         }
+ 
+-        VITA_STATE_DIRTY();
++        VITA_COLOR_DIRTY();
+       }
+     } else {
+       // TEV color register (11-bit signed components)
+@@ -1449,7 +1452,7 @@
+           cr[1] = static_cast<float>(g) / 255.f;
+         }
+ 
+-        VITA_STATE_DIRTY();
++        VITA_COLOR_DIRTY();
+       }
+     }
+ 
+@@ -2503,13 +2506,21 @@
+   return state;
+ }
+ 
++#ifdef __vita__
++extern int g_vitaColourMerge;
++#endif
+ static bool admit_draw(GXPrimitive prim, GXVtxFmt fmt, u16 count, uint32_t vertexBytes, bool merged = false) {
+   const auto& indexTemplate = cached_index_template(prim, count);
+   gfx::StagingSizes demand{vertexBytes, 0, indexTemplate.indices.size() * sizeof(u16), 0};
+ 
+   if (merged) return gfx::staging_has_space(demand);
+   const auto& info = resolve_pipeline_state(prim, fmt).shaderInfo;
++#ifdef __vita__
++  // 02.63: the draw may be recorded with the larger colour-table variant.
++  demand[1] = gfx::staging_uniform_bytes(g_vitaColourMerge ? std::max<u32>(info.uniformSize, MaxUniformSize) : info.uniformSize);
++#else
+   demand[1] = gfx::staging_uniform_bytes(info.uniformSize);
++#endif
+ 
+   if (frame_interpolation_identity_needed() && frame_interpolation_replay_safe())
+     demand[1] *= 1 + MaxInterpolatedFrames;
+@@ -2593,6 +2604,118 @@
+ extern "C" void aurora_vita_set_merge_runs(int enabled) { aurora::gx::fifo::g_vitaMergeRuns = enabled; }
+ extern "C" void aurora_vita_set_fast_arrays(int enabled) { aurora::gx::fifo::g_vitaFastArrays = enabled; }
+ namespace aurora::gx::fifo {
++// 02.63 COLOUR TABLE: draws that differ from the previous one only in TEV colour or konst
++// colour registers (heat-haze filter, particles, sky, sea fog) merge into it. The draw's
++// pipeline is a variant whose uniform block ends with a table of up to VitaTrtSegments
++// colour sets and the vertex index where each set starts; joining a draw writes the next set.
++// A pipeline is switched to its variant once it has been split this way often enough, and
++// only after the variant's program is ready.
++int g_vitaColourMerge = 1;
++} // namespace aurora::gx::fifo
++extern "C" void aurora_vita_set_colour_merge(int enabled) { aurora::gx::fifo::g_vitaColourMerge = enabled; }
++namespace aurora::gx::fifo {
++struct ColourTableDraw {
++  const DrawData* draw = nullptr;
++  u32 uniformOffset = 0;
++  u32 tableOffset = 0;
++  u32 segments = 0;
++  std::bitset<MaxTevRegs> loads;
++  std::bitset<MaxKColors> kcolors;
++};
++static ColourTableDraw s_colourDraw;
++static bool s_drawColourOnly = false;
++static u32 s_colourJoined = 0, s_colourTableDraws = 0, s_colourFull = 0, s_colourOnlyBreaks = 0, s_colourWaiting = 0;
++
++static bool colour_table_join(GXPrimitive prim, u16 vtxCount) {
++  if (!g_vitaColourMerge || s_colourDraw.draw == nullptr || s_lastDrawRecordedInterpolation)
++    return false;
++  auto* lastDraw = gfx::get_last_draw_command<DrawData>();
++  if (lastDraw != s_colourDraw.draw || lastDraw->uniformRange.offset != s_colourDraw.uniformOffset)
++    return false;
++  if (prim == GX_LINES || prim == GX_LINESTRIP || prim == GX_POINTS || lastDraw->expandedPrimitive ||
++      lastDraw->instanceCount != 1 || lastDraw->preparedVertices || uint64_t(lastDraw->vtxCount) + vtxCount > 65536u)
++    return false;
++  if (s_colourDraw.segments >= VitaTrtSegments) {
++    ++s_colourFull;
++    return false;
++  }
++  u8* table = gfx::vita_uniform_bytes(s_colourDraw.uniformOffset + s_colourDraw.tableOffset);
++  const u32 seg = s_colourDraw.segments;
++  const float start = static_cast<float>(lastDraw->vtxCount);
++  std::memcpy(table + (seg - 1) * sizeof(float), &start, sizeof(float));
++  u8* regs = table + VitaTrtSegments * sizeof(float);
++  u32 reg = 0;
++  static_assert(sizeof(g_gxState.colorRegs[0]) == 16 && sizeof(g_gxState.kcolors[0]) == 16);
++  for (u32 i = 0; i < MaxTevRegs; ++i)
++    if (s_colourDraw.loads.test(i))
++      std::memcpy(regs + (reg++ * VitaTrtSegments + seg) * 16, &g_gxState.colorRegs[i], 16);
++  for (u32 i = 0; i < MaxKColors; ++i)
++    if (s_colourDraw.kcolors.test(i))
++      std::memcpy(regs + (reg++ * VitaTrtSegments + seg) * 16, &g_gxState.kcolors[i], 16);
++  ++s_colourDraw.segments;
++  ++s_colourJoined;
++  g_gxState.stateDirty = false;
++  return true;
++}
++
++struct ColourHeat {
++  HashType hash = 0;
++  u32 breaks = 0;
++  u32 pokeFrame = 0;
++  bool ineligible = false;
++  const CachedPipelineState* variant = nullptr;
++};
++static std::array<ColourHeat, 256> s_colourHeat{};
++
++// The pipeline to record this unmerged draw with: the colour-table variant of `base` once
++// `base` is often split by colour writes alone and the variant's program is ready.
++static const CachedPipelineState& colour_table_state(const CachedPipelineState& base, GXPrimitive prim,
++                                                     bool prepared, bool interpolation) {
++  if (!g_vitaColourMerge || prepared || interpolation || base.config == nullptr || prim == GX_LINES ||
++      prim == GX_LINESTRIP || prim == GX_POINTS)
++    return base;
++  auto& heat = s_colourHeat[(base.configHash ^ (base.configHash >> 17)) & 255];
++  if (heat.hash != base.configHash) {
++    if (!s_drawColourOnly)
++      return base;
++    heat = ColourHeat{.hash = base.configHash};
++  }
++  if (s_drawColourOnly && heat.breaks < 1000)
++    ++heat.breaks;
++  if (heat.breaks < 8 || heat.ineligible)
++    return base;
++  if (heat.variant == nullptr) {
++    static std::unordered_map<HashType, std::pair<PipelineConfig, CachedPipelineState>> variants;
++    auto [it, fresh] = variants.try_emplace(base.configHash);
++    if (fresh) {
++      auto& [config, state] = it->second;
++      config = *base.config;
++      config.shaderConfig.vitaTevRegTable = 1;
++      state.shaderInfo = build_shader_info(config.shaderConfig);
++      if (state.shaderInfo.vitaTrtOffset != 0) {
++        state.ref = gfx::pipeline_ref(config);
++        state.configHash = xxh3_hash(config, static_cast<HashType>(gfx::ShaderType::GX));
++        state.config = &config;
++        state.dstAlpha = config.dstAlpha;
++      }
++    }
++    if (it->second.second.shaderInfo.vitaTrtOffset == 0) {
++      heat.ineligible = true;
++      return base;
++    }
++    heat.variant = &it->second.second;
++  }
++  const u32 frame = gfx::current_frame();
++  const bool poke = frame - heat.pokeFrame >= 30;
++  if (poke)
++    heat.pokeFrame = frame;
++  if (!gfx::vita_pipeline_ready(heat.variant->ref, poke)) {
++    ++s_colourWaiting;
++    return base;
++  }
++  return *heat.variant;
++}
++
+ // Returns Stop when the run cannot be taken this way (the caller then does the single
+ // primitive as before); pos is only moved past what was merged.
+ static DrawStep handle_merged_run(u8 cmd, GXPrimitive prim, u16 firstCount, u32 vtxSize, DrawData* lastDraw,
+@@ -2687,6 +2810,11 @@
+ 
+ #ifdef __vita__
+   vita_dirty_draw(g_gxState.stateDirty);
++  s_drawColourOnly = g_gxState.stateDirty && !g_vitaNonColorDirty;
++  if (s_drawColourOnly) {
++    ++s_colourOnlyBreaks;
++    colour_table_join(prim, vtxCount);
++  }
+ #endif
+   DrawData* mergeTarget = nullptr;
+ 
+@@ -3514,6 +3642,12 @@
+     s_dirtyDraws[p] = s_dirtyCleanDraws[p] = 0;
+     for (unsigned i = 0; i < 64; ++i) s_dirtySite[p][i] = s_dirtyAlone[p][i] = 0;
+   }
++  char line[200];
++  std::snprintf(line, sizeof line, "vita-colour-merge mode=%d colour_only_breaks=%u joined=%u table_draws=%u full=%u waiting=%u",
++                g_vitaColourMerge, s_colourOnlyBreaks / frames, s_colourJoined / frames, s_colourTableDraws / frames,
++                s_colourFull / frames, s_colourWaiting / frames);
++  sink(line);
++  s_colourOnlyBreaks = s_colourJoined = s_colourTableDraws = s_colourFull = s_colourWaiting = 0;
+ }
+ extern "C" void aurora_vita_set_native_xlu(int enabled) { g_vitaNativeXlu.store(enabled != 0); }
+ #endif
+@@ -4099,7 +4233,13 @@
+ 
+   VPROF_ADD(13, vprof);
+   vprof = VPROF_NOW();
++#ifdef __vita__
++  const auto& baseState = resolve_pipeline_state(prim, fmt);
++  const auto& pipelineState = colour_table_state(baseState, prim, prepared != nullptr, interpolationIdentityActive);
++  s_drawColourOnly = false;
++#else
+   const auto& pipelineState = resolve_pipeline_state(prim, fmt);
++#endif
+   const auto& info = pipelineState.shaderInfo;
+   VPROF_ADD(14, vprof);
+   vprof = VPROF_NOW();
+@@ -4240,6 +4380,21 @@
+ #endif
+   });
+   g_gxState.stateDirty = false;
++#ifdef __vita__
++  if (&pipelineState != &baseState) {
++    s_colourDraw = ColourTableDraw{
++        .draw = gfx::get_last_draw_command<DrawData>(),
++        .uniformOffset = uniformRanges.current.offset,
++        .tableOffset = info.vitaTrtOffset,
++        .segments = 1,
++        .loads = info.loadsTevRegRgb | info.loadsTevRegAlpha,
++        .kcolors = info.sampledKColors,
++    };
++    ++s_colourTableDraws;
++  } else {
++    s_colourDraw.draw = nullptr;
++  }
++#endif
+   VPROF_ADD(18, vprof);
+ #ifdef __vita__
+   s_vprofUnmerged = true;
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -55,6 +55,7 @@
+ }
+ 
+ GXState g_gxState = make_default_gx_state();
++bool g_vitaNonColorDirty = true;
+ u32 g_textureStateGeneration = 1;
+ 
+ static u64 s_copyTextureStateRevision = 1;
+@@ -1135,6 +1136,7 @@
+ 
+   g_gxState.renderViewport = viewport;
+   g_gxState.stateDirty = true;
++  g_vitaNonColorDirty = true;
+   gfx::set_viewport(viewport);
+ }
+ 
+@@ -1292,6 +1294,7 @@
+   s_lastStaticSourceNoCopyRevision.fill(0);
+   prune_idle_texture_caches();
+   g_gxState.stateDirty = true;
++  g_vitaNonColorDirty = true;
+ }
+ 
+ void clear_copy_texture_cache() noexcept {
+diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -496,6 +496,8 @@
+ };
+ 
+ extern GXState g_gxState;
++// 02.63 (Vita): stateDirty was set by something other than a TEV colour / konst colour write.
++extern bool g_vitaNonColorDirty;
+ // 02.28 PREPARED MATERIALS: bumped by everything that can change what a draw's sampled
+ // textures resolve to (texture objects, TLUTs, texture BP registers, copies, invalidations).
+ // While it, the pipeline and the frame stay the same, a draw reuses the previous draw's
+@@ -609,7 +611,10 @@
+   // 02.44 (Vita): the alpha test of a blended draw that writes no depth becomes a zero
+   // output (src*0 + dst*1) instead of a discard: discard is very costly on PowerVR.
+   u8 vitaBlendTest : 1 = 0;
+-  u8 pad1 : 3 = 0;
++  // 02.63 (Vita): TEV colour / konst colour table. Draws that differ only in those registers
++  // merge into one; the vertex shader picks each vertex's colours from a per-segment table.
++  u8 vitaTevRegTable : 1 = 0;
++  u8 pad1 : 2 = 0;
+   u8 numTexGens = 0;
+   u32 zTexture = 0; // bias[0:23], format[24:25], op[26:27]; 0 disables shader depth output.
+   std::array<AttrConfig, MaxVtxAttr> attrs;
+@@ -805,6 +810,8 @@
+ };
+ 
+ // Output info from shader generation
++constexpr u32 VitaTrtSegments = 16; // 02.63: colour segments per merged draw
++
+ struct ShaderInfo {
+   std::bitset<MaxTexCoord> sampledTexCoords;
+   std::bitset<MaxTextures> sampledTextures;
+@@ -823,6 +830,10 @@
+   std::bitset<MaxIndTexMtxs> usedIndTexMtxs;
+   UniformMatrixLayout matrixLayout;
+   u32 uniformSize = 0;
++  // 02.63 (Vita): byte offset of the colour table in the uniform block (0 = none), and how
++  // many registers it holds (TEV registers loaded, then konst colours sampled).
++  u16 vitaTrtOffset = 0;
++  u8 vitaTrtRegs = 0;
+   bool usesFog : 1 = false;
+   bool lightingEnabled : 1 = false;
+   u8 lineMode : 2 = 0;
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -2114,6 +2114,51 @@
+     texBindings += fmt::format("\nuniform highp sampler2D tex{};", i);
+   }
+ 
++  if (info.vitaTrtOffset != 0 && !nativeVertices && config.lineMode == 0) {
++    // 02.63 (Vita): colour table. A merged draw holds up to VitaTrtSegments runs of vertices
++    // that had different TEV / konst colours; trt_end lists where each later run starts.
++    // The vertex picks its run's colours and passes them on (constant across a primitive).
++    constexpr u32 quads = VitaTrtSegments / 4;
++    uniBufAttrs += fmt::format("\n    vec4 trt_end[{}];", quads);
++    vtxXfrAttrs += "\n    vec4 trt_vv = vec4(float(vidx));"
++                   "\n    float trt_s = 0.0;";
++    for (u32 q = 0; q < quads; ++q)
++      vtxXfrAttrs += fmt::format("\n    trt_s += dot(step(ubuf.trt_end[{}], trt_vv), vec4(1.0));", q);
++    vtxXfrAttrs += "\n    int trt_i = int(trt_s);";
++    const auto loads = info.loadsTevRegRgb | info.loadsTevRegAlpha;
++    std::vector<std::pair<std::string, std::string>> swaps;
++    u32 reg = 0;
++    const auto add = [&](std::string from) {
++      const std::string name = fmt::format("trt{}", reg);
++      uniBufAttrs += fmt::format("\n    vec4 {}_tab[{}];", name, VitaTrtSegments);
++      varying("vec4", name);
++      vtxXfrAttrs += fmt::format("\n    out.{0} = ubuf.{0}_tab[trt_i];", name);
++      swaps.emplace_back(std::move(from), fmt::format("in.{}", name));
++      ++reg;
++    };
++    for (int i = 0; i < loads.size(); ++i)
++      if (loads.test(i))
++        add(i == 0 ? std::string("ubuf.tevprev") : fmt::format("ubuf.tevreg{}", i - 1));
++    for (int i = 0; i < info.sampledKColors.size(); ++i)
++      if (info.sampledKColors.test(i))
++        add(fmt::format("ubuf.kcolor{}", i));
++    CHECK(reg == info.vitaTrtRegs, "colour table register count mismatch");
++    const auto replace = [&](std::string& text) {
++      for (const auto& [from, to] : swaps)
++        for (size_t p = 0; (p = text.find(from, p)) != std::string::npos;) {
++          const size_t end = p + from.size();
++          if (end < text.size() && (std::isalnum(static_cast<unsigned char>(text[end])) || text[end] == '_')) {
++            p = end;
++            continue;
++          }
++          text.replace(p, from.size(), to);
++          p += to.size();
++        }
++    };
++    replace(fragmentFnPre);
++    replace(fragmentFn);
++  }
++
+   if(!nativeFloat) fragmentFn += "\n    prev = tev_overflow_vec4f(prev);";
+   if (g_vitaShaderTest == 1)
+     fragmentFn += "\n    prev = vec4(0.5, 0.5, 0.5, 1.0); // SHADER TEST 1";
+diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
+--- a/lib/gx/shader_info.cpp
++++ b/lib/gx/shader_info.cpp
+@@ -589,6 +589,18 @@
+ 
+   info.uniformSize += info.sampledTexCoords.count() * sizeof(Vec4<float>);
+   info.uniformSize += info.sampledTextures.count() * sizeof(Vec4<float>);
++  if (config.vitaTevRegTable && config.lineMode == 0) {
++    const u32 regs = static_cast<u32>((info.loadsTevRegRgb | info.loadsTevRegAlpha).count() + info.sampledKColors.count());
++    // GXM has ten varyings; texcoords may take two (fast UVs), plus colours and fog.
++    const u32 varyings = static_cast<u32>(info.sampledColorChannels.count() + 2 * info.sampledTexCoords.count()) + 1 + regs;
++    const u32 offset = (info.uniformSize + 15u) & ~15u;
++    const u32 size = offset + VitaTrtSegments * 4 + regs * VitaTrtSegments * sizeof(Vec4<float>);
++    if (regs > 0 && varyings <= 10 && gfx::align_uniform(size) <= MaxUniformSize) {
++      info.vitaTrtOffset = static_cast<u16>(offset);
++      info.vitaTrtRegs = static_cast<u8>(regs);
++      info.uniformSize = size;
++    }
++  }
+   info.uniformSize = gfx::align_uniform(info.uniformSize);
+ 
+   if (info.uniformSize > MaxUniformSize) {
+@@ -844,8 +856,29 @@
+     buf.append(texture_size_bias(tex));
+   }
+ 
++  if (info.vitaTrtOffset != 0) {
++    // 02.63: segment ends (vertex index where the next segment starts; unused = never),
++    // then per register its segment values; segment 0 is this draw's state.
++    if (buf.size() < info.vitaTrtOffset)
++      buf.append_zeroes(info.vitaTrtOffset - buf.size());
++    for (u32 i = 0; i < VitaTrtSegments; ++i)
++      buf.append(1.0e30f);
++    const auto loads = info.loadsTevRegRgb | info.loadsTevRegAlpha;
++    const auto table = [&](const auto& value) {
++      buf.append(value);
++      buf.append_zeroes((VitaTrtSegments - 1) * sizeof(Vec4<float>));
++    };
++    for (int i = 0; i < loads.size(); ++i)
++      if (loads.test(i))
++        table(g_gxState.colorRegs[i]);
++    for (int i = 0; i < info.sampledKColors.size(); ++i)
++      if (info.sampledKColors.test(i))
++        table(g_gxState.kcolors[i]);
++  }
++
+   if (!perspective || frame_interpolation_fps() == 0) {
+     g_gxState.stateDirty = false;
++    g_vitaNonColorDirty = false;
+     return {
+         .current = range,
+         .interpolated = {},
+@@ -867,6 +900,7 @@
+           .indexedMatrices = info.indexAttr.test(GX_VA_PNMTXIDX),
+       });
+   g_gxState.stateDirty = false;
++  g_vitaNonColorDirty = false;
+   return {
+       .current = range,
+       .interpolated = interpolatedRanges,
