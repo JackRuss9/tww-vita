@@ -1,0 +1,93 @@
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -737,6 +737,20 @@
+   return out;
+ }
+ 
++namespace lab {
++std::string variant_source(const std::string& cg, const std::string& name, bool& changed);
++}
++#ifdef TWW_GXM_RUNTIME_SHADERS
++// tww-vita 02.58: a vertex program that ends in "fatal internal error" is tried, one start
++// at a time, through simpler versions that the shader lab (vita-shader-lab-result) found the
++// compiler accepts at O1: no spot/distance attenuation, then only the first light, then no
++// lighting. O0 (the old retry) failed in the lab for every such program. Ordinary compile
++// errors (the compiler stays usable) go on to the next version in the same run. A program is
++// only skipped after all four fail, so an object (the Dragon Roost stairs, 198b18a44ca88107_v)
++// is drawn, at worst with simpler lighting, instead of staying invisible.
++constexpr const char* VertexFallbacks[] = {nullptr, "noattn-O1", "light1-O1", "nolight-O1"};
++constexpr int VertexAttempts = 4;
++#endif
+ void compile(Key key, const Prepared& p, const std::string& origin, Binary& candidate, size_t& size) {
+   const auto [hash, stage] = key;
+   const auto& cg = p.cg;
+@@ -808,12 +822,57 @@
+   // next start tries the other way once (O0, light loop unrolled); a second leaves "2" and
+   // the program is skipped from then on.
+   const int attempts = attempts_of(shaderId);
+-  if (attempts >= 2)
+-    AURORA_THROW(std::runtime_error("skipped: it broke the shader compiler twice (see failed.txt)"));
++  const bool safeVertex = stage == RuntimeShaderStage::Vertex;
++  if (attempts >= (safeVertex ? VertexAttempts : 2))
++    AURORA_THROW(std::runtime_error("skipped: every version broke the shader compiler (see failed.txt)"));
+   if (g_compilerBroken)
+     AURORA_THROW(std::runtime_error("deferred: the shader compiler is unavailable after a fatal error; compiled on the next start"));
+   compiling_mark(shaderId);
+-  const bool safeVertex = stage == RuntimeShaderStage::Vertex;
++  const auto fatal = [] { return std::strstr(compilerError, "fatal") != nullptr; };
++  if (safeVertex) {
++    const SceGxmProgram* compiledVertex = nullptr;
++    std::string versionSource;
++    int step = attempts;
++    for (; step < VertexAttempts && !compiledVertex; ++step) {
++      versionSource = rewrite_for_compiler(cg, false);
++      if (VertexFallbacks[step]) {
++        bool changed = false;
++        versionSource = lab::variant_source(versionSource, VertexFallbacks[step], changed);
++        if (!changed)
++          continue; // nothing to simplify that way (no lights): the next version
++        ShaderLog.report(LOG_WARNING, "vita-shader-fallback {} {}", shaderId, VertexFallbacks[step]);
++      }
++      source = &versionSource;
++      compiledVertex = run(VertexFallbacks[step] ? VertexFallbacks[step] : "O1 without fast math", SHARK_OPT_SAFE,
++                           SHARK_DISABLE);
++      if (!compiledVertex) {
++        if (fatal()) {
++          g_compilerBroken = true;
++          ShaderLog.report(LOG_ERROR, "vita-shader-compiler-broken by {}: the next start tries a simpler version",
++                           shaderId);
++          ++step;
++          break;
++        }
++        shark_clear_output();
++      }
++    }
++    compiling_mark("");
++    if (!compiledVertex) {
++      attempts_add(shaderId, std::max(step, attempts + 1) - attempts);
++      write_text(cgPath, cg);
++      write_text(base.string() + ".origin.json", p.metadata);
++      AURORA_THROW(std::runtime_error("Runtime GXM compile failed; Cg/origin saved for " + id(hash, stage)));
++    }
++    size = compiledSize;
++    candidate.reset(memalign(64, size));
++    if (!candidate)
++      AURORA_THROW(std::bad_alloc());
++    std::memcpy(candidate.get(), compiledVertex, size);
++    if (!valid_program(candidate.get(), size, stage))
++      AURORA_THROW(std::runtime_error("Runtime GXM compiler returned invalid GXP; Cg/origin saved for " + id(hash, stage)));
++    (void)binaryPath;
++    return;
++  }
+   const bool retry = attempts > 0;
+   std::string rewritten;
+   if (safeVertex) {
+@@ -823,7 +882,6 @@
+       ShaderLog.info("vita-shader-rewrite {} bytes={}->{} unrolled={}", shaderId, cg.size(), rewritten.size(), retry);
+     }
+   }
+-  const auto fatal = [] { return std::strstr(compilerError, "fatal") != nullptr; };
+   const SceGxmProgram* compiled = nullptr;
+   if (safeVertex)
+     compiled = retry ? run("O0 without fast math", SHARK_OPT_SLOW, SHARK_DISABLE)
