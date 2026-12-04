@@ -31,6 +31,8 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
      y reutilizarlo, en vez de procesar BP/XF por dibujo. Es lo que gasta el worker. Siguiente.
      02.72: medición `vita-tex-resolve` (por qué camino se resuelve cada textura). No hace falta
      la escena del fuego para medir esto: basta mar y Fortaleza.
+     02.74: ~140 resoluciones completas por fotograma en el mar (cada copia del EFB invalida la
+     caché). 02.75: STATIC TEXTURE REUSE activado por defecto. Por medir.
    - 3b. Partículas (JPA) con lotes nativos (MH3 "particle batching"). 02.72, primer paso:
      misma imagen con id de textura nuevo ya no rompe la fusión (MERGE SAME-TEXTURE DRAWS).
      Por medir: dibujos de partículas por fotograma y fps en el fuego. Siguiente si hace falta:
@@ -111,9 +113,11 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
   02.69 confirmó: sin partículas la GPU baja a ~37 ms. Son ~410 partículas aditivas con textura
   indirecta (distorsión). 02.70 (indirecto en float): 8–9 fps, GPU ~115 ms (~80 del fuego).
   02.71–02.72: 8–10 fps (resto de la escena ~21). El coste es por píxel (cada llama cambia de
-  imagen, no se pueden juntar). 02.73 vuelca el shader al log. 02.74: fuego a media
-  resolución (aceptado por el usuario, como la niebla), opción LOW-RES FIRE. Por probar: fps y
-  que Ganondorf siga tapando el fuego.
+  imagen, no se pueden juntar). 02.74: fuego a media resolución → 17–18 fps, pero cambia
+  bastante el aspecto y el fuego queda delante de Ganondorf (la oclusión por un solo plano no
+  funciona aquí). 02.75: opción LOW-RES FIRE desactivada por defecto. Aparcado: el usuario
+  prefiere soluciones generales primero y revisar zonas concretas al final. Si se retoma:
+  oclusión con una copia de profundidad a media resolución (z-texture) en el destino reducido.
 
 ## Por comprobar a lo largo del juego
 

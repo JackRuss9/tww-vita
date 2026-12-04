@@ -2561,3 +2561,22 @@ la niebla de la 02.46, en un destino a la mitad de ancho y alto del EFB y se sum
   `vita-fire-lowres particles= nearest= target=`.
 
 Parche: `switchwaker-vita-lowres-fire.patch`.
+
+## 02.75 — de vuelta a lo general: reutilizar texturas estáticas
+
+Log de la 02.74: el fuego a media resolución lleva la escena a 17–18 fps, pero se ve bastante
+distinto y queda por delante de Ganondorf. Por decisión del usuario se vuelve a las soluciones
+generales; LOW-RES FIRE queda como opción, desactivada por defecto.
+
+**Texturas.** `vita-tex-resolve` (02.72) muestra en el mar ~140 resoluciones completas de textura
+por fotograma frente a ~30 de memoria. Cada copia del EFB (~15 por fotograma) cambia la revisión
+de copias e invalida la caché de identidad, así que casi cada textura se vuelve a resolver por
+el camino caro. STATIC TEXTURE REUSE (02.02) evita justo eso para texturas que no son destino de
+ninguna copia; en 02.02 apenas actuaba, pero desde entonces las fusiones y la caché han cambiado.
+
+- STATIC TEXTURE REUSE pasa a estar activado por defecto (clave nueva `static_texture_reuse2`, para
+  que no se lea el valor guardado antiguo). Medir con `vita-tex-resolve full=` y
+  `vita-static-textures reused=`.
+- LOW-RES FIRE pasa a desactivado por defecto (clave nueva `lowres_fire2`).
+- El diagnóstico automático de caídas compara con la mejor de las últimas seis ventanas: la
+  bajada navegando de la 02.74 fue en dos pasos (23 → 17 → 12 fps) y no saltó.

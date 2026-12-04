@@ -98,7 +98,7 @@ volatile int g_asyncOffscreen = 1; // 02.53: offscreen switches (low-res mist) w
 volatile int g_bpFilter = 1; // 02.52: the game thread drops BP writes the worker would ignore
 volatile int g_nativeSkinned = 1; // 02.49: skeleton models registered for the native path as they load
 volatile int g_nativeXlu = 1;    // 02.48: blended parts of registered models use the native vertex path
-volatile int g_lowresFire = 1;  // 02.74: additive distortion particles at half resolution
+volatile int g_lowresFire = 0;  // 02.74: additive distortion particles at half resolution (02.75: off by default)
 volatile int g_lowresMist = 1;   // 02.46: mist at 1/4 resolution (pc_gpu_hooks.cpp)
 volatile int g_copyFilter = 0;   // 02.45: GX vertical copy filter on EFB copies
 volatile int g_blendTest = 1;    // 02.44: alpha test of blended draws as a zero output
@@ -125,7 +125,7 @@ volatile int g_gxBatch = 16;     // live: KB the game thread gathers before waki
 volatile int g_fastArrays = 1;   // live: vertex arrays deduplicated by a sampled hash
 volatile int g_roomArrays = 0;
 volatile int g_materialBindings = 0;
-volatile int g_staticTextureReuse = 0;
+volatile int g_staticTextureReuse = 1; // 02.02, on by default since 02.75
 volatile int g_asyncDepthPeek = 1;
 volatile int g_preparedMaterials;
 volatile int g_nativeRoom;
@@ -196,7 +196,7 @@ const Item kItems[] = {
     {"blend_test", "ALPHA TEST AS BLEND", &g_blendTest, kOnOff, 2, ON_OFF, 1},
     {"copy_filter", "EFB COPY FILTER", &g_copyFilter, kOnOff, 2, ON_OFF, 0},
     {"lowres_mist", "LOW-RES MIST", &g_lowresMist, kOnOff, 2, ON_OFF, 1},
-    {"lowres_fire", "LOW-RES FIRE", &g_lowresFire, kOnOff, 2, ON_OFF, 1},
+    {"lowres_fire2", "LOW-RES FIRE", &g_lowresFire, kOnOff, 2, ON_OFF, 0},
     {"native_xlu", "NATIVE TRANSLUCENT SHAPES", &g_nativeXlu, kOnOff, 2, ON_OFF, 1},
     {"native_skinned", "NATIVE SKINNED MODELS (NEXT AREA)", &g_nativeSkinned, kOnOff, 2, ON_OFF, 1},
     {"bp_filter", "SKIP REPEATED GX STATE", &g_bpFilter, kOnOff, 2, ON_OFF, 1},
@@ -228,7 +228,7 @@ const Item kItems[] = {
     {"fast_arrays", "FAST ARRAYS", &g_fastArrays, kOnOff, 2, ON_OFF, 1},
     {"room_arrays", "RESIDENT ROOM GEOMETRY", &g_roomArrays, kOnOff, 2, ON_OFF, 1, 0},
     {"material_bindings", "REUSE MATERIAL BINDINGS", &g_materialBindings, kOnOff, 2, ON_OFF, 1, 0},
-    {"static_texture_reuse", "STATIC TEXTURE REUSE", &g_staticTextureReuse, kOnOff, 2, ON_OFF, 0},
+    {"static_texture_reuse2", "STATIC TEXTURE REUSE", &g_staticTextureReuse, kOnOff, 2, ON_OFF, 1},
     {"async_depth_peek2", "ASYNC DEPTH READBACK", &g_asyncDepthPeek, kOnOff, 2, ON_OFF, 1},
     {"prepared_materials2", "PREPARED MATERIALS", &g_preparedMaterials, kOnOff, 2, ON_OFF, 1},
     {"native_room", "GXM DIRECT", &g_nativeRoom, kNativeGxm, 4, WINDFALL_GXM, 3, 0},  // 02.55: WORLD by default

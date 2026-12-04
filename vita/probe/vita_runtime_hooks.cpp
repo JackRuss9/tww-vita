@@ -607,7 +607,7 @@ extern "C" void* pc_mist_lowres_target(unsigned int* w, unsigned int* h)
 // 02.74 LOW-RES FIRE (JPAEmitterManager.cpp): additive distortion particles drawn at half the
 // EFB's width and height. Its own buffer: the mist may run in the same frame.
 extern "C" int tww_vita_fire_lowres;
-int tww_vita_fire_lowres = 2; // vita_menu.cpp LOW-RES FIRE (2 or 0)
+int tww_vita_fire_lowres = 0; // vita_menu.cpp LOW-RES FIRE (2 or 0; off by default since 02.75)
 extern "C" void* pc_fire_lowres_target(unsigned int* w, unsigned int* h)
 {
     const int div = tww_vita_fire_lowres;

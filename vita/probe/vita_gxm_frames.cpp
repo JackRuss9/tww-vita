@@ -538,8 +538,17 @@ extern "C" void pc_frame_end()
         static unsigned diag_previous = 0, diag_sudden_done = 0;
         // 02.73: also a sudden drop (under 15 fps and to under two thirds of the previous window,
         // as sailing from ~23 to ~13 fps with nothing new on screen); at most three such runs.
-        const bool sudden = diag_previous >= 150 && submitted < 150 && submitted * 3 < diag_previous * 2 &&
+        // 02.75: against the best of the last six windows, so a drop in two steps (23 -> 17 -> 12 fps
+        // sailing) counts too.
+        static unsigned diag_recent[6];
+        unsigned best_recent = 0;
+        for (unsigned v : diag_recent)
+            best_recent = v > best_recent ? v : best_recent;
+        const bool sudden = best_recent >= 150 && submitted < 150 && submitted * 3 < best_recent * 2 &&
                             diag_sudden_done < 3;
+        for (int i = 5; i > 0; --i)
+            diag_recent[i] = diag_recent[i - 1];
+        diag_recent[0] = submitted;
         diag_previous = submitted;
         if (diag_step < 0 && !tww_vita_gpu_profile && (submitted < 80 || sudden)) {
             if (sudden && submitted >= 80)
