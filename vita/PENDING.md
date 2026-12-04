@@ -111,9 +111,9 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
   02.69 confirmó: sin partículas la GPU baja a ~37 ms. Son ~410 partículas aditivas con textura
   indirecta (distorsión). 02.70 (indirecto en float): 8–9 fps, GPU ~115 ms (~80 del fuego).
   02.71–02.72: 8–10 fps (resto de la escena ~21). El coste es por píxel (cada llama cambia de
-  imagen, no se pueden juntar). 02.73 vuelca el shader al log. Opciones: recortar coste por
-  píxel según el shader; o dibujar solo esas llamas a media resolución (cambia el aspecto: a
-  decidir con el usuario, que prefiere los gráficos originales).
+  imagen, no se pueden juntar). 02.73 vuelca el shader al log. 02.74: fuego a media
+  resolución (aceptado por el usuario, como la niebla), opción LOW-RES FIRE. Por probar: fps y
+  que Ganondorf siga tapando el fuego.
 
 ## Por comprobar a lo largo del juego
 

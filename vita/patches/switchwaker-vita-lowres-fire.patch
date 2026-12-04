@@ -1,0 +1,169 @@
+diff --git a/game/src/JSystem/JParticle/JPAEmitterManager.cpp b/game/src/JSystem/JParticle/JPAEmitterManager.cpp
+--- a/game/src/JSystem/JParticle/JPAEmitterManager.cpp
++++ b/game/src/JSystem/JParticle/JPAEmitterManager.cpp
+@@ -15,6 +15,154 @@
+ #include "pc/game_hooks.h"
+ #include "pc/pc_controls.h"
+ #endif
++#if defined(__vita__)
++#include "JSystem/JParticle/JPABaseShape.h"
++#include "dolphin/gx/GX.h"
++#include <math.h>
++
++// 02.74 LOW-RES FIRE: additive particles with an indirect (distortion) texture -- the fire behind
++// Ganondorf in the story the King of Red Lions tells: ~410 large overlapping quads a frame, ~80 ms
++// of GPU at full resolution -- are drawn into a target half the EFB's width and height and added
++// to the scene. Additive blending is order-independent, so drawn over black and composited with
++// ONE/ONE the sum is the same, blurred by the upscale only. Occlusion: the composite is a quad at
++// the depth of the nearest such particle, tested against the scene's depth, so what stands in
++// front of all of them (Ganondorf) still hides them. Only when there are many of them in one group.
++extern "C" int tww_vita_fire_lowres;                                  // vita_menu.cpp LOW-RES FIRE
++extern "C" void* pc_fire_lowres_target(unsigned int* w, unsigned int* h); // vita_runtime_hooks.cpp
++
++static bool vitaFireEmitter(JPABaseEmitter* emtr) {
++    JPADataBlockLinkInfo* info = emtr->getEmitterDataBlockInfoPtr();
++    if (info == NULL || info->getExTexShape() == NULL || info->getBaseShape() == NULL)
++        return false;
++    JPABaseShape* bsp = info->getBaseShape();
++    return bsp->getBlendMode1() == GX_BM_BLEND && bsp->getDstBlendFactor1() == GX_BL_ONE &&
++           (bsp->getSrcBlendFactor1() == GX_BL_SRCALPHA || bsp->getSrcBlendFactor1() == GX_BL_ONE);
++}
++
++static void vitaFireNearest(JSUList<JPABaseParticle>* list, MtxP cam, f32& nearest) {
++    for (JSULink<JPABaseParticle>* link = list->getFirst(); link != NULL; link = link->getNext()) {
++        JGeometry::TVec3<f32> p;
++        link->getObject()->getGlobalPosition(p);
++        const f32 d = -(cam[2][0] * p.x + cam[2][1] * p.y + cam[2][2] * p.z + cam[2][3]);
++        if (d > 1.0f && d < nearest)
++            nearest = d;
++    }
++}
++
++static void vitaFireComposite(void* buf, u32 w, u32 h, f32 depth) {
++    f32 proj[7];
++    GXGetProjectionv(proj);
++    if (proj[0] != 0.0f || proj[1] == 0.0f || proj[3] == 0.0f)
++        return; // not a perspective projection
++    // The quad covering the viewport at view depth `depth` (x = d(ndc + P02)/P00).
++    const f32 d = depth * 0.98f;
++    const f32 x0 = d * (-1.0f + proj[2]) / proj[1], x1 = d * (1.0f + proj[2]) / proj[1];
++    const f32 y0 = d * (-1.0f + proj[4]) / proj[3], y1 = d * (1.0f + proj[4]) / proj[3];
++    GXTexObj texObj;
++    GXInitTexObj(&texObj, buf, w, h, GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_FALSE);
++    GXInitTexObjLOD(&texObj, GX_LINEAR, GX_LINEAR, 0.0f, 0.0f, 0.0f, GX_FALSE, GX_FALSE, GX_ANISO_1);
++    GXLoadTexObj(&texObj, GX_TEXMAP0);
++    GXSetNumChans(0);
++    GXSetNumTexGens(1);
++    GXSetTexCoordGen(GX_TEXCOORD0, GX_TG_MTX2x4, GX_TG_TEX0, GX_IDENTITY);
++    GXSetNumTevStages(1);
++    GXSetNumIndStages(0);
++    GXSetTevDirect(GX_TEVSTAGE0);
++    GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
++    GXSetTevColorIn(GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_TEXC);
++    GXSetTevColorOp(GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
++    GXSetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_TEXA);
++    GXSetTevAlphaOp(GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
++    GXSetBlendMode(GX_BM_BLEND, GX_BL_ONE, GX_BL_ONE, GX_LO_SET);
++    GXSetColorUpdate(GX_TRUE);
++    GXSetAlphaUpdate(GX_FALSE);
++    GXSetAlphaCompare(GX_ALWAYS, 0, GX_AOP_OR, GX_ALWAYS, 0);
++    GXSetZMode(GX_TRUE, GX_LEQUAL, GX_FALSE);
++    GXSetFog(GX_FOG_NONE, 0.0f, 1.0f, 0.1f, 1.0f, (GXColor){0, 0, 0, 0});
++    GXSetCullMode(GX_CULL_NONE);
++    Mtx identity = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
++    GXLoadPosMtxImm(identity, GX_PNMTX1);
++    GXSetCurrentMtx(GX_PNMTX1);
++    GXClearVtxDesc();
++    GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
++    GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
++    GXSetVtxAttrFmt(GX_VTXFMT1, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
++    GXSetVtxAttrFmt(GX_VTXFMT1, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
++    GXBegin(GX_QUADS, GX_VTXFMT1, 4);
++    GXPosition3f32(x0, y1, -d);
++    GXTexCoord2f32(0.0f, 0.0f);
++    GXPosition3f32(x1, y1, -d);
++    GXTexCoord2f32(1.0f, 0.0f);
++    GXPosition3f32(x1, y0, -d);
++    GXTexCoord2f32(1.0f, 1.0f);
++    GXPosition3f32(x0, y0, -d);
++    GXTexCoord2f32(0.0f, 1.0f);
++    GXEnd();
++    GXSetCurrentMtx(GX_PNMTX0);
++}
++
++// True when the group was drawn here (its fire at low resolution, the rest as before).
++static bool vitaDrawGroupLowresFire(JSUList<JPABaseEmitter>& group, JPADrawInfo* drawInfo) {
++    if (!tww_vita_fire_lowres)
++        return false;
++    MtxP cam = drawInfo->getCameraMtxPtr();
++    int particles = 0;
++    f32 nearest = 1.0e30f;
++    for (JSULink<JPABaseEmitter>* link = group.getFirst(); link != NULL; link = link->getNext()) {
++        JPABaseEmitter* emtr = link->getObject();
++        if (!emtr->isDraw() || !vitaFireEmitter(emtr))
++            continue;
++        particles += emtr->getParticleNumber();
++        vitaFireNearest(emtr->getParticleList(), cam, nearest);
++        vitaFireNearest(emtr->getChildParticleList(), cam, nearest);
++    }
++    if (particles < 64 || nearest >= 1.0e29f)
++        return false;
++    f32 viewport[6];
++    GXGetViewportv(viewport);
++    if (viewport[0] != 0.0f || viewport[1] != 0.0f)
++        return false;
++    unsigned int w = 0, h = 0;
++    void* buf = pc_fire_lowres_target(&w, &h);
++    if (buf == NULL)
++        return false;
++    u32 scLeft, scTop, scWidth, scHeight;
++    GXGetScissor(&scLeft, &scTop, &scWidth, &scHeight);
++
++    // The other emitters first, in their order.
++    for (JSULink<JPABaseEmitter>* link = group.getFirst(); link != NULL; link = link->getNext()) {
++        JPABaseEmitter* emtr = link->getObject();
++        if (emtr->isDraw() && !vitaFireEmitter(emtr)) {
++            emtr->calcgReRDirection();
++            emtr->draw(cam);
++        }
++    }
++    // The fire over black in the half-size target; no depth to test (composite does it).
++    GXCreateFrameBuffer(w, h);
++    GXSetViewport(0.0f, 0.0f, (f32)w, (f32)h, viewport[4], viewport[5]);
++    GXSetScissor(0, 0, w, h);
++    for (JSULink<JPABaseEmitter>* link = group.getFirst(); link != NULL; link = link->getNext()) {
++        JPABaseEmitter* emtr = link->getObject();
++        if (emtr->isDraw() && vitaFireEmitter(emtr)) {
++            emtr->calcgReRDirection();
++            emtr->draw(cam);
++        }
++    }
++    GXSetTexCopySrc(0, 0, w, h);
++    GXSetTexCopyDst(w, h, GX_TF_RGBA8, GX_FALSE);
++    GXCopyTex(buf, GX_FALSE);
++    GXRestoreFrameBuffer();
++    GXSetViewport(viewport[0], viewport[1], viewport[2], viewport[3], viewport[4], viewport[5]);
++    GXSetScissor(scLeft, scTop, scWidth, scHeight);
++    vitaFireComposite(buf, w, h, nearest);
++    static int logged;
++    if (logged < 4) {
++        ++logged;
++        OSReport("vita-fire-lowres particles=%d nearest=%.1f target=%ux%u\n", particles, (double)nearest, w, h);
++    }
++    return true;
++}
++#endif
+ 
+ /* 8025EE44-8025F0E4       .text __ct__17JPAEmitterManagerFP18JPAResourceManagerUlUlUlP7JKRHeap */
+ JPAEmitterManager::JPAEmitterManager(JPAResourceManager* resMgr, u32 ptclNum, u32 emtrNum, u32 fieldNum, JKRHeap* heap) {
+@@ -113,6 +261,10 @@
+     JUT_ASSERT(0xde, groupID < 16);
+     JPABaseEmitter::emtrInfo.mFovy = drawInfo->getFovy();
+     JPABaseEmitter::emtrInfo.mAspect = drawInfo->getAspect();
++#if defined(__vita__)
++    if (vitaDrawGroupLowresFire(mEmtrGroup[groupID], drawInfo))
++        return;
++#endif
+     for (JSULink<JPABaseEmitter>* link = mEmtrGroup[groupID].getFirst(); link != NULL; link = link->getNext()) {
+         JPABaseEmitter *emtr = link->getObject();
+ #if TARGET_PC

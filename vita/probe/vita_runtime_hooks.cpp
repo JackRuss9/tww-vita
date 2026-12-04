@@ -604,6 +604,25 @@ extern "C" void* pc_mist_lowres_target(unsigned int* w, unsigned int* h)
     return buffer;
 }
 
+// 02.74 LOW-RES FIRE (JPAEmitterManager.cpp): additive distortion particles drawn at half the
+// EFB's width and height. Its own buffer: the mist may run in the same frame.
+extern "C" int tww_vita_fire_lowres;
+int tww_vita_fire_lowres = 2; // vita_menu.cpp LOW-RES FIRE (2 or 0)
+extern "C" void* pc_fire_lowres_target(unsigned int* w, unsigned int* h)
+{
+    const int div = tww_vita_fire_lowres;
+    if (div < 2)
+        return nullptr;
+    const unsigned efbW = aurora_vita_efb_width(), efbH = aurora_vita_efb_height() * 480u / 528u;
+    const unsigned tw = ((efbW + div - 1) / div + 3u) & ~3u, th = ((efbH + div - 1) / div + 3u) & ~3u;
+    if (tw < 16 || th < 16 || tw > 512 || th > 512)
+        return nullptr;
+    alignas(64) static unsigned char buffer[512 * 512 * 4];
+    *w = tw;
+    *h = th;
+    return buffer;
+}
+
 // GXM keeps EFB copies on the GPU. The photo identification pass sees an empty shutter region.
 void pc_efb_peek_request(u16, u16, u16, u16, void (*done)()) { if (done) done(); }
 u32 pc_efb_peek_argb(u16, u16) { return 0xffffffff; }
