@@ -19,13 +19,22 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
    12–30 ms por fotograma, en los núcleos auxiliares (comparten el 2 con el hilo de render;
    el 3 llega al 100 % mientras compila shaders). Audio nativo: pendiente de decidir; ganancia
    indirecta.
-3. **(Más adelante, el gran paso)** Dibujar los modelos J3D sin pasar por la emulación del GX
-   (como "GX replacement" de MH3): actores, partículas, HUD, agua. Muchas versiones. Es lo que
-   ataca el worker, el límite principal.
+3. **Dibujo nativo (el gran paso, siguiente bloque de trabajo).** Dibujar sin pasar por la
+   emulación del GX, como "GX replacement" de MH3. Ataca el worker, el límite principal (~48 ms
+   de CPU por fotograma en el mar). Ya hay una parte nativa (salas, parte de los modelos):
+   `vita-dl-coverage` muestra ~la mitad de las formas de actores aún por GX. Por fases, midiendo
+   el worker en cada una:
+   - 3a. Cobertura de modelos J3D: por qué cada forma/material cae a GX (`shape_gx`, `mat_gx`)
+     y llevarlos al camino nativo (prepared shapes / native material).
+   - 3b. Partículas (JPA) con lotes nativos (MH3 "particle batching").
+   - 3c. 2D/HUD (J2D) nativo (MH3 "HUD and text"): ~200–300 dibujos por fotograma.
+   - 3d. Superficie del mar y efectos de agua.
+   Sin tocar resolución ni densidad de hierba: los gráficos originales se mantienen.
 4. **GPU del bosque de Isla Initia** (02.65, medido con GPU PROFILE AUTO): quitar los dibujos
    con transparencia ahorra ~38 ms, los "pequeños" ~38, los actores ~33 y los de alpha test ~24
-   (de ~87 ms con la medición activa). Es el follaje y la hierba. Próximo: probar GRASS más bajo
-   y estudiar el alpha test (discard) del follaje.
+   (de ~87 ms con la medición activa). Es el follaje y la hierba. Sin bajar GRASS ni resolución
+   (decisión del usuario): estudiar el alpha test (discard) del follaje y el coste por píxel de
+   sus shaders.
 5. **(Más adelante)** Simulación a paso variable (MH3 "variable step"): lógica desacoplada de
    los 30 Hz. Arreglaría de raíz desfases como el del barril.
 
@@ -83,8 +92,10 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
 ## Fallos vistos por revisar
 
 - **Espuma blanca del mar "rayada" con negro** (02.65, detalle visual). Por revisar más adelante.
-- **02.63→02.66:** caída a ~2 fps navegando por la fusión por colores; corregido en la 02.66,
-  confirmar en el siguiente log que no vuelve (`vita-gxm-wait-ms staging=` debe estar cerca de 0).
+- **Historia de Ganondorf con fuego (Mascarón Rojo, Isla Taura): ~2,5 fps durante ~3 min.**
+  GPU ~300 ms por fotograma con ~420 partículas y ~320 dibujos 2D transparentes. No era la
+  fusión por colores (la 02.66 da lo mismo). 02.67 diagnostica sola la escena (GPU PROFILE AUTO
+  automático): falta el log de una pasada para saber qué grupo es y atacarlo.
 
 ## Por comprobar a lo largo del juego
 

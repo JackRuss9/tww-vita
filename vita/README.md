@@ -2413,3 +2413,17 @@ GPU del bosque de Isla Initia (GPU PROFILE AUTO): lo caro son los dibujos con tr
 alpha test (follaje, hierba) y los actores; el cielo, partículas y 2D cuestan poco.
 
 Parche: `mh3-aurora-vita-colour-cooling.patch`.
+
+## 02.67 — diagnóstico automático de escenas lentas
+
+La caída a ~2,5 fps de los logs 02.65/02.66 no era navegando ni venía de la fusión por colores:
+es la historia de Ganondorf con el fuego de fondo que cuenta el Mascarón Rojo en Isla Taura
+(~3 minutos). Allí la GPU tarda ~300 ms por fotograma (`vita-worker-wall begin_frame` y
+`vita-gxm-wait-ms staging` ≈ 300): ~420 dibujos de partículas y ~320 de 2D por fotograma, todos
+con transparencia.
+
+- Si una ventana de 10 s va por debajo de 8 fps, el juego activa solo GPU PROFILE AUTO (cada
+  10 s deja de dibujar un grupo y mide la GPU) y lo apaga al volver a más de 12 fps. Así una sola
+  pasada por la escena deja en el log qué grupo cuesta.
+- En el log: `vita-slow-scene-diag start/end`, `vita-gpu-profile window=…` y
+  `vita-gpu-frame-ms total=… skip=…`.

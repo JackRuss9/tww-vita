@@ -227,6 +227,7 @@ extern "C" void aurora_vita_fixed_world_tev_stats(uint32_t* stats);
 extern "C" void aurora_vita_log_waits(unsigned frames);
 extern "C" void aurora_vita_log_gpu_scenes();
 extern "C" void aurora_vita_set_gpu_profile_skip(int skip);
+extern "C" void aurora_vita_set_gpu_timing(int enabled);
 extern "C" const char* aurora_vita_gpu_profile_skip_name(int skip);
 extern "C" int aurora_vita_gpu_profile_skip();
 extern "C" int aurora_vita_gpu_profile_skip_count();
@@ -526,6 +527,25 @@ extern "C" void pc_frame_end()
             previous_copies = copies;
         }
         aurora_vita_log_waits(submitted);
+        // 02.67 SLOW-SCENE DIAGNOSIS: a 10 s window under 8 fps (the Ganondorf fire story ran at
+        // ~2.5 fps for 3 minutes) turns GPU PROFILE AUTO on by itself, so one pass through the scene
+        // logs the GPU time of each painter group; it turns off again above 12 fps.
+        {
+            static bool auto_profile;
+            if (!auto_profile && !tww_vita_gpu_profile && submitted < 80) {
+                auto_profile = true;
+                probe_log(boot_log, "vita-slow-scene-diag start fps_x10=%u\n", submitted);
+                tww_vita_gpu_profile = 1;
+                aurora_vita_set_gpu_profile_skip(0);
+                aurora_vita_set_gpu_timing(1);
+            } else if (auto_profile && submitted >= 120) {
+                auto_profile = false;
+                probe_log(boot_log, "vita-slow-scene-diag end fps_x10=%u\n", submitted);
+                tww_vita_gpu_profile = 0;
+                aurora_vita_set_gpu_profile_skip(0);
+                aurora_vita_set_gpu_timing(0);
+            }
+        }
         // 02.43 GPU PROFILE: name the skip of the window just measured, then move to the next.
         const int profile_skip = aurora_vita_gpu_profile_skip();
         if (tww_vita_gpu_profile)
