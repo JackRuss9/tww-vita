@@ -623,6 +623,31 @@ extern "C" void* pc_fire_lowres_target(unsigned int* w, unsigned int* h)
     return buffer;
 }
 
+// 02.86 LOW-RES SKY (m_Do_graphic.cpp, switchwaker-vita-lowres-sky.patch): the sky lists drawn
+// at half the EFB's width and height. Its own buffer.
+extern "C" int tww_vita_sky_lowres;
+int tww_vita_sky_lowres = 2; // vita_menu.cpp LOW-RES SKY (2 or 0)
+extern "C" void* tww_vita_sky_lowres_target(unsigned int* w, unsigned int* h)
+{
+    const int div = tww_vita_sky_lowres;
+    if (div < 2)
+        return nullptr;
+    const unsigned efbW = aurora_vita_efb_width(), efbH = aurora_vita_efb_height() * 480u / 528u;
+    const unsigned tw = ((efbW + div - 1) / div + 3u) & ~3u, th = ((efbH + div - 1) / div + 3u) & ~3u;
+    if (tw < 16 || th < 16 || tw > 512 || th > 512)
+        return nullptr;
+    alignas(64) static unsigned char buffer[512 * 512 * 4];
+    static unsigned lastW, lastH;
+    if (tw != lastW || th != lastH) {
+        lastW = tw;
+        lastH = th;
+        std::fprintf(stderr, "vita-sky-lowres target=%ux%u efb=%ux%u\n", tw, th, efbW, efbH);
+    }
+    *w = tw;
+    *h = th;
+    return buffer;
+}
+
 // GXM keeps EFB copies on the GPU. The photo identification pass sees an empty shutter region.
 void pc_efb_peek_request(u16, u16, u16, u16, void (*done)()) { if (done) done(); }
 u32 pc_efb_peek_argb(u16, u16) { return 0xffffffff; }

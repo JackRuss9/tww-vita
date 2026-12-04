@@ -197,3 +197,10 @@ material-uniform-blocks.md, gx-replacement.md, fixed-shading-models.md).
    shaders generados de TEV costaban 46–175 ciclos por fragmento frente a ~10 los fijos. Es la
    vía para el mar abierto, limitado por GPU.
 5. Después: tramos concretos (Gohma, fuego de Ganondorf, mar).
+
+## Medición GPU en mar abierto (02.85)
+
+- Total ~79 ms por fotograma; cielo ~40 ms; actores ~16 ms; el resto poco. 02.86: cielo a media
+  resolución. Si el cielo se ve mal, alternativa: shaders fijos para nubes y cúpula.
+- Con las partículas de lluvia/salpicaduras (~850) vuelven `no_table` altos: en esas ventanas la
+  variante de tabla se enfría o no se usa (pendiente de mirar).

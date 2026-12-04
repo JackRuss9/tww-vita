@@ -44,6 +44,7 @@ extern "C" int tww_vita_cpu_profile; // vita_runtime_hooks.cpp, f_pc_manager.cpp
 extern "C" int tww_vita_native_skinned; // vita_runtime_hooks.cpp (02.49)
 extern "C" int tww_vita_gpu_profile; // vita_runtime_hooks.cpp: painter phase markers (02.43)
 extern int tww_vita_mist_lowres; // vita_runtime_hooks.cpp: LOW-RES MIST divisor (02.46)
+extern "C" int tww_vita_sky_lowres; // vita_runtime_hooks.cpp LOW-RES SKY (02.86)
 extern "C" void aurora_vita_set_merge_runs(int enabled);
 extern "C" void aurora_vita_set_colour_merge(int enabled); // mh3-aurora-vita-colour-merge.patch
 extern "C" void aurora_vita_set_tex_id_merge(int enabled); // mh3-aurora-vita-tex-id-merge.patch
@@ -102,6 +103,7 @@ volatile int g_bpFilter = 1; // 02.52: the game thread drops BP writes the worke
 volatile int g_nativeSkinned = 1; // 02.49: skeleton models registered for the native path as they load
 volatile int g_nativeXlu = 1;    // 02.48: blended parts of registered models use the native vertex path
 volatile int g_lowresFire = 0;  // 02.74: additive distortion particles at half resolution (02.75: off by default)
+volatile int g_lowresSky = 1;    // 02.86: sky lists at half resolution (m_Do_graphic.cpp)
 volatile int g_lowresMist = 1;   // 02.46: mist at 1/4 resolution (pc_gpu_hooks.cpp)
 volatile int g_copyFilter = 0;   // 02.45: GX vertical copy filter on EFB copies
 volatile int g_blendTest = 1;    // 02.44: alpha test of blended draws as a zero output
@@ -201,6 +203,7 @@ const Item kItems[] = {
     {"blend_test", "ALPHA TEST AS BLEND", &g_blendTest, kOnOff, 2, ON_OFF, 1},
     {"copy_filter", "EFB COPY FILTER", &g_copyFilter, kOnOff, 2, ON_OFF, 0},
     {"lowres_mist", "LOW-RES MIST", &g_lowresMist, kOnOff, 2, ON_OFF, 1},
+    {"lowres_sky", "LOW-RES SKY", &g_lowresSky, kOnOff, 2, ON_OFF, 1},
     {"lowres_fire2", "LOW-RES FIRE", &g_lowresFire, kOnOff, 2, ON_OFF, 0},
     {"native_xlu", "NATIVE TRANSLUCENT SHAPES", &g_nativeXlu, kOnOff, 2, ON_OFF, 1},
     {"native_skinned", "NATIVE SKINNED MODELS (NEXT AREA)", &g_nativeSkinned, kOnOff, 2, ON_OFF, 1},
@@ -291,6 +294,8 @@ void step(const Item& it, int dir)
         aurora_vita_set_copy_filter(g_copyFilter);
     if (it.value == &g_lowresMist)
         tww_vita_mist_lowres = g_lowresMist ? 4 : 0;
+    if (it.value == &g_lowresSky)
+        tww_vita_sky_lowres = g_lowresSky ? 2 : 0;
     if (it.value == &g_lowresFire)
         tww_vita_fire_lowres = g_lowresFire ? 2 : 0;
     if (it.value == &g_nativeXlu)
@@ -565,6 +570,8 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_set_blend_test(g_blendTest);
     aurora_vita_set_copy_filter(g_copyFilter);
     tww_vita_mist_lowres = g_lowresMist ? 4 : 0;
+    tww_vita_sky_lowres = g_lowresSky ? 2 : 0;
+    pc::writef(2, "vita-settings-0286 lowres_sky=%d\n", int(g_lowresSky));
     tww_vita_fire_lowres = g_lowresFire ? 2 : 0;
     pc::writef(2, "vita-settings-0274 lowres_fire=%d\n", int(g_lowresFire));
     pc::writef(2, "vita-settings-0246 blend_test=%d copy_filter=%d lowres_mist=%d\n", int(g_blendTest), int(g_copyFilter), int(g_lowresMist));
