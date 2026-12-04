@@ -1,0 +1,45 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -3739,11 +3739,12 @@
+   std::snprintf(line, sizeof line, "vita-plain-prepared-shapes draws=%u", s_plainPreparedDraws.exchange(0) / frames);
+   sink(line);
+   {
+-    unsigned tr[8];
++    unsigned tr[12];
+     aurora_vita_tex_resolve_counts(tr);
+-    std::snprintf(line, sizeof line, "vita-tex-resolve memo=%u identity=%u static_key=%u full=%u native_memo=%u tex_id_only=%u merge=%d full_native=%u full_generated=%u native_stores=%u digests=%u",
++    std::snprintf(line, sizeof line, "vita-tex-resolve memo=%u identity=%u static_key=%u full=%u native_memo=%u tex_id_only=%u merge=%d full_native=%u full_generated=%u native_stores=%u digests=%u full_copy=%u full_palette=%u full_nocache=%u full_static=%u",
+                   tr[0] / frames, tr[1] / frames, tr[2] / frames, tr[3] / frames, tr[4] / frames, s_texIdOnlyLoads / frames, g_vitaTexIdMerge,
+-                  tr[5] / frames, tr[6] / frames, tr[7] / frames, aurora::gx::vita_take_texture_digests() / frames);
++                  tr[5] / frames, tr[6] / frames, tr[7] / frames, aurora::gx::vita_take_texture_digests() / frames,
++                  tr[8] / frames, tr[9] / frames, tr[10] / frames, tr[11] / frames);
+     sink(line);
+     s_texIdOnlyLoads = 0;
+   }
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -1500,9 +1500,9 @@
+ 
+ // 02.72: how each sampled texture of an unmerged draw was resolved (per-slot memo, identity
+ // cache, static source key, full resolve), for the native-materials work (PENDING.md 3a').
+-unsigned g_vitaTexResolve[8]; // 5: full resolves of native-format textures, 6: of generated ones, 7: native memo stores (02.81)
++unsigned g_vitaTexResolve[12]; // 8-11 (02.83): full resolves that are EFB copies / palette without identity / not cacheable / static // 5: full resolves of native-format textures, 6: of generated ones, 7: native memo stores (02.81)
+ extern "C" void aurora_vita_tex_resolve_counts(unsigned* out) {
+-  for (int i = 0; i < 8; ++i) {
++  for (int i = 0; i < 12; ++i) {
+     out[i] = g_vitaTexResolve[i];
+     g_vitaTexResolve[i] = 0;
+   }
+@@ -1643,6 +1643,10 @@
+     if (obj.format() & AURORA_NATIVE_TEXTURE_FORMAT_BIT) ++g_vitaTexResolve[5];
+     if (obj.format() & AURORA_GENERATED_TEXTURE_FORMAT_BIT) ++g_vitaTexResolve[6];
+ #endif
++    if (copyRef != nullptr) ++g_vitaTexResolve[8];
++    else if (is_palette_format(obj.format()) && !canUsePaletteIdentity) ++g_vitaTexResolve[9];
++    else if (!canCacheUpload || obj.no_cache() || obj.data == nullptr) ++g_vitaTexResolve[10];
++    else ++g_vitaTexResolve[11];
+ 
+     if (sameResolvedTexture) {
+       if (copyRef == nullptr) {

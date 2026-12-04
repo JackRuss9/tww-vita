@@ -160,3 +160,14 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
   peor caso general ahora mismo: fase 3d.
 - Orden acordado con el usuario: primero optimización general (3a', 3b, 3c, 3d), después
   tramos concretos (jefe Gohma, fuego de Ganondorf, etc.).
+
+## Tras el log de la 02.82 (mar)
+
+- 02.82 confirmado: `digests` ~175 -> ~1 por fotograma; texturas ~4,8 -> ~3,2 ms.
+- Mar abierto: ~840 dibujados de partículas por fotograma (quads de 4 vértices). Se rompen por
+  color TEV (lo une la tabla de color) y por textura (animación por partícula; ~370 por
+  fotograma). 02.83 sube los tramos a 32. Siguiente: unir partículas con texturas distintas
+  (varias texturas por dibujado combinado, elegidas por tramo).
+- Uniforms: el bloque empieza con `vtxStart`, distinto en cada dibujado; para reutilizarlos hay
+  que sacar ese valor del bloque (desplazamiento del flujo de vértices en GXM).
+- Bind groups (~2,8 ms): pendiente.

@@ -1,0 +1,62 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -2687,15 +2687,27 @@
+ static u32 s_colourCooled = 0;
+ static u32 s_colourJoined = 0, s_colourTableDraws = 0, s_colourFull = 0, s_colourOnlyBreaks = 0, s_colourWaiting = 0;
+ 
++// 02.83: why a colour-only break did not join (per report): the previous draw was not a table
++// draw (its pipeline has no table variant yet, is cooled or waits for its program), the previous
++// draw command is another one, or the primitive/draw kind cannot take a segment.
++static u32 s_colourNoTable = 0, s_colourNotLast = 0, s_colourKind = 0;
+ static bool colour_table_join(GXPrimitive prim, u16 vtxCount) {
+-  if (!g_vitaColourMerge || s_colourDraw.draw == nullptr || s_lastDrawRecordedInterpolation)
++  if (!g_vitaColourMerge || s_lastDrawRecordedInterpolation)
+     return false;
++  if (s_colourDraw.draw == nullptr) {
++    ++s_colourNoTable;
++    return false;
++  }
+   auto* lastDraw = gfx::get_last_draw_command<DrawData>();
+-  if (lastDraw != s_colourDraw.draw || lastDraw->uniformRange.offset != s_colourDraw.uniformOffset)
++  if (lastDraw != s_colourDraw.draw || lastDraw->uniformRange.offset != s_colourDraw.uniformOffset) {
++    ++s_colourNotLast;
+     return false;
++  }
+   if (prim == GX_LINES || prim == GX_LINESTRIP || prim == GX_POINTS || lastDraw->expandedPrimitive ||
+-      lastDraw->instanceCount != 1 || lastDraw->preparedVertices || uint64_t(lastDraw->vtxCount) + vtxCount > 65536u)
++      lastDraw->instanceCount != 1 || lastDraw->preparedVertices || uint64_t(lastDraw->vtxCount) + vtxCount > 65536u) {
++    ++s_colourKind;
+     return false;
++  }
+   if (s_colourDraw.segments >= VitaTrtSegments) {
+     ++s_colourFull;
+     return false;
+@@ -3717,11 +3729,13 @@
+     for (unsigned i = 0; i < 64; ++i) s_dirtySite[p][i] = s_dirtyAlone[p][i] = 0;
+   }
+   char line[200];
+-  std::snprintf(line, sizeof line, "vita-colour-merge mode=%d colour_only_breaks=%u joined=%u table_draws=%u full=%u waiting=%u cooled=%u",
++  std::snprintf(line, sizeof line, "vita-colour-merge mode=%d colour_only_breaks=%u joined=%u table_draws=%u full=%u waiting=%u cooled=%u no_table=%u not_last=%u kind=%u segments=%u",
+                 g_vitaColourMerge, s_colourOnlyBreaks / frames, s_colourJoined / frames, s_colourTableDraws / frames,
+-                s_colourFull / frames, s_colourWaiting / frames, s_colourCooled);
++                s_colourFull / frames, s_colourWaiting / frames, s_colourCooled, s_colourNoTable / frames,
++                s_colourNotLast / frames, s_colourKind / frames, VitaTrtSegments);
+   sink(line);
+   s_colourOnlyBreaks = s_colourJoined = s_colourTableDraws = s_colourFull = s_colourWaiting = s_colourCooled = 0;
++  s_colourNoTable = s_colourNotLast = s_colourKind = 0;
+   std::snprintf(line, sizeof line, "vita-plain-prepared-shapes draws=%u", s_plainPreparedDraws.exchange(0) / frames);
+   sink(line);
+   {
+diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -810,7 +810,7 @@
+ };
+ 
+ // Output info from shader generation
+-constexpr u32 VitaTrtSegments = 16; // 02.63: colour segments per merged draw
++constexpr u32 VitaTrtSegments = 32; // 02.63: colour segments per merged draw (02.83: 16 -> 32; at sea 22 merged draws a frame filled up)
+ 
+ struct ShaderInfo {
+   std::bitset<MaxTexCoord> sampledTexCoords;
