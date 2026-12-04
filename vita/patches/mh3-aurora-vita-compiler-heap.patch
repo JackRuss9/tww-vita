@@ -1,0 +1,58 @@
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -19,6 +19,9 @@
+ #include <filesystem>
+ #include <fstream>
+ #include <malloc.h>
++#ifdef __vita__
++extern "C" unsigned int _newlib_heap_size_user; // vita_game_entry.cpp
++#endif
+ #include <map>
+ #include <memory>
+ #include <stdexcept>
+@@ -335,8 +338,22 @@
+ // out of memory (02.24, on the newlib heap, compiled 23 vertex programs, up to 46 s each).
+ // What does not fit in the block now comes from the newlib heap, up to a cap that leaves the
+ // game its share, with a small header so it can be told apart and counted.
+-constexpr size_t kOverflowCap = 40u << 20;
++// 02.59: the 40 MB cap was itself the "fatal internal error": every vertex program that broke
++// the compiler stopped at exactly 40959 KB (198b18a44ca88107_v, fb7365d605a79ad0_v), while
++// the 96 MB game heap still had ~60 MB free. The cap now follows the heap: what is free at
++// the start of each compile less 12 MB for the game, between 40 and 64 MB.
++size_t kOverflowCap = 40u << 20;
+ size_t g_overflowBytes = 0, g_overflowPeak = 0;
++void update_overflow_cap() {
++  const struct mallinfo mi = mallinfo();
++  const size_t limit = _newlib_heap_size_user;
++  const size_t used = size_t(mi.uordblks);
++  const size_t room = limit > used ? limit - used : 0;
++  const size_t margin = 12u << 20;
++  size_t cap = room > margin ? room - margin : 0;
++  cap = std::clamp(cap, size_t(40u << 20), size_t(64u << 20));
++  kOverflowCap = cap;
++}
+ void* compiler_malloc(size_t size) {
+   if (g_compilerSpace)
+     if (void* p = sceClibMspaceMalloc(g_compilerSpace, size))
+@@ -784,6 +801,9 @@
+     compiledSize = static_cast<uint32_t>(source->size());
+     const auto begin = std::chrono::steady_clock::now();
+     compilerError[0] = '\0';
++#ifdef __vita__
++    update_overflow_cap();
++#endif
+     g_overflowPeak = g_overflowBytes;
+     const auto* result = shark_compile_shader_extended(source->c_str(), &compiledSize, shaderType, optimization,
+                                                        fastMath, SHARK_DISABLE, SHARK_ENABLE);
+@@ -795,8 +815,8 @@
+     ShaderLog.info("Compiler returned {} {} ok={} bytes={} elapsed_ms={} t_ms={}", shaderId, options,
+                    result != nullptr, compiledSize, elapsed, sceKernelGetSystemTimeWide() / 1000);
+ #else
+-    ShaderLog.info("Compiler returned {} {} ok={} bytes={} elapsed_ms={} heap_overflow_peak_kb={}", shaderId, options,
+-                   result != nullptr, compiledSize, elapsed, g_overflowPeak / 1024);
++    ShaderLog.info("Compiler returned {} {} ok={} bytes={} elapsed_ms={} heap_overflow_peak_kb={} cap_kb={}", shaderId,
++                   options, result != nullptr, compiledSize, elapsed, g_overflowPeak / 1024, kOverflowCap / 1024);
+ #endif
+     return result;
+   };
