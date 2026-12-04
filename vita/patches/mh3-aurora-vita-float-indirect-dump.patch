@@ -1,0 +1,21 @@
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -2610,6 +2610,17 @@
+ )""",
+                                           uniformBlock, texBindings, fragmentVaryings, FragmentHelpers,
+                                           fragmentMain);
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  // 02.73: the first float-indirect programs (fire of the Ganondorf story) go to the log whole,
++  // to see what each of their pixels still costs.
++  if (floatInd) {
++    static int dumped = 0;
++    if (dumped < 2) {
++      ++dumped;
++      Log.warn("vita-float-indirect-source {}:\n{}", dumped, fragmentSource);
++    }
++  }
++#endif
+ 
+   gl::ProgramDesc desc{
+       .label = fmt::format("{} Shader {:x}", nativeVertices?"Native material":"GX",hash),

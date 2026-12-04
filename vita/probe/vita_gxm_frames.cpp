@@ -535,7 +535,15 @@ extern "C" void pc_frame_end()
         // stops early only after three fast windows in a row.
         static const int kDiagOrder[] = {0, 5, 7, 9, 0, 6, 1, 2, 3, 4, 8, 10, 11};
         static int diag_step = -1, diag_fast = 0;
-        if (diag_step < 0 && !tww_vita_gpu_profile && submitted < 80) {
+        static unsigned diag_previous = 0, diag_sudden_done = 0;
+        // 02.73: also a sudden drop (under 15 fps and to under two thirds of the previous window,
+        // as sailing from ~23 to ~13 fps with nothing new on screen); at most three such runs.
+        const bool sudden = diag_previous >= 150 && submitted < 150 && submitted * 3 < diag_previous * 2 &&
+                            diag_sudden_done < 3;
+        diag_previous = submitted;
+        if (diag_step < 0 && !tww_vita_gpu_profile && (submitted < 80 || sudden)) {
+            if (sudden && submitted >= 80)
+                ++diag_sudden_done;
             diag_step = 0;
             diag_fast = 0;
             probe_log(boot_log, "vita-slow-scene-diag start fps_x10=%u\n", submitted);

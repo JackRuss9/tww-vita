@@ -82,6 +82,10 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
 - **2D/HUD.** ~200 dibujos, cada uno cambia textura+matriz+color; descartado fusionarlos.
 - Peleas (varios Bobokins): CPU del worker (02.56).
 
+- **Navegando, bajada brusca de ~23 a ~12 fps sin cambio visible** (02.72). Es GPU (espera
+  ~30–37 ms), mismos dibujos/escenas/píxeles; no es el audio. 02.73 dispara solo el diagnóstico
+  de GPU en caídas bruscas: falta ese log.
+
 ## Cinemáticas y sincronía
 
 - 02.62: las cinemáticas de demo (JStudio) avanzan en tiempo real. Confirmado: secuestro de
@@ -106,8 +110,10 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
   ~450–500 ms de GPU (no son fondo, actores ni el 2D). Sospechosas: las partículas del fuego.
   02.69 confirmó: sin partículas la GPU baja a ~37 ms. Son ~410 partículas aditivas con textura
   indirecta (distorsión). 02.70 (indirecto en float): 8–9 fps, GPU ~115 ms (~80 del fuego).
-  02.71 añade media precisión a esos programas: por medir. Si no basta, siguiente idea:
-  agrupar las ~410 partículas en menos dibujos (3b) y revisar el coste por píxel.
+  02.71–02.72: 8–10 fps (resto de la escena ~21). El coste es por píxel (cada llama cambia de
+  imagen, no se pueden juntar). 02.73 vuelca el shader al log. Opciones: recortar coste por
+  píxel según el shader; o dibujar solo esas llamas a media resolución (cambia el aspecto: a
+  decidir con el usuario, que prefiere los gráficos originales).
 
 ## Por comprobar a lo largo del juego
 
