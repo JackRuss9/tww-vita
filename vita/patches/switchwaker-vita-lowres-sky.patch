@@ -1,7 +1,7 @@
 diff --git a/game/src/m_Do/m_Do_graphic.cpp b/game/src/m_Do/m_Do_graphic.cpp
 --- a/game/src/m_Do/m_Do_graphic.cpp
 +++ b/game/src/m_Do/m_Do_graphic.cpp
-@@ -1633,6 +1633,99 @@
+@@ -1633,6 +1633,108 @@
      GXLoadLightObjImm(&lightObj, GX_LIGHT0);
  }
  
@@ -40,8 +40,9 @@ diff --git a/game/src/m_Do/m_Do_graphic.cpp b/game/src/m_Do/m_Do_graphic.cpp
 +    GXSetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_TEXA);
 +    GXSetTevAlphaOp(GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
 +    GXSetBlendMode(GX_BM_NONE, GX_BL_ONE, GX_BL_ZERO, GX_LO_SET);
++    // 02.87: colour only; the EFB's alpha and depth come from the full-resolution depth pass.
 +    GXSetColorUpdate(GX_TRUE);
-+    GXSetAlphaUpdate(GX_TRUE);
++    GXSetAlphaUpdate(GX_FALSE);
 +    GXSetAlphaCompare(GX_ALWAYS, 0, GX_AOP_OR, GX_ALWAYS, 0);
 +    GXSetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
 +    GXSetFog(GX_FOG_NONE, 0.0f, 1.0f, 0.1f, 1.0f, g_clearColor);
@@ -94,6 +95,14 @@ diff --git a/game/src/m_Do/m_Do_graphic.cpp b/game/src/m_Do/m_Do_graphic.cpp
 +    GXSetScissor(scLeft, scTop, scWidth, scHeight);
 +    vitaSkyComposite(buf, w, h);
 +    GXSetProjection(view->mProjMtx, GX_PERSPECTIVE);
++    // 02.87: the opaque sky (the dome) again at full resolution with colour writes off, so the
++    // EFB's depth and alpha are what the original left: the sun's lens flare is shown from a
++    // depth peek of the EFB (02.86 showed it as yellow diagonal bands through objects), and the
++    // real shadows read the EFB alpha (02.86 drew them darker, flickering).
++    GXSetColorUpdate(GX_FALSE);
++    GXSetAlphaUpdate(GX_TRUE);
++    dComIfGd_drawOpaListSky();
++    GXSetColorUpdate(GX_TRUE);
 +    return true;
 +}
 +#endif
@@ -101,7 +110,7 @@ diff --git a/game/src/m_Do/m_Do_graphic.cpp b/game/src/m_Do/m_Do_graphic.cpp
  /* 8000AF2C-8000BC38       .text mDoGph_Painter__Fv */
  bool mDoGph_Painter() {
  #if defined(TWW_VITA_BOOT)
-@@ -1737,8 +1830,13 @@
+@@ -1737,8 +1839,13 @@
              j3dSys.setViewMtx(camera->view.mViewMtx);
              dKy_setLight();
              PC_GPU_GROUP("sky");

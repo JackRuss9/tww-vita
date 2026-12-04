@@ -2774,3 +2774,17 @@ translúcidos apenas cambian. El cielo (cúpula, nubes, sol) se lleva ~40 ms de 
 - En el log: `vita-settings-0286` y `vita-sky-lowres target=...`.
 
 Parche: `switchwaker-vita-lowres-sky.patch`.
+
+## 02.87 — Cielo a media resolución: profundidad y alfa como el original
+
+Log de la 02.86: en mar abierto la espera a la GPU bajó de 20–30 ms a 2–3 ms por fotograma
+(11–13 fps -> 15–17 fps). Pero con LOW-RES SKY aparecían bandas diagonales amarillas (el
+destello del sol, que el juego decide mirando la profundidad del EFB) y las sombras reales se
+veían más oscuras y parpadeaban (leen el alfa del EFB): el EFB ya no recibía la profundidad ni el
+alfa del cielo, solo el color.
+
+- La composición escribe solo color.
+- Después se vuelve a dibujar la lista opaca del cielo (la cúpula) a resolución completa con la
+  escritura de color desactivada: la profundidad y el alfa quedan como en el original.
+
+El parche `switchwaker-vita-lowres-sky.patch` incluye ya este cambio.
