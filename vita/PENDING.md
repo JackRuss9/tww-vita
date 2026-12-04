@@ -134,3 +134,17 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
 - Que todos los shaders grandes compilan (compilador con bloque propio desde la 02.61).
 - Memoria libre (`vita-heap free_kb`) en zonas grandes: Fortaleza, Dragon Roost, Forest Haven.
 - Jugabilidad completa: mazmorras, minijuegos, guardado/carga.
+
+## Abierto tras el log de la 02.80 (Gohma + mar)
+
+- **Gohma, golpe del dragón a ~5 fps**: el worker espera ~141 ms por fotograma a la GPU
+  (`staging`). En pantalla: ~313 partículas mezcladas por fotograma (polvo) y, por el
+  desenfoque, la ruta de profundidad de campo (copia de profundidad Z16 + composición a pantalla
+  completa). Falta medir cuál de las dos pesa; candidato: no hacer la copia de profundidad cuando
+  solo hay desenfoque (comprobar que visualmente no cambia nada).
+- **Mar, caída de ~21 a ~12 fps**: CPU con núcleos ociosos (35–44 %); el juego espera al worker
+  (`pre` ~25 ms) y el worker al inicio de fotograma; el cielo pasa de 12 a 23 dibujados y de 1 a
+  10 ms de pintor. Con lluvia o tormenta, ~390 partículas por fotograma. Sigue en la lista de
+  "caída de la GPU en el mar".
+- **3a'**: caché de texturas nativas sin aciertos (`native_memo=0`); revisar con los contadores
+  de la 02.81.

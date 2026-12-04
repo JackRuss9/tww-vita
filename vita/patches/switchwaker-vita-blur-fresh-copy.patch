@@ -1,0 +1,26 @@
+diff --git a/game/src/m_Do/m_Do_graphic.cpp b/game/src/m_Do/m_Do_graphic.cpp
+--- a/game/src/m_Do/m_Do_graphic.cpp
++++ b/game/src/m_Do/m_Do_graphic.cpp
+@@ -865,7 +865,22 @@
+ }
+ 
+ /* 80009914-80009BBC       .text motionBlure__FP10view_class */
++#if defined(__vita__)
++extern "C" void aurora_vita_keep_copies();
++#endif
+ void motionBlure(view_class* view) {
++#if defined(__vita__)
++    // 02.81: the frame copy this blends is skipped while nothing samples it, so on the first
++    // blur frame it can be several frames old (a second image flickering over the scene). Keep
++    // the copies coming while the blur is on, and skip the blend on its first frame.
++    static bool s_vitaBlurLastFrame = false;
++    const bool vitaBlurFirst = mDoGph_gInf_c::isBlure() && !s_vitaBlurLastFrame;
++    s_vitaBlurLastFrame = mDoGph_gInf_c::isBlure();
++    if (mDoGph_gInf_c::isBlure() || mDoGph_gInf_c::isMonotone())
++        aurora_vita_keep_copies();
++    if (vitaBlurFirst)
++        return;
++#endif
+     if (mDoGph_gInf_c::isBlure()) {
+         GXLoadTexObj(mDoGph_gInf_c::getFrameBufferTexObj(), GX_TEXMAP0);
+         GXColor color;

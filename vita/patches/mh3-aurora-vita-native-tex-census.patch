@@ -1,0 +1,52 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -3725,10 +3725,11 @@
+   std::snprintf(line, sizeof line, "vita-plain-prepared-shapes draws=%u", s_plainPreparedDraws.exchange(0) / frames);
+   sink(line);
+   {
+-    unsigned tr[5];
++    unsigned tr[8];
+     aurora_vita_tex_resolve_counts(tr);
+-    std::snprintf(line, sizeof line, "vita-tex-resolve memo=%u identity=%u static_key=%u full=%u native_memo=%u tex_id_only=%u merge=%d",
+-                  tr[0] / frames, tr[1] / frames, tr[2] / frames, tr[3] / frames, tr[4] / frames, s_texIdOnlyLoads / frames, g_vitaTexIdMerge);
++    std::snprintf(line, sizeof line, "vita-tex-resolve memo=%u identity=%u static_key=%u full=%u native_memo=%u tex_id_only=%u merge=%d full_native=%u full_generated=%u native_stores=%u",
++                  tr[0] / frames, tr[1] / frames, tr[2] / frames, tr[3] / frames, tr[4] / frames, s_texIdOnlyLoads / frames, g_vitaTexIdMerge,
++                  tr[5] / frames, tr[6] / frames, tr[7] / frames);
+     sink(line);
+     s_texIdOnlyLoads = 0;
+   }
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -1498,9 +1498,9 @@
+ 
+ // 02.72: how each sampled texture of an unmerged draw was resolved (per-slot memo, identity
+ // cache, static source key, full resolve), for the native-materials work (PENDING.md 3a').
+-unsigned g_vitaTexResolve[5];
++unsigned g_vitaTexResolve[8]; // 5: full resolves of native-format textures, 6: of generated ones, 7: native memo stores (02.81)
+ extern "C" void aurora_vita_tex_resolve_counts(unsigned* out) {
+-  for (int i = 0; i < 5; ++i) {
++  for (int i = 0; i < 8; ++i) {
+     out[i] = g_vitaTexResolve[i];
+     g_vitaTexResolve[i] = 0;
+   }
+@@ -1637,6 +1637,10 @@
+ 
+     GXState::CopyTextureRef* copyRef = find_copy_texture_for_texobj(obj);
+     ++g_vitaTexResolve[3];
++#ifdef TWW_GXM_RUNTIME_SHADERS
++    if (obj.format() & AURORA_NATIVE_TEXTURE_FORMAT_BIT) ++g_vitaTexResolve[5];
++    if (obj.format() & AURORA_GENERATED_TEXTURE_FORMAT_BIT) ++g_vitaTexResolve[6];
++#endif
+ 
+     if (sameResolvedTexture) {
+       if (copyRef == nullptr) {
+@@ -1694,6 +1698,7 @@
+       memo.valid = true;
+       memo.identity = vitaNativeKey;
+       memo.binding = textureBind;
++      ++g_vitaTexResolve[7];
+     }
+ #endif
+ 

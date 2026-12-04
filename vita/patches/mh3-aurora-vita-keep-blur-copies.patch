@@ -1,0 +1,32 @@
+diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
+--- a/lib/dolphin/gx/GXFrameBuffer.cpp
++++ b/lib/dolphin/gx/GXFrameBuffer.cpp
+@@ -1,3 +1,4 @@
++#include <chrono>
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ #include <atomic>
+ #include <aurora/vita_host_alloc.hpp>
+@@ -581,6 +582,15 @@
+ // old; once sampled, it is copied every frame again. Only copies that clear nothing and
+ // whose destination has no pending CPU read are skipped.
+ std::atomic<bool> g_skipUnusedCopies{true};
++// tww-vita 02.81: while the game blends the previous frame over the new one (motion blur,
++// monotone), the copies it reads must not be skipped: an 8-frame-old copy blended in showed as
++// a second, different image flickering over the scene (Gohma hits, teleport pots). The game
++// calls aurora_vita_keep_copies() every frame it needs them; skipping resumes 1 s later.
++static std::atomic<int64_t> g_vitaKeepCopiesUntilUs{0};
++static int64_t vita_now_us() {
++  return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
++}
++extern "C" void aurora_vita_keep_copies() { g_vitaKeepCopiesUntilUs.store(vita_now_us() + 1000000, std::memory_order_relaxed); }
+ namespace {
+ struct CopyStat {
+   u32 w = 0, h = 0, fmt = 0, performed = 0, skipped = 0, clears = 0, sampled = 0;
+@@ -710,6 +720,7 @@
+     const bool periodic = handle.lastProducedFrame != 0 && handle.lastProducedFrame + 1 >= currentFrame &&
+                           handle.revision >= 8;
+     const bool skip = g_skipUnusedCopies.load(std::memory_order_relaxed) && periodic && !sampledRecently &&
++                      vita_now_us() >= g_vitaKeepCopiesUntilUs.load(std::memory_order_relaxed) &&
+                       !clears && !scaledSizeChanged && (currentFrame & 7) != 0 &&
+                       !aurora::gfx::efb_ram::has_pending(dest);
+     note_copy(dest, logicalDstWidth, logicalDstHeight, texCopyFmt, skip, clears, sampledRecently);
