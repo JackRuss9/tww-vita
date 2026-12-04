@@ -33,6 +33,8 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
      la escena del fuego para medir esto: basta mar y Fortaleza.
      02.74: ~140 resoluciones completas por fotograma en el mar (cada copia del EFB invalida la
      caché). 02.75: STATIC TEXTURE REUSE activado por defecto. Por medir.
+     02.76: censo `vita-list-repeat`. Prueba acordada: Cueva del Dragón, CPU PROFILE activado.
+     El usuario prefiere no repetir la Fortaleza Prohibida: medir en la zona por la que va.
    - 3b. Partículas (JPA) con lotes nativos (MH3 "particle batching"). 02.72, primer paso:
      misma imagen con id de textura nuevo ya no rompe la fusión (MERGE SAME-TEXTURE DRAWS).
      Por medir: dibujos de partículas por fotograma y fps en el fuego. Siguiente si hace falta:

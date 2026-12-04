@@ -238,6 +238,7 @@ extern "C" unsigned aurora_vita_fifo_capacity();
 extern "C" unsigned aurora_vita_fifo_forced();
 extern "C" unsigned int _newlib_heap_size_user;
 extern "C" void tww_vita_prof_report(int fd, unsigned int frames, void (*log)(int, const char *, ...));
+extern "C" void aurora_vita_list_frame_end();
 extern "C" void aurora_vita_gx_list_report(unsigned frames, void (*sink)(const char*));
 extern "C" void tww_vita_threads_report(int fd, unsigned int frames, void (*log)(int, const char *, ...));
 
@@ -246,6 +247,7 @@ extern "C" void aurora_vita_shader_seed_stats(uint32_t* stats);
 
 extern "C" void pc_frame_end()
 {
+    aurora_vita_list_frame_end(); // 02.76 list repetition census: a new frame
     g_framesEnded.fetch_add(1);
     start_watchdog();
     pc_tev_survey_location();
