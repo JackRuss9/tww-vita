@@ -2788,3 +2788,14 @@ alfa del cielo, solo el color.
   escritura de color desactivada: la profundidad y el alfa quedan como en el original.
 
 El parche `switchwaker-vita-lowres-sky.patch` incluye ya este cambio.
+
+## 02.88 — Cielo a media resolución: la proyección correcta
+
+Con la 02.87 se veían cuñas amarillas a los lados de la pantalla en el mar (la mitad inferior de
+la cúpula del cielo, porque el mar no se dibujaba ahí). Tras la composición se restauraba
+`view->mProjMtx`, la proyección 4:3 del juego, en vez de la que estaba en uso con el ajuste
+16:9: el pase de profundidad de la cúpula y el resto de la escena salían con la proyección
+equivocada. Ahora se guarda la proyección con `GXGetProjectionv` antes del cielo y se restaura
+con `GXSetProjectionv`. Probablemente explica también las bandas de la 02.86.
+
+El parche `switchwaker-vita-lowres-sky.patch` incluye ya este cambio.

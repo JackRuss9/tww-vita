@@ -1,7 +1,7 @@
 diff --git a/game/src/m_Do/m_Do_graphic.cpp b/game/src/m_Do/m_Do_graphic.cpp
 --- a/game/src/m_Do/m_Do_graphic.cpp
 +++ b/game/src/m_Do/m_Do_graphic.cpp
-@@ -1633,6 +1633,108 @@
+@@ -1633,6 +1633,113 @@
      GXLoadLightObjImm(&lightObj, GX_LIGHT0);
  }
  
@@ -82,6 +82,11 @@ diff --git a/game/src/m_Do/m_Do_graphic.cpp b/game/src/m_Do/m_Do_graphic.cpp
 +    GXGetViewportv(viewport);
 +    u32 scLeft, scTop, scWidth, scHeight;
 +    GXGetScissor(&scLeft, &scTop, &scWidth, &scHeight);
++    // 02.88: the projection in use (with the 16:9 adjustment), not view->mProjMtx: restoring the
++    // latter (02.86/02.87) drew the rest of the scene and the dome's depth pass with the 4:3
++    // projection, and the sea was missing at the sides (yellow wedges: the dome's lower half).
++    f32 projection[7];
++    GXGetProjectionv(projection);
 +    GXCreateFrameBuffer(w, h);
 +    GXSetViewport(0.0f, 0.0f, (f32)w, (f32)h, vp->mNearZ, vp->mFarZ);
 +    GXSetScissor(0, 0, w, h);
@@ -94,7 +99,7 @@ diff --git a/game/src/m_Do/m_Do_graphic.cpp b/game/src/m_Do/m_Do_graphic.cpp
 +    GXSetViewport(viewport[0], viewport[1], viewport[2], viewport[3], viewport[4], viewport[5]);
 +    GXSetScissor(scLeft, scTop, scWidth, scHeight);
 +    vitaSkyComposite(buf, w, h);
-+    GXSetProjection(view->mProjMtx, GX_PERSPECTIVE);
++    GXSetProjectionv(projection);
 +    // 02.87: the opaque sky (the dome) again at full resolution with colour writes off, so the
 +    // EFB's depth and alpha are what the original left: the sun's lens flare is shown from a
 +    // depth peek of the EFB (02.86 showed it as yellow diagonal bands through objects), and the
@@ -110,7 +115,7 @@ diff --git a/game/src/m_Do/m_Do_graphic.cpp b/game/src/m_Do/m_Do_graphic.cpp
  /* 8000AF2C-8000BC38       .text mDoGph_Painter__Fv */
  bool mDoGph_Painter() {
  #if defined(TWW_VITA_BOOT)
-@@ -1737,8 +1839,13 @@
+@@ -1737,8 +1844,13 @@
              j3dSys.setViewMtx(camera->view.mViewMtx);
              dKy_setLight();
              PC_GPU_GROUP("sky");
