@@ -94,8 +94,9 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
 - **Espuma blanca del mar "rayada" con negro** (02.65, detalle visual). Por revisar más adelante.
 - **Historia de Ganondorf con fuego (Mascarón Rojo, Isla Taura): ~2,5 fps durante ~3 min.**
   GPU ~300 ms por fotograma con ~420 partículas y ~320 dibujos 2D transparentes. No era la
-  fusión por colores (la 02.66 da lo mismo). 02.67 diagnostica sola la escena (GPU PROFILE AUTO
-  automático): falta el log de una pasada para saber qué grupo es y atacarlo.
+  fusión por colores (la 02.66 da lo mismo). 02.67 confirmó: la escena 3D principal tarda
+  ~450–500 ms de GPU (no son fondo, actores ni el 2D). Sospechosas: las partículas del fuego.
+  02.68 mide quitándolas y hace un censo de sus pipelines; falta ese log.
 
 ## Por comprobar a lo largo del juego
 

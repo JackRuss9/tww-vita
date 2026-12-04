@@ -527,31 +527,37 @@ extern "C" void pc_frame_end()
             previous_copies = copies;
         }
         aurora_vita_log_waits(submitted);
-        // 02.67 SLOW-SCENE DIAGNOSIS: a 10 s window under 8 fps (the Ganondorf fire story ran at
-        // ~2.5 fps for 3 minutes) turns GPU PROFILE AUTO on by itself, so one pass through the scene
-        // logs the GPU time of each painter group; it turns off again above 12 fps.
-        {
-            static bool auto_profile;
-            if (!auto_profile && !tww_vita_gpu_profile && submitted < 80) {
-                auto_profile = true;
-                probe_log(boot_log, "vita-slow-scene-diag start fps_x10=%u\n", submitted);
-                tww_vita_gpu_profile = 1;
-                aurora_vita_set_gpu_profile_skip(0);
-                aurora_vita_set_gpu_timing(1);
-            } else if (auto_profile && submitted >= 120) {
-                auto_profile = false;
-                probe_log(boot_log, "vita-slow-scene-diag end fps_x10=%u\n", submitted);
-                tww_vita_gpu_profile = 0;
-                aurora_vita_set_gpu_profile_skip(0);
-                aurora_vita_set_gpu_timing(0);
-            }
+        // 02.67/02.68 SLOW-SCENE DIAGNOSIS: a 10 s window under 8 fps (the Ganondorf fire story ran at
+        // ~2.5 fps for 3 minutes) starts GPU PROFILE AUTO by itself, with the suspects first. 02.68:
+        // it runs its whole list (cut-aways inside the scene run fast; 02.67 stopped on them) and
+        // stops early only after three fast windows in a row.
+        static const int kDiagOrder[] = {0, 5, 7, 9, 0, 6, 1, 2, 3, 4, 8, 10, 11};
+        static int diag_step = -1, diag_fast = 0;
+        if (diag_step < 0 && !tww_vita_gpu_profile && submitted < 80) {
+            diag_step = 0;
+            diag_fast = 0;
+            probe_log(boot_log, "vita-slow-scene-diag start fps_x10=%u\n", submitted);
+            tww_vita_gpu_profile = 1;
+            aurora_vita_set_gpu_profile_skip(kDiagOrder[0]);
+            aurora_vita_set_gpu_timing(1);
         }
         // 02.43 GPU PROFILE: name the skip of the window just measured, then move to the next.
         const int profile_skip = aurora_vita_gpu_profile_skip();
         if (tww_vita_gpu_profile)
-            probe_log(boot_log, "vita-gpu-profile window=%s\n", aurora_vita_gpu_profile_skip_name(profile_skip));
+            probe_log(boot_log, "vita-gpu-profile window=%s fps_x10=%u\n", aurora_vita_gpu_profile_skip_name(profile_skip), submitted);
         aurora_vita_log_gpu_scenes();
-        if (tww_vita_gpu_profile)
+        if (diag_step >= 0) {
+            diag_fast = submitted >= 120 ? diag_fast + 1 : 0;
+            if (++diag_step >= int(sizeof kDiagOrder / sizeof kDiagOrder[0]) || diag_fast >= 3) {
+                probe_log(boot_log, "vita-slow-scene-diag end steps=%d fps_x10=%u\n", diag_step, submitted);
+                diag_step = -1;
+                tww_vita_gpu_profile = 0;
+                aurora_vita_set_gpu_profile_skip(0);
+                aurora_vita_set_gpu_timing(0);
+            } else {
+                aurora_vita_set_gpu_profile_skip(kDiagOrder[diag_step]);
+            }
+        } else if (tww_vita_gpu_profile)
             aurora_vita_set_gpu_profile_skip((profile_skip + 1) % aurora_vita_gpu_profile_skip_count());
         aurora_vita_log_copies(copies_sink);
         for (unsigned i = 0; i < 7; ++i)
