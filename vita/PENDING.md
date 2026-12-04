@@ -7,10 +7,16 @@ Objetivos: buenos fps al 100 % de resolución, 16:9, sonido, jugable de principi
 
 ## En curso
 
-- **Fusionar dibujos que solo cambian de color (TEV/konst)** — 02.63, por medir. Comprobar en
-  el log `vita-colour-merge joined=` frente a `colour_only_breaks=`, que no haya colores
-  equivocados en partículas, cielo, filtro de calor y niebla del mar, y la ganancia de fps.
-  Si funciona, siguiente paso: lo mismo con las matrices (`xlu_bg` del mar, ~136/fotograma).
+- **Fotos de la Cámara Luminográfica.** 02.64 quita el cuelgue, pero la foto sale gris y el
+  juego no reconoce lo fotografiado. Falta leer de la GPU la copia del EFB (la de la foto y la
+  de `pc_efb_peek`) y escribirla en memoria con el formato de GX. Necesario para las misiones
+  de fotos (Lenzo, figuras de la galería).
+
+## Hecho y medido
+
+- **02.63 fusión por colores:** funciona (~95 % de los cortes por color se fusionan, sin fallos
+  de shaders), pero la ganancia de fps es pequeña: el worker gasta el tiempo decodificando la
+  FIFO, no creando dibujos. Las matrices (`xlu_bg` del mar) darían poco por el mismo motivo.
 
 ## Rendimiento (por orden de impacto según el log de la 02.62)
 
@@ -19,6 +25,7 @@ Objetivos: buenos fps al 100 % de resolución, 16:9, sonido, jugable de principi
 | Título (`sea_T`) | 29 | — |
 | Barco pirata por dentro (`Asoko`) | 22–29 | CPU (worker) |
 | Casa de Link / Orca (`LinkRM`, `Ojhous`) | 18–24 | GPU (begin_frame 15–22 ms) |
+| Cueva del Dragón (`M_NewD2`, `M_Dra09`) | 14–29 | CPU (worker); salas con GPU 20–30 ms |
 | Mar abierto (`sea`) | 13–17 | CPU: hilo del juego ~50 ms y worker ~55–65 ms por fotograma |
 | Fortaleza Prohibida (`MajyuE`) | 10–17 | CPU como el mar; a ratos GPU (37 ms de espera) |
 | Bosque de Isla Initia (`A_mori`) | 10–15 | GPU (begin_frame 20–50 ms) |

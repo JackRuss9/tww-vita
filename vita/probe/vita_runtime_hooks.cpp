@@ -572,7 +572,26 @@ extern "C" void* pc_mist_lowres_target(unsigned int* w, unsigned int* h)
 // GXM keeps EFB copies on the GPU. The photo identification pass sees an empty shutter region.
 void pc_efb_peek_request(u16, u16, u16, u16, void (*done)()) { if (done) done(); }
 u32 pc_efb_peek_argb(u16, u16) { return 0xffffffff; }
-bool pc_gph_capture_ready(void *, u32, u32, int) { return false; }
+// 02.64: the picto box waited here for a readback that GXM never did, so the game froze after
+// every photo. The photo's buffer is filled with mid grey (in range for encode_s3tc, which
+// asserts 16..235 on I8) and the capture goes on: the photo is grey, but the game continues.
+bool pc_gph_capture_ready(void *dest, u32 width, u32 height, int format)
+{
+    if (dest == nullptr)
+        return true;
+    const u32 w = (width + 7u) & ~7u, h = (height + 3u) & ~3u;
+    if (format == 1 /* GX_TF_I8 */) {
+        std::memset(dest, 128, (size_t)w * h);
+    } else if (format == 4 /* GX_TF_RGB565 */) {
+        const unsigned short grey = (unsigned short)((128 & 0xF8) << 8 | (128 & 0xFC) << 3 | 128 >> 3);
+        unsigned short *texels = static_cast<unsigned short *>(dest);
+        for (size_t i = 0, n = (size_t)((width + 3u) & ~3u) * h; i < n; ++i)
+            texels[i] = grey;
+    }
+    static unsigned s_photos;
+    std::fprintf(stderr, "vita-picto-capture n=%u %ux%u format=%d (grey: no GXM readback yet)\n", ++s_photos, width, height, format);
+    return true;
+}
 void pc_snap_judged(int, const dSnap_RegistObjElm *, int) {}
 void pc_mail_sort_merged(J3DMatPacket *, J3DMatPacket *) {}
 bool pc_mail_sort_start() { return false; }

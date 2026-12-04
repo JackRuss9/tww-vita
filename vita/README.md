@@ -2361,3 +2361,21 @@ cambian los registros de color TEV o el konst color: el filtro de calor (~160), 
   `vita-colour-merge colour_only_breaks= joined= table_draws= full= waiting=` (por fotograma).
 
 Parche: `mh3-aurora-vita-colour-merge.patch`.
+
+## 02.64 — la Cámara Luminográfica ya no cuelga el juego
+
+Tras hacer una foto, la captura (`mDoGph_screenCapture`) esperaba en el paso 3 a que
+`pc_gph_capture_ready` confirmara que la copia del EFB se había leído a memoria. En Vita esa
+función era un stub que siempre devolvía `false`: el juego seguía dibujando pero la captura no
+avanzaba nunca.
+
+- Ahora rellena el búfer de la foto con gris medio (dentro del rango 16..235 que exige
+  `encode_s3tc` en I8; también RGB565 para la cámara de lujo) y deja seguir la captura.
+- La foto sale gris: falta leer la copia de la GPU (GXM). Además la identificación de lo
+  fotografiado (`pc_efb_peek`) sigue sin ver nada. Apuntado en `PENDING.md`.
+- En el log: `vita-picto-capture n= WxH format=`.
+
+Medición de la 02.63 (fusión por colores): se fusiona el ~95 % de los cortes por color (en la
+Fortaleza ~340 por fotograma; `xlu_bg` pasa de ~150 a ~11 dibujos en GPU y el cielo de ~115 a
+~14), sin errores de shaders. Los fps apenas cambian porque el coste del worker está en
+decodificar la FIFO, no en crear los dibujos.
