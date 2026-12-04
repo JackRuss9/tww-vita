@@ -179,3 +179,21 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
 - `full` ~168 por fotograma: casi todo texturas estáticas cacheables (`full_copy` ~3); 02.84
   revalida la caché de identidad con el registro de escrituras.
 - Bind groups (~2 ms) y uniforms (~2,7 ms): siguen pendientes.
+
+## Hoja de ruta "al estilo MH3" (acordada el 4 dic)
+
+Referencia: `mh3-wii/docs/optimizations` (rendering/particle-batching.md,
+material-uniform-blocks.md, gx-replacement.md, fixed-shading-models.md).
+
+1. **Partículas en un solo dibujado** (en curso): 02.85 colores empaquetados (64 por dibujado).
+   Siguiente: partículas con texturas distintas (varias texturas por dibujado, elegidas por
+   tramo) y vértices compactos para los billboards de JPA.
+2. **Productor nativo de JPA**: reescribir `JPADrawVisitor`/`JPADraw` (tenemos el código fuente)
+   para que escriban directamente quads compactos con su color, sin pasar por la emulación de
+   la FIFO GX.
+3. **Bloques de material** (uniforms): parte fija por material y parte animada que solo se
+   escribe si cambia; requiere sacar `vtxStart` del bloque.
+4. **Shaders fijos** para los materiales más frecuentes (partículas, mar, cielo): en MH3 los
+   shaders generados de TEV costaban 46–175 ciclos por fragmento frente a ~10 los fijos. Es la
+   vía para el mar abierto, limitado por GPU.
+5. Después: tramos concretos (Gohma, fuego de Ganondorf, mar).
