@@ -1,0 +1,277 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -63,7 +63,7 @@
+ } // namespace aurora::gx::fifo
+ extern "C" void aurora_vita_set_tex_id_merge(int enabled) { aurora::gx::fifo::g_vitaTexIdMerge = enabled; }
+ extern "C" void aurora_vita_tex_resolve_counts(unsigned* out);
+-namespace aurora::gx { bool vita_may_be_copy_destination(const void* address) noexcept; unsigned vita_take_texture_digests() noexcept; }
++namespace aurora::gx { bool vita_may_be_copy_destination(const void* address) noexcept; unsigned vita_take_texture_digests() noexcept; unsigned vita_take_identity_revalidated() noexcept; }
+ namespace aurora::gx::fifo {
+ static unsigned short s_dirtyLines[64];
+ static unsigned s_dirtyLineCount = 0;
+@@ -2679,6 +2679,7 @@
+   u32 uniformOffset = 0;
+   u32 tableOffset = 0;
+   u32 segments = 0;
++  u32 capacity = 0; // 02.84: the pipeline's table segments (ShaderInfo::vitaTrtSegs)
+   std::bitset<MaxTevRegs> loads;
+   std::bitset<MaxKColors> kcolors;
+ };
+@@ -2690,7 +2691,8 @@
+ // 02.83: why a colour-only break did not join (per report): the previous draw was not a table
+ // draw (its pipeline has no table variant yet, is cooled or waits for its program), the previous
+ // draw command is another one, or the primitive/draw kind cannot take a segment.
+-static u32 s_colourNoTable = 0, s_colourNotLast = 0, s_colourKind = 0;
++static u32 s_colourNoTable = 0, s_colourNotLast = 0, s_colourKind = 0, s_colourSmallTables = 0;
++static u32 s_colourIneligible = 0; // 02.84: pipelines found to have no room for a table (since start)
+ static bool colour_table_join(GXPrimitive prim, u16 vtxCount) {
+   if (!g_vitaColourMerge || s_lastDrawRecordedInterpolation)
+     return false;
+@@ -2708,7 +2710,7 @@
+     ++s_colourKind;
+     return false;
+   }
+-  if (s_colourDraw.segments >= VitaTrtSegments) {
++  if (s_colourDraw.segments >= s_colourDraw.capacity) {
+     ++s_colourFull;
+     return false;
+   }
+@@ -2716,15 +2718,15 @@
+   const u32 seg = s_colourDraw.segments;
+   const float start = static_cast<float>(lastDraw->vtxCount);
+   std::memcpy(table + (seg - 1) * sizeof(float), &start, sizeof(float));
+-  u8* regs = table + VitaTrtSegments * sizeof(float);
++  u8* regs = table + s_colourDraw.capacity * sizeof(float);
+   u32 reg = 0;
+   static_assert(sizeof(g_gxState.colorRegs[0]) == 16 && sizeof(g_gxState.kcolors[0]) == 16);
+   for (u32 i = 0; i < MaxTevRegs; ++i)
+     if (s_colourDraw.loads.test(i))
+-      std::memcpy(regs + (reg++ * VitaTrtSegments + seg) * 16, &g_gxState.colorRegs[i], 16);
++      std::memcpy(regs + (reg++ * s_colourDraw.capacity + seg) * 16, &g_gxState.colorRegs[i], 16);
+   for (u32 i = 0; i < MaxKColors; ++i)
+     if (s_colourDraw.kcolors.test(i))
+-      std::memcpy(regs + (reg++ * VitaTrtSegments + seg) * 16, &g_gxState.kcolors[i], 16);
++      std::memcpy(regs + (reg++ * s_colourDraw.capacity + seg) * 16, &g_gxState.kcolors[i], 16);
+   ++s_colourDraw.segments;
+   ++s_colourJoined;
+   if (s_colourDraw.heat != nullptr)
+@@ -2786,6 +2788,7 @@
+       }
+     }
+     if (it->second.second.shaderInfo.vitaTrtOffset == 0) {
++      ++s_colourIneligible;
+       heat.ineligible = true;
+       return base;
+     }
+@@ -3728,23 +3731,23 @@
+     s_dirtyDraws[p] = s_dirtyCleanDraws[p] = 0;
+     for (unsigned i = 0; i < 64; ++i) s_dirtySite[p][i] = s_dirtyAlone[p][i] = 0;
+   }
+-  char line[200];
+-  std::snprintf(line, sizeof line, "vita-colour-merge mode=%d colour_only_breaks=%u joined=%u table_draws=%u full=%u waiting=%u cooled=%u no_table=%u not_last=%u kind=%u segments=%u",
++  char line[400]; // 02.84: was 200, the vita-tex-resolve line was cut
++  std::snprintf(line, sizeof line, "vita-colour-merge mode=%d colour_only_breaks=%u joined=%u table_draws=%u full=%u waiting=%u cooled=%u no_table=%u not_last=%u kind=%u small_tables=%u ineligible=%u",
+                 g_vitaColourMerge, s_colourOnlyBreaks / frames, s_colourJoined / frames, s_colourTableDraws / frames,
+                 s_colourFull / frames, s_colourWaiting / frames, s_colourCooled, s_colourNoTable / frames,
+-                s_colourNotLast / frames, s_colourKind / frames, VitaTrtSegments);
++                s_colourNotLast / frames, s_colourKind / frames, s_colourSmallTables / frames, s_colourIneligible);
+   sink(line);
+   s_colourOnlyBreaks = s_colourJoined = s_colourTableDraws = s_colourFull = s_colourWaiting = s_colourCooled = 0;
+-  s_colourNoTable = s_colourNotLast = s_colourKind = 0;
++  s_colourNoTable = s_colourNotLast = s_colourKind = s_colourSmallTables = 0;
+   std::snprintf(line, sizeof line, "vita-plain-prepared-shapes draws=%u", s_plainPreparedDraws.exchange(0) / frames);
+   sink(line);
+   {
+     unsigned tr[12];
+     aurora_vita_tex_resolve_counts(tr);
+-    std::snprintf(line, sizeof line, "vita-tex-resolve memo=%u identity=%u static_key=%u full=%u native_memo=%u tex_id_only=%u merge=%d full_native=%u full_generated=%u native_stores=%u digests=%u full_copy=%u full_palette=%u full_nocache=%u full_static=%u",
++    std::snprintf(line, sizeof line, "vita-tex-resolve memo=%u identity=%u static_key=%u full=%u native_memo=%u tex_id_only=%u merge=%d full_native=%u full_generated=%u native_stores=%u digests=%u full_copy=%u full_palette=%u full_nocache=%u full_static=%u revalidated=%u",
+                   tr[0] / frames, tr[1] / frames, tr[2] / frames, tr[3] / frames, tr[4] / frames, s_texIdOnlyLoads / frames, g_vitaTexIdMerge,
+                   tr[5] / frames, tr[6] / frames, tr[7] / frames, aurora::gx::vita_take_texture_digests() / frames,
+-                  tr[8] / frames, tr[9] / frames, tr[10] / frames, tr[11] / frames);
++                  tr[8] / frames, tr[9] / frames, tr[10] / frames, tr[11] / frames, aurora::gx::vita_take_identity_revalidated() / frames);
+     sink(line);
+     s_texIdOnlyLoads = 0;
+   }
+@@ -4526,10 +4529,13 @@
+         .uniformOffset = uniformRanges.current.offset,
+         .tableOffset = info.vitaTrtOffset,
+         .segments = 1,
++        .capacity = info.vitaTrtSegs,
+         .loads = info.loadsTevRegRgb | info.loadsTevRegAlpha,
+         .kcolors = info.sampledKColors,
+     };
+     ++s_colourTableDraws;
++    if (info.vitaTrtSegs < VitaTrtSegments)
++      ++s_colourSmallTables;
+   } else {
+     s_colourDraw.draw = nullptr;
+   }
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -116,6 +116,12 @@
+   u64 validationRevision = 0;
+   TextureResolveIdentity identity{};
+   gfx::TextureBind binding{};
++  // 02.84: guest write generations of the texture (and palette) bytes when the binding was
++  // stored. GXInvalidateTexAll (every frame) only asks for a check; untouched bytes pass it.
++  u64 textureGeneration = 0;
++  u64 tlutGeneration = 0;
++  u32 textureSize = 0;
++  u32 tlutSize = 0;
+ };
+ 
+ // ponytail: A fixed direct-mapped cache avoids allocator/hash-table overhead.
+@@ -497,6 +503,26 @@
+   };
+ }
+ 
++// 02.84: identity-cache entries carry the guest write generations of their bytes.
++unsigned g_vitaIdentityRevalidated = 0;
++static void vita_identity_note_source(TextureResolveIdentityCacheEntry& entry, const GXTexObj_& obj) noexcept {
++  entry.textureSize = static_texture_data_size(make_static_texture_key(obj));
++  entry.tlutSize = entry.identity.tlutData != nullptr ? entry.identity.tlutEntries * 2u : 0u;
++  entry.textureGeneration = guest_write_generation(obj.data, entry.textureSize);
++  entry.tlutGeneration = entry.tlutSize ? guest_write_generation(entry.identity.tlutData, entry.tlutSize) : 0;
++}
++static bool vita_identity_unwritten(TextureResolveIdentityCacheEntry& entry) noexcept {
++  if (entry.textureSize == 0 ||
++      !guest_write_generation_matches(entry.textureGeneration, guest_write_generation(entry.identity.data, entry.textureSize)))
++    return false;
++  if (entry.tlutSize != 0 &&
++      !guest_write_generation_matches(entry.tlutGeneration, guest_write_generation(entry.identity.tlutData, entry.tlutSize)))
++    return false;
++  entry.validationRevision = s_staticTextureCacheValidationRevision;
++  ++g_vitaIdentityRevalidated;
++  return true;
++}
++
+ StaticPaletteTextureKey make_static_palette_texture_key(const GXTexObj_& obj, const GXTlutObj_& tlut) {
+   return {
+       .texture = make_static_texture_key(obj),
+@@ -1605,9 +1631,9 @@
+     if (canUseStaticSourceKey || canUsePaletteIdentity) {
+       auto& entry = s_textureResolveIdentityCache[identityHash & (s_textureResolveIdentityCache.size() - 1)];
+ 
+-      if (entry.valid && entry.hash == identityHash &&
+-          entry.validationRevision == s_staticTextureCacheValidationRevision && entry.identity == identity &&
+-          entry.binding && copyRevisionMatches(entry.copyTextureRevision)) {
++      if (entry.valid && entry.hash == identityHash && entry.identity == identity && entry.binding &&
++          (entry.validationRevision == s_staticTextureCacheValidationRevision || vita_identity_unwritten(entry)) &&
++          copyRevisionMatches(entry.copyTextureRevision)) {
+         textureBind = entry.binding;
+         ++g_vitaTexResolve[1];
+         note_texture_cache_stamp();
+@@ -1725,6 +1751,7 @@
+       entry.validationRevision = s_staticTextureCacheValidationRevision;
+       entry.identity = identity;
+       entry.binding = textureBind;
++      vita_identity_note_source(entry, g_gxState.loadedTextures[i]);
+       note_texture_cache_stamp();
+     } else {
+       s_lastStaticSourceNoCopyRevision[i] = 0;
+@@ -1736,6 +1763,7 @@
+         entry.validationRevision = s_staticTextureCacheValidationRevision;
+         entry.identity = identity;
+         entry.binding = textureBind;
++        vita_identity_note_source(entry, g_gxState.loadedTextures[i]);
+         note_texture_cache_stamp();
+       }
+     }
+@@ -2359,6 +2387,11 @@
+   bump_texture_state();
+   clear_copy_texture_cache();
+ }
++unsigned vita_take_identity_revalidated() noexcept {
++  const unsigned n = g_vitaIdentityRevalidated;
++  g_vitaIdentityRevalidated = 0;
++  return n;
++}
+ unsigned vita_take_texture_digests() noexcept {
+   const unsigned n = g_vitaTextureDigests;
+   g_vitaTextureDigests = 0;
+diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -810,7 +810,10 @@
+ };
+ 
+ // Output info from shader generation
+-constexpr u32 VitaTrtSegments = 32; // 02.63: colour segments per merged draw (02.83: 16 -> 32; at sea 22 merged draws a frame filled up)
++constexpr u32 VitaTrtSegments = 32; // 02.63: most colour segments per merged draw (02.83: 16 -> 32)
++// 02.84: a pipeline whose 32-segment table does not fit the uniform block takes 16 (02.83 lost
++// the table altogether for particle materials with several colour registers).
++constexpr u32 VitaTrtSegmentsSmall = 16;
+ 
+ struct ShaderInfo {
+   std::bitset<MaxTexCoord> sampledTexCoords;
+@@ -834,6 +837,7 @@
+   // many registers it holds (TEV registers loaded, then konst colours sampled).
+   u16 vitaTrtOffset = 0;
+   u8 vitaTrtRegs = 0;
++  u8 vitaTrtSegs = 0; // 02.84: segments of this pipeline's table (32 or 16)
+   bool usesFog : 1 = false;
+   bool lightingEnabled : 1 = false;
+   u8 lineMode : 2 = 0;
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -2177,7 +2177,7 @@
+     // 02.63 (Vita): colour table. A merged draw holds up to VitaTrtSegments runs of vertices
+     // that had different TEV / konst colours; trt_end lists where each later run starts.
+     // The vertex picks its run's colours and passes them on (constant across a primitive).
+-    constexpr u32 quads = VitaTrtSegments / 4;
++    const u32 quads = info.vitaTrtSegs / 4u;
+     uniBufAttrs += fmt::format("\n    vec4 trt_end[{}];", quads);
+     vtxXfrAttrs += "\n    vec4 trt_vv = vec4(float(vidx));"
+                    "\n    float trt_s = 0.0;";
+@@ -2189,7 +2189,7 @@
+     u32 reg = 0;
+     const auto add = [&](std::string from) {
+       const std::string name = fmt::format("trt{}", reg);
+-      uniBufAttrs += fmt::format("\n    vec4 {}_tab[{}];", name, VitaTrtSegments);
++      uniBufAttrs += fmt::format("\n    vec4 {}_tab[{}];", name, info.vitaTrtSegs);
+       varying("vec4", name);
+       vtxXfrAttrs += fmt::format("\n    out.{0} = ubuf.{0}_tab[trt_i];", name);
+       swaps.emplace_back(std::move(from), fmt::format("in.{}", name));
+diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
+--- a/lib/gx/shader_info.cpp
++++ b/lib/gx/shader_info.cpp
+@@ -594,11 +594,15 @@
+     // GXM has ten varyings; texcoords may take two (fast UVs), plus colours and fog.
+     const u32 varyings = static_cast<u32>(info.sampledColorChannels.count() + 2 * info.sampledTexCoords.count()) + 1 + regs;
+     const u32 offset = (info.uniformSize + 15u) & ~15u;
+-    const u32 size = offset + VitaTrtSegments * 4 + regs * VitaTrtSegments * sizeof(Vec4<float>);
+-    if (regs > 0 && varyings <= 10 && gfx::align_uniform(size) <= MaxUniformSize) {
+-      info.vitaTrtOffset = static_cast<u16>(offset);
+-      info.vitaTrtRegs = static_cast<u8>(regs);
+-      info.uniformSize = size;
++    for (const u32 segs : {VitaTrtSegments, VitaTrtSegmentsSmall}) {
++      const u32 size = offset + segs * 4 + regs * segs * sizeof(Vec4<float>);
++      if (regs > 0 && varyings <= 10 && gfx::align_uniform(size) <= MaxUniformSize) {
++        info.vitaTrtOffset = static_cast<u16>(offset);
++        info.vitaTrtRegs = static_cast<u8>(regs);
++        info.vitaTrtSegs = static_cast<u8>(segs);
++        info.uniformSize = size;
++        break;
++      }
+     }
+   }
+   info.uniformSize = gfx::align_uniform(info.uniformSize);
+@@ -861,12 +865,12 @@
+     // then per register its segment values; segment 0 is this draw's state.
+     if (buf.size() < info.vitaTrtOffset)
+       buf.append_zeroes(info.vitaTrtOffset - buf.size());
+-    for (u32 i = 0; i < VitaTrtSegments; ++i)
++    for (u32 i = 0; i < info.vitaTrtSegs; ++i)
+       buf.append(1.0e30f);
+     const auto loads = info.loadsTevRegRgb | info.loadsTevRegAlpha;
+     const auto table = [&](const auto& value) {
+       buf.append(value);
+-      buf.append_zeroes((VitaTrtSegments - 1) * sizeof(Vec4<float>));
++      buf.append_zeroes((info.vitaTrtSegs - 1u) * sizeof(Vec4<float>));
+     };
+     for (int i = 0; i < loads.size(); ++i)
+       if (loads.test(i))

@@ -171,3 +171,11 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
 - Uniforms: el bloque empieza con `vtxStart`, distinto en cada dibujado; para reutilizarlos hay
   que sacar ese valor del bloque (desplazamiento del flujo de vértices en GXM).
 - Bind groups (~2,8 ms): pendiente.
+
+## Tras el log de la 02.83 (mar)
+
+- 32 tramos dejó sin tabla a materiales de partículas con varios registros (`no_table=539`):
+  02.84 usa 32 o 16 según quepa.
+- `full` ~168 por fotograma: casi todo texturas estáticas cacheables (`full_copy` ~3); 02.84
+  revalida la caché de identidad con el registro de escrituras.
+- Bind groups (~2 ms) y uniforms (~2,7 ms): siguen pendientes.
