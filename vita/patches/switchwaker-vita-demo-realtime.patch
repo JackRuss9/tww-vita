@@ -1,0 +1,153 @@
+diff --git a/game/include/d/d_demo.h b/game/include/d/d_demo.h
+--- a/game/include/d/d_demo.h
++++ b/game/include/d/d_demo.h
+@@ -339,6 +339,14 @@
+     dDemo_object_c* getObject() { return &mDemoObj; }
+     int getFrame() { return mFrame; }
+     u32 getFrameNoMsg() { return mFrameNoMsg; }
++#ifdef __vita__
++    // 02.62: a real-time cutscene may advance several demo frames per game frame, so
++    // "frame == N" triggers test whether this game frame's step passed N.
++    bool isFrameNoMsg(u32 f) { return mVitaPrevFrameNoMsg < f && f <= (u32)mFrameNoMsg; }
++    u32 mVitaPrevFrameNoMsg;
++#else
++    bool isFrameNoMsg(u32 f) { return getFrameNoMsg() == f; }
++#endif
+     s32 getMode() { return mMode; }
+ 
+ private:
+diff --git a/game/src/d/actor/d_a_kytag07.cpp b/game/src/d/actor/d_a_kytag07.cpp
+--- a/game/src/d/actor/d_a_kytag07.cpp
++++ b/game/src/d/actor/d_a_kytag07.cpp
+@@ -26,7 +26,7 @@
+         u8 mode = fopAcM_GetParam(i_this) & 0xFF;
+         if (mode != 1) {
+             if (dComIfGp_event_runCheck() != FALSE && dComIfGp_evmng_startCheck("g2before") && dComIfGp_demo_get() != NULL && dComIfGp_demo_get()->getFrameNoMsg() >= 4719) {
+-                if (dComIfGp_demo_get()->getFrameNoMsg() == 4719)
++                if (dComIfGp_demo_get()->isFrameNoMsg(4719))
+                     dKy_change_colpat(1);
+                 if (envLight.mRainCount < 250)
+                     envLight.mRainCount++;
+diff --git a/game/src/d/d_demo.cpp b/game/src/d/d_demo.cpp
+--- a/game/src/d/d_demo.cpp
++++ b/game/src/d/d_demo.cpp
+@@ -744,6 +744,9 @@
+     }
+     mFrame = 0;
+     mFrameNoMsg = 0;
++#ifdef __vita__
++    mVitaPrevFrameNoMsg = 0;
++#endif
+     mCurFile = (char*)r29;
+     mMode = 1;
+     return true;
+@@ -763,10 +766,59 @@
+ }
+ 
+ /* 8006B12C-8006B1B4       .text update__15dDemo_manager_cFv */
++#ifdef __vita__
++// 02.62 (Vita): a cutscene advances one demo frame per game frame, i.e. 1/30 s each, while
++// its music and voices play in real time. Below 30 fps the picture fell behind the sound
++// (Aryll's kidnapping, the barrel launch to the Forsaken Fortress). With this on, the demo
++// advances one frame per 1/30 s of real time since the previous update (up to 4 per game
++// frame, never fewer than 1): the picture skips frames but stays with the sound.
++extern "C" unsigned long long sceKernelGetProcessTimeWide(void);
++extern "C" int tww_vita_demo_realtime;
++int tww_vita_demo_realtime = 1;
++#endif
++
+ bool dDemo_manager_c::update() {
+     if (mCurFile == NULL) {
+         return false;
+     }
++#ifdef __vita__
++    int steps = 1;
++    {
++        static unsigned long long s_last;
++        static long long s_acc;
++        const unsigned long long now = sceKernelGetProcessTimeWide();
++        const long long elapsed = s_last ? (long long)(now - s_last) : 33333;
++        s_last = now;
++        if (tww_vita_demo_realtime && mFrame > 0 && elapsed < 250000) {
++            s_acc += elapsed;
++            steps = (int)(s_acc / 33333);
++            if (steps < 1)
++                steps = 1;
++            if (steps > 4)
++                steps = 4;
++            s_acc -= (long long)steps * 33333;
++            if (s_acc < -33333)
++                s_acc = -33333;
++            if (s_acc > 33333)
++                s_acc = 33333;
++        } else {
++            s_acc = 0;
++        }
++    }
++    mVitaPrevFrameNoMsg = mFrameNoMsg;
++    for (int step = 0; step < steps; step++) {
++        if (mControl->forward(1)) {
++            mFrame++;
++            if (!mControl->isSuspended()) {
++                mFrameNoMsg++;
++            }
++        } else {
++            mMode = 2;
++            break;
++        }
++    }
++    return true;
++#else
+     if (mControl->forward(1)) {
+         mFrame++;
+         if (!mControl->isSuspended()) {
+@@ -776,4 +828,5 @@
+         mMode = 2;
+     }
+     return true;
++#endif
+ }
+diff --git a/game/src/d/d_menu_window.cpp b/game/src/d/d_menu_window.cpp
+--- a/game/src/d/d_menu_window.cpp
++++ b/game/src/d/d_menu_window.cpp
+@@ -780,18 +780,18 @@
+ 
+     if (dComIfGp_evmng_startCheck("awake")) {
+         if (dComIfGp_demo_get()) {
+-            if (dComIfGp_demo_get()->getFrameNoMsg() == 0xC8) {
++            if (dComIfGp_demo_get()->isFrameNoMsg(0xC8)) {
+                 dComIfGp_setStageNameOn(0);
+                 dComIfGs_onEventBit(dSv_event_flag_c::UNK_3510);
+-            } else if (dComIfGp_demo_get()->getFrameNoMsg() == 0x15E) {
++            } else if (dComIfGp_demo_get()->isFrameNoMsg(0x15E)) {
+                 dComIfGp_setStageNameOff();
+             }
+         }
+     } else if (dComIfGp_evmng_startCheck("majyuu_shinnyuu")) {
+         if (dComIfGp_demo_get()) {
+-            if (dComIfGp_demo_get()->getFrameNoMsg() == 0xB54) {
++            if (dComIfGp_demo_get()->isFrameNoMsg(0xB54)) {
+                 dComIfGp_setStageNameOn(1);
+-            } else if (dComIfGp_demo_get()->getFrameNoMsg() == 0xBEA) {
++            } else if (dComIfGp_demo_get()->isFrameNoMsg(0xBEA)) {
+                 dComIfGp_setStageNameOff();
+             }
+         }
+diff --git a/game/src/d/d_scope.cpp b/game/src/d/d_scope.cpp
+--- a/game/src/d/d_scope.cpp
++++ b/game/src/d/d_scope.cpp
+@@ -1115,12 +1115,12 @@
+ 
+         dDemo_manager_c* demo = dComIfGp_demo_get();
+         if (demo != NULL) {
+-            if (demo->getFrameNoMsg() == 425) {
++            if (demo->isFrameNoMsg(425)) {
+                 camera->mCamera.SetTrimSize(3);
+                 for (int i = 0; i < 8; i++) {
+                     i_Scp->mWpxxPanes[i].pane->hide();
+                 }
+-            } else if (demo->getFrameNoMsg() == 1120) {
++            } else if (demo->isFrameNoMsg(1120)) {
+                 camera->mCamera.SetTrimSize(4);
+                 for (int i = 0; i < 8; i++) {
+                     i_Scp->mWpxxPanes[i].pane->show();
