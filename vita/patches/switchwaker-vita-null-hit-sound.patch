@@ -1,0 +1,28 @@
+diff --git a/game/src/d/d_cc_uty.cpp b/game/src/d/d_cc_uty.cpp
+--- a/game/src/d/d_cc_uty.cpp
++++ b/game/src/d/d_cc_uty.cpp
+@@ -80,6 +80,13 @@
+ #else
+ void def_se_set(fopAc_ac_c* actor, cCcD_Obj* obj, u32 r5) {
+ #endif
++#if defined(__vita__)
++    // 02.77: Gohma (d_a_btd.cpp damage_check) asks for the hit sound of a hit whose attacker
++    // object is already gone; on the GameCube the NULL read went unnoticed, here the assert in
++    // dCcD_GetGObjInf ended the game on entering the boss room. No object, no hit sound.
++    if (obj == NULL)
++        return;
++#endif
+     fopAcM_seStart(actor, at_se_get(obj), r5);
+ }
+ 
+@@ -90,6 +97,10 @@
+ #else
+ void def_se_set_p(fopAc_ac_c* actor, cXyz* sePos, cCcD_Obj* obj, u32 r6) {
+ #endif
++#if defined(__vita__)
++    if (obj == NULL) // 02.77: see def_se_set
++        return;
++#endif
+     mDoAud_seStart(at_se_get(obj), sePos, r6, dComIfGp_getReverb(fopAcM_GetRoomNo(actor)));
+ }
+ 

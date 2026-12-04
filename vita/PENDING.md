@@ -33,7 +33,10 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
      la escena del fuego para medir esto: basta mar y Fortaleza.
      02.74: ~140 resoluciones completas por fotograma en el mar (cada copia del EFB invalida la
      caché). 02.75: STATIC TEXTURE REUSE activado por defecto. Por medir.
-     02.76: censo `vita-list-repeat`. Prueba acordada: Cueva del Dragón, CPU PROFILE activado.
+     02.76 medido (Cueva del Dragón): >95 % de las listas repiten contenido (442 de 516 en el
+     mismo fotograma). Worker: no fusionados 15–20 ms, BP ~9, XF ~6. Datos suficientes:
+     siguiente versión = guardar el resultado de cada lista de registros por contenido y aplicarlo
+     sin decodificar; luego texturas (~170 resoluciones completas por fotograma).
      El usuario prefiere no repetir la Fortaleza Prohibida: medir en la zona por la que va.
    - 3b. Partículas (JPA) con lotes nativos (MH3 "particle batching"). 02.72, primer paso:
      misma imagen con id de textura nuevo ya no rompe la fusión (MERGE SAME-TEXTURE DRAWS).
@@ -106,6 +109,8 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
 - Revisar otras escenas con música sincronizada (llegadas a islas, Tingle, etc.) según se vean.
 
 ## Fallos vistos por revisar
+
+- 02.77 arreglado: cierre al entrar en la sala de Gohma (assert por objeto de golpe nulo).
 
 - **Espuma blanca del mar "rayada" con negro** (02.65, detalle visual). Por revisar más adelante.
 - **Historia de Ganondorf con fuego (Mascarón Rojo, Isla Taura): ~2,5 fps durante ~3 min.**
