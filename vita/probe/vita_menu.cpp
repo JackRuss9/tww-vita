@@ -64,6 +64,7 @@ extern "C" void tww_vita_pgo_dump(const char* why); // vita_pgo.cpp
 extern "C" int tww_vita_core_layout; // vita_cores.cpp
 extern "C" int tww_vita_core3;
 extern "C" int tww_vita_real_shadows; // d_drawlist.cpp (switchwaker-vita-real-shadows.patch)
+extern "C" int tww_vita_shadow_offscreen; // d_drawlist.cpp (switchwaker-vita-shadow-offscreen.patch)
 unsigned aurora_vita_efb_width();
 unsigned aurora_vita_efb_height();
 void pc_milestone(const char* name);
@@ -189,6 +190,7 @@ const Item kItems[] = {
     {"bp_filter", "SKIP REPEATED GX STATE", &g_bpFilter, kOnOff, 2, ON_OFF, 1},
     {"async_offscreen", "ASYNC OFFSCREEN (NO DRAINS)", &g_asyncOffscreen, kOnOff, 2, ON_OFF, 1},
     {"render_thread", "RENDER THREAD", &g_renderThread, kOnOff, 2, ON_OFF, 1},
+    {"shadow_offscreen", "SHADOWS IN OWN TARGET", &tww_vita_shadow_offscreen, kOnOff, 2, ON_OFF, 1},
     {"gpu_profile", "GPU PROFILE AUTO (SLOW, LOG)", &g_gpuProfile, kOnOff, 2, ON_OFF, 0},
     {"cmpr_bc1", "CMPR AS DXT1 (NEXT START)", &g_cmprBc1, kOnOff, 2, ON_OFF, 1, -1, -1, 0, 0},
     {"skip_intro", "SKIP INTRO (NEXT START)", &g_skipIntro, kOnOff, 2, ON_OFF, 0},
@@ -539,6 +541,7 @@ extern "C" void tww_vita_settings_load()
     pc::writef(2, "vita-settings-0253 async_offscreen=%d\n", int(g_asyncOffscreen));
     aurora_vita_set_render_thread(g_renderThread);
     pc::writef(2, "vita-settings-0254 render_thread=%d\n", int(g_renderThread));
+    pc::writef(2, "vita-settings-0256 shadow_offscreen=%d\n", tww_vita_shadow_offscreen);
     aurora_vita_set_shader_test(g_shaderTest);
     aurora_vita_set_fast_texcoords(g_fastTex);
     aurora_vita_set_fog(g_fog);

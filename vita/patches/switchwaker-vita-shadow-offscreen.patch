@@ -1,0 +1,44 @@
+diff --git a/game/src/d/d_drawlist.cpp b/game/src/d/d_drawlist.cpp
+--- a/game/src/d/d_drawlist.cpp
++++ b/game/src/d/d_drawlist.cpp
+@@ -1601,9 +1601,29 @@
+ }
+ 
+ /* 80084DEC-80084EF0       .text imageDraw__21dDlst_shadowControl_cFPA4_f */
++#ifdef __vita__
++// 02.56 (Vita): each real shadow drew its caster into the corner of the EFB and copied it
++// out, and every copy split the frame: the whole 960x594 colour and depth stored and loaded
++// again, ~2-3 ms of GPU per shadow, one more per enemy in a fight. Drawn into a separate
++// 256x256 target (GXCreateFrameBuffer, as the low-res mist does) the EFB is not split.
++extern "C" int tww_vita_shadow_offscreen;
++int tww_vita_shadow_offscreen = 1;
++#endif
++
+ void dDlst_shadowControl_c::imageDraw(Mtx mtx) {
+     #include "assets/l_matDL__imageDraw__21dDlst_shadowControl_cFPA4_f.h"
+ 
++#ifdef __vita__
++    const bool vitaOffscreen = tww_vita_shadow_offscreen != 0;
++    if (vitaOffscreen) {
++        bool any = false;
++        for (s32 i = 0; i < (s32)ARRAY_SIZE(mReal); i++)
++            any |= mReal[i].isUse();
++        if (!any)
++            return;
++        GXCreateFrameBuffer(256, 256);
++    }
++#endif
+     GXSetViewport(0.0f, 0.0f, 256.0f, 256.0f, 0.0f, 1.0f);
+     GXSetScissor(0, 0, 0x100, 0x100);
+     GXCallDisplayList(l_matDL, 0x80);
+@@ -1617,6 +1637,10 @@
+     for (s32 i = 0; i < (s32)ARRAY_SIZE(mReal); i++, pReal++)
+         pReal->imageDraw(mtx);
+     GXSetClipMode(GX_CLIP_ENABLE);
++#ifdef __vita__
++    if (vitaOffscreen)
++        GXRestoreFrameBuffer();
++#endif
+ }
+ 
+ /* 80084EF0-800850D4       .text draw__21dDlst_shadowControl_cFPA4_f */
