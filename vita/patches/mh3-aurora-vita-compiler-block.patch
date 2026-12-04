@@ -1,0 +1,60 @@
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -261,7 +261,7 @@
+ }
+ std::string attempts_file(const char* name) { return std::string(Directory) + "/" + name; }
+ void attempts_append(const std::string& id, int n) {
+-  if (FILE* f = std::fopen(attempts_file("failed.txt").c_str(), "ab")) {
++  if (FILE* f = std::fopen(attempts_file("failed61.txt").c_str(), "ab")) {
+     std::fprintf(f, "%s %d\n", id.c_str(), n);
+     std::fclose(f);
+   }
+@@ -272,7 +272,7 @@
+     return;
+   loaded = true;
+   auto& map = attempts_map();
+-  const std::string text = read_text(attempts_file("failed.txt"), 1 << 20);
++  const std::string text = read_text(attempts_file("failed61.txt"), 1 << 20);
+   size_t p = 0;
+   while (p < text.size()) {
+     size_t e = text.find('\n', p);
+@@ -389,11 +389,16 @@
+   SceKernelFreeMemorySizeInfo info{};
+   info.size = sizeof(info);
+   sceKernelGetFreeMemorySize(&info);
+-  static constexpr unsigned kMb[] = {80, 72, 64, 60, 58, 56, 48};
++  // 02.61: smaller blocks too. TWW has ~51 MB of user memory left, so no block was ever made
++  // (48 + 4 did not fit) and the compiler had only its capped share of the game heap: every
++  // large vertex program stopped there with "fatal internal error" (a7c5abb40565c643_v at the
++  // 47 MB cap). A 40 MB block plus that share gives it ~85 MB.
++  static constexpr unsigned kMb[] = {80, 72, 64, 60, 58, 56, 48, 44, 40, 36, 32};
+   for (unsigned mb : kMb) {
+     // 02.33: leave at least 4 MB of user memory (02.32's 60 MB block left 2 MB, and the
+-    // compiler module could not even load: "Missing runtime shader compiler").
+-    if ((size_t(mb) << 20) + (4u << 20) > info.size_user)
++    // compiler module could not even load: "Missing runtime shader compiler"); 8 MB for the
++    // smaller blocks of 02.61.
++    if ((size_t(mb) << 20) + (size_t(mb >= 48 ? 4u : 8u) << 20) > info.size_user)
+       continue;
+     const SceUID block = sceKernelAllocMemBlock("shader-compiler", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, mb << 20, nullptr);
+     if (block < 0)
+@@ -854,7 +859,9 @@
+     std::string versionSource;
+     int step = attempts;
+     for (; step < VertexAttempts && !compiledVertex; ++step) {
+-      versionSource = rewrite_for_compiler(cg, false);
++      // 02.61: simplify the original Cg, then rewrite it (float lighting renamed what
++      // no_lighting looks for).
++      versionSource = cg;
+       if (VertexFallbacks[step]) {
+         bool changed = false;
+         versionSource = lab::variant_source(versionSource, VertexFallbacks[step], changed);
+@@ -862,6 +869,7 @@
+           continue; // nothing to simplify that way (no lights): the next version
+         ShaderLog.report(LOG_WARNING, "vita-shader-fallback {} {}", shaderId, VertexFallbacks[step]);
+       }
++      versionSource = rewrite_for_compiler(versionSource, false);
+       source = &versionSource;
+       compiledVertex = run(VertexFallbacks[step] ? VertexFallbacks[step] : "O1 without fast math", SHARK_OPT_SAFE,
+                            SHARK_DISABLE);
