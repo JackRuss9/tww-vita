@@ -1,0 +1,31 @@
+diff --git a/game/src/d/d_cc_d.cpp b/game/src/d/d_cc_d.cpp
+--- a/game/src/d/d_cc_d.cpp
++++ b/game/src/d/d_cc_d.cpp
+@@ -264,7 +264,27 @@
+ }
+ 
+ /* 800ABC54-800ABCC4       .text dCcD_GetGObjInf__FP8cCcD_Obj */
++#if defined(__vita__)
++extern "C" bool aurora_vita_in_mem1(const void* p);
++extern "C" void OSReport(const char* fmt, ...);
++#endif
+ dCcD_GObjInf* dCcD_GetGObjInf(cCcD_Obj* pobj) {
++#if defined(__vita__)
++    // 02.77/02.79: Gohma (d_a_btd.cpp damage_check) reads the hit partner of colliders whose
++    // partner is gone: NULL (02.77) or a stale pointer (0xfffd0007, a data abort in 02.78). On the
++    // GameCube those reads returned harmless junk. A partner outside the game's memory, or whose
++    // vtable is not in the executable, gets a blank object instead (default hit sound, no type).
++    const u32 vtable = (pobj != NULL && aurora_vita_in_mem1(pobj)) ? *reinterpret_cast<const u32*>(pobj) : 0;
++    if (vtable < 0x81000000u || vtable >= 0x84000000u || (vtable & 3) != 0) {
++        static dCcD_GObjInf s_blank;
++        static int s_reports;
++        if (s_reports < 8) {
++            ++s_reports;
++            OSReport("vita-cc-stale-partner %p\n", (void*)pobj);
++        }
++        return &s_blank;
++    }
++#endif
+     JUT_ASSERT(VERSION_SELECT(466, 466, 531, 531), pobj != NULL);
+     return (dCcD_GObjInf*)pobj->GetGObjInf();
+ }

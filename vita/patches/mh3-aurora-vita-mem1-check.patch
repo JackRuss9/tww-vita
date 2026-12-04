@@ -1,0 +1,14 @@
+diff --git a/lib/dolphin/os/OSMemory.cpp b/lib/dolphin/os/OSMemory.cpp
+--- a/lib/dolphin/os/OSMemory.cpp
++++ b/lib/dolphin/os/OSMemory.cpp
+@@ -167,3 +167,10 @@
+   const auto info = static_cast<OSBootInfo*>(OSPhysicalToCached(0));
+   return info->memorySize;
+ }
++
++// 02.79 (Vita): whether a pointer lies inside the emulated MEM1, where every game object lives.
++// The game uses it to reject stale collision partners (dCcD_GetGObjInf).
++extern "C" bool aurora_vita_in_mem1(const void* p) {
++  const auto v = reinterpret_cast<uintptr_t>(p);
++  return v >= reinterpret_cast<uintptr_t>(MEM1Start) && v < reinterpret_cast<uintptr_t>(MEM1End) && (v & 3) == 0;
++}

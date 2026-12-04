@@ -112,6 +112,7 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
 ## Fallos vistos por revisar
 
 - 02.77 arreglado: cierre al entrar en la sala de Gohma (assert por objeto de golpe nulo).
+- 02.79: segundo cierre en la sala de Gohma (puntero caducado, no nulo); validación general en `dCcD_GetGObjInf`. Vigilar `vita-cc-stale-partner` en el log por si aparece en otros jefes.
 
 - **Espuma blanca del mar "rayada" con negro** (02.65, detalle visual). Por revisar más adelante.
 - **Historia de Ganondorf con fuego (Mascarón Rojo, Isla Taura): ~2,5 fps durante ~3 min.**
