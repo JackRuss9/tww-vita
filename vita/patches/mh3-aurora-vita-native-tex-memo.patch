@@ -1,0 +1,98 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -3725,10 +3725,10 @@
+   std::snprintf(line, sizeof line, "vita-plain-prepared-shapes draws=%u", s_plainPreparedDraws.exchange(0) / frames);
+   sink(line);
+   {
+-    unsigned tr[4];
++    unsigned tr[5];
+     aurora_vita_tex_resolve_counts(tr);
+-    std::snprintf(line, sizeof line, "vita-tex-resolve memo=%u identity=%u static_key=%u full=%u tex_id_only=%u merge=%d",
+-                  tr[0] / frames, tr[1] / frames, tr[2] / frames, tr[3] / frames, s_texIdOnlyLoads / frames, g_vitaTexIdMerge);
++    std::snprintf(line, sizeof line, "vita-tex-resolve memo=%u identity=%u static_key=%u full=%u native_memo=%u tex_id_only=%u merge=%d",
++                  tr[0] / frames, tr[1] / frames, tr[2] / frames, tr[3] / frames, tr[4] / frames, s_texIdOnlyLoads / frames, g_vitaTexIdMerge);
+     sink(line);
+     s_texIdOnlyLoads = 0;
+   }
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -1498,13 +1498,27 @@
+ 
+ // 02.72: how each sampled texture of an unmerged draw was resolved (per-slot memo, identity
+ // cache, static source key, full resolve), for the native-materials work (PENDING.md 3a').
+-unsigned g_vitaTexResolve[4];
++unsigned g_vitaTexResolve[5];
+ extern "C" void aurora_vita_tex_resolve_counts(unsigned* out) {
+-  for (int i = 0; i < 4; ++i) {
++  for (int i = 0; i < 5; ++i) {
+     out[i] = g_vitaTexResolve[i];
+     g_vitaTexResolve[i] = 0;
+   }
+ }
++// 02.78 (3a'): native asset textures (converted at load, named by an asset id) skip the identity
++// cache and so took the full resolve path every time the EFB copy revision changed (~15 times a
++// frame): ~170 full resolves a frame in Dragon Roost Cavern. They can never be EFB copy targets,
++// so their binding depends only on the identity (asset id, size, format, sampler modes): a small
++// direct-mapped cache keyed by it, ignoring the texture object id (JPA makes a new one per
++// particle) and the copy revision.
++int g_vitaNativeTexMemo = 1;
++extern "C" void aurora_vita_set_native_tex_memo(int enabled) { g_vitaNativeTexMemo = enabled; }
++struct VitaNativeBind {
++  bool valid = false;
++  TextureResolveIdentity identity{};
++  gfx::TextureBind binding{};
++};
++static std::array<VitaNativeBind, 256> s_vitaNativeBinds{};
+ 
+ void resolve_sampled_textures(const ShaderInfo& info) noexcept {
+ 
+@@ -1516,6 +1530,32 @@
+     GXTexObj_ obj = g_gxState.loadedTextures[i];
+     auto& textureBind = g_gxState.textures[i];
+     const TextureResolveIdentity identity = make_texture_resolve_identity(obj);
++#ifdef TWW_GXM_RUNTIME_SHADERS
++    const bool vitaNative = g_vitaNativeTexMemo && (obj.format() & AURORA_NATIVE_TEXTURE_FORMAT_BIT) &&
++                            !(obj.format() & AURORA_GENERATED_TEXTURE_FORMAT_BIT);
++    TextureResolveIdentity vitaNativeKey{};
++    u32 vitaNativeHash = 0;
++    if (vitaNative) {
++      vitaNativeKey = identity;
++      vitaNativeKey.texObjId = 0;
++      vitaNativeHash = FastHashValue(vitaNativeKey);
++      auto& memo = s_vitaNativeBinds[(vitaNativeHash ^ (vitaNativeHash >> 8)) & 255];
++      if (memo.valid && memo.identity == vitaNativeKey && memo.binding.ref) {
++        if (textureBind.ref != memo.binding.ref)
++          textureBind = memo.binding;
++        textureBind.texObj = obj;
++        textureBind.texObj.mFormat = memo.binding.texObj.mFormat;
++        note_texture_cache_stamp();
++        s_lastTextureResolveIdentity[i] = identity;
++        s_lastTextureResolveIdentityValid[i] = true;
++        s_lastNoCopyResolveRevision[i] = s_copyTextureStateRevision;
++        s_lastStaticSourceResolveKeyValid[i] = false;
++        s_lastStaticSourceNoCopyRevision[i] = 0;
++        ++g_vitaTexResolve[4];
++        continue;
++      }
++    }
++#endif
+ 
+     // obj is unchanged between here and the memo checks below, so the two former can_cache_static_texture_upload(obj) calls are one value.
+     const bool canCacheUpload = can_cache_static_texture_upload(obj);
+@@ -1648,6 +1688,14 @@
+ 
+     obj.mFormat = resolved_format_for_handle(handle);
+     textureBind = gfx::TextureBind{obj, std::move(handle)};
++#ifdef TWW_GXM_RUNTIME_SHADERS
++    if (vitaNative && textureBind.ref) {
++      auto& memo = s_vitaNativeBinds[(vitaNativeHash ^ (vitaNativeHash >> 8)) & 255];
++      memo.valid = true;
++      memo.identity = vitaNativeKey;
++      memo.binding = textureBind;
++    }
++#endif
+ 
+     // The per-texmap memo below lets a later draw reuse this binding without touching guest memory again, including for no_cache textures that never reach any of the stamped caches above, so it has to count as a stamp.
+     note_texture_cache_stamp();

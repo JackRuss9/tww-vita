@@ -35,8 +35,9 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
      caché). 02.75: STATIC TEXTURE REUSE activado por defecto. Por medir.
      02.76 medido (Cueva del Dragón): >95 % de las listas repiten contenido (442 de 516 en el
      mismo fotograma). Worker: no fusionados 15–20 ms, BP ~9, XF ~6. Datos suficientes:
-     siguiente versión = guardar el resultado de cada lista de registros por contenido y aplicarlo
-     sin decodificar; luego texturas (~170 resoluciones completas por fotograma).
+     Revisado el código: reaplicar listas guardadas no ahorra (02.10); lo caro es lo derivado por
+     dibujo. 02.78: texturas nativas recordadas (por medir `vita-tex-resolve native_memo`).
+     Siguientes: uniforms (~5 ms, reutilizar bloques sin cambios) y bind groups (~3 ms).
      El usuario prefiere no repetir la Fortaleza Prohibida: medir en la zona por la que va.
    - 3b. Partículas (JPA) con lotes nativos (MH3 "particle batching"). 02.72, primer paso:
      misma imagen con id de textura nuevo ya no rompe la fusión (MERGE SAME-TEXTURE DRAWS).
