@@ -42,6 +42,7 @@ extern "C" void aurora_vita_wall_totals(unsigned long long* out, unsigned count)
 extern "C" int aurora_vita_gx_worker_thid();
 extern "C" void aurora_vita_census_cmd_take(unsigned long long* out);
 extern "C" unsigned aurora_vita_bp_skipped();
+extern "C" void aurora_vita_render_thread_stats(unsigned long long* waitUs, unsigned long long* busyUs, unsigned long long* waits);
 extern "C" void tww_vita_coverage_report(int fd, unsigned frames, void (*log)(int, const char *, ...));
 extern "C" void aurora_vita_census_take(unsigned long long* us, unsigned long long* native, unsigned long long* fallback,
                                         unsigned long long* draws);
@@ -477,6 +478,17 @@ extern "C" void pc_frame_end()
                     const unsigned skipped = aurora_vita_bp_skipped();
                     probe_log(boot_log, "vita-bp-filter skipped_per_frame=%u\n", (skipped - previous_skipped) / submitted);
                     previous_skipped = skipped;
+                    // 02.54: render thread busy time and how long the worker waited for it.
+                    static unsigned long long previous_wait, previous_busy, previous_waits;
+                    unsigned long long wait_us, busy_us, waits;
+                    aurora_vita_render_thread_stats(&wait_us, &busy_us, &waits);
+                    probe_log(boot_log, "vita-render-thread-0.1ms busy=%lu worker_wait=%lu waits=%lu\n",
+                              static_cast<unsigned long>((busy_us - previous_busy) / submitted / 100),
+                              static_cast<unsigned long>((wait_us - previous_wait) / submitted / 100),
+                              static_cast<unsigned long>((waits - previous_waits) / submitted));
+                    previous_wait = wait_us;
+                    previous_busy = busy_us;
+                    previous_waits = waits;
                 }
                 previous_game_run = game_run;
                 previous_worker_run = worker_run;

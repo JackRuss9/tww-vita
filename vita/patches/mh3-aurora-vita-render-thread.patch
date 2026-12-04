@@ -1,0 +1,142 @@
+diff --git a/lib/gxm/renderer.cpp b/lib/gxm/renderer.cpp
+--- a/lib/gxm/renderer.cpp
++++ b/lib/gxm/renderer.cpp
+@@ -38,6 +38,9 @@
+ #include <map>
+ #include <memory>
+ #include <mutex>
++#include <condition_variable>
++#include <pthread.h>
++#include <aurora/vita_host_alloc.hpp>
+ #include <span>
+ #include <set>
+ #include <stdexcept>
+@@ -1108,7 +1111,32 @@
+ // file reads and texture allocation remain on the render thread.
+ gfx::NativeTextureSet g_nativeTextures;
+ Caps g_caps;
++// tww-vita 02.54 RENDER THREAD: gl::post() hands sealed frames to a thread of their own
++// (core 2) so the GX worker translates frame N+1 while frame N is submitted to the GPU.
++// The renderer stays single-threaded: before any other thread uses it, that thread waits
++// until the render thread has run everything queued (rt_wait_idle in renderer()). Only the
++// worker queues render tasks, so nothing new can start while it holds the renderer.
++thread_local bool tRenderThread = false;
++std::atomic<bool> g_rtRequested{false};
++std::atomic<bool> g_rtRunning{false};
++std::atomic<int> g_rtPending{0};
++std::mutex g_rtMutex;
++std::condition_variable g_rtWake, g_rtIdle;
++std::vector<Task> g_rtQueue;
++std::atomic<unsigned long long> g_rtWaitUs{0}, g_rtBusyUs{0}, g_rtWaits{0};
++
++void rt_wait_idle() noexcept {
++  if (tRenderThread || g_rtPending.load(std::memory_order_acquire) == 0)
++    return;
++  const unsigned long long start = sceKernelGetProcessTimeWide();
++  std::unique_lock lock{g_rtMutex};
++  g_rtIdle.wait(lock, [] { return g_rtPending.load(std::memory_order_acquire) == 0; });
++  g_rtWaitUs.fetch_add(sceKernelGetProcessTimeWide() - start, std::memory_order_relaxed);
++  g_rtWaits.fetch_add(1, std::memory_order_relaxed);
++}
++
+ Renderer& renderer(unsigned line = __builtin_LINE()) {
++  rt_wait_idle();
+   if (!g_context || !on_render_thread() || !g_context->renderer)
+     AURORA_THROW(std::runtime_error("Native operation at renderer.cpp:" + std::to_string(line) + " called outside the GXM context owner"));
+ 
+@@ -1252,6 +1280,8 @@
+ }
+ 
+ bool on_render_thread() noexcept {
++  if (tRenderThread)
++    return g_context != nullptr;
+   const char probe = 0;
+   const auto sp = reinterpret_cast<uintptr_t>(&probe);
+   if (g_context && sp - g_context->stackLow < g_context->stackHigh - g_context->stackLow) {
+@@ -1288,6 +1318,43 @@
+   return g_caps;
+ }
+ 
++static void* render_thread_main(void*) {
++  VitaHostAllocScope hostAlloc; // like the worker: never allocate from the game heaps
++  tRenderThread = true;
++  sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), SCE_KERNEL_CPU_MASK_USER_2);
++  for (;;) {
++    Task task;
++    {
++      std::unique_lock lock{g_rtMutex};
++      g_rtWake.wait(lock, [] { return !g_rtQueue.empty(); });
++      task = std::move(g_rtQueue.front());
++      g_rtQueue.erase(g_rtQueue.begin());
++    }
++    const unsigned long long start = sceKernelGetProcessTimeWide();
++    guarded([&] { std::move(task)(); });
++    g_rtBusyUs.fetch_add(sceKernelGetProcessTimeWide() - start, std::memory_order_relaxed);
++    {
++      std::lock_guard lock{g_rtMutex};
++      g_rtPending.fetch_sub(1, std::memory_order_acq_rel);
++    }
++    g_rtIdle.notify_all();
++  }
++  return nullptr;
++}
++
++static bool rt_start() noexcept {
++  if (g_rtRunning.load())
++    return true;
++  pthread_attr_t attr;
++  pthread_attr_init(&attr);
++  pthread_attr_setstacksize(&attr, 1024 * 1024);
++  pthread_t thread;
++  if (pthread_create(&thread, &attr, render_thread_main, nullptr) != 0)
++    return false;
++  g_rtRunning.store(true);
++  return true;
++}
++
+ void post(Task task) noexcept {
+   if (!g_context)
+     return;
+@@ -1295,11 +1362,28 @@
+   if (!on_render_thread())
+     fail("GXM task called outside the context owner");
+ 
++  // Only the GX worker hands frames over; anything else (or the render thread itself) runs inline.
++  if (!tRenderThread && gx::fifo::worker_owns(0) && g_rtRequested.load(std::memory_order_relaxed) && rt_start()) {
++    {
++      std::lock_guard lock{g_rtMutex};
++      g_rtPending.fetch_add(1, std::memory_order_acq_rel);
++      g_rtQueue.push_back(std::move(task));
++    }
++    g_rtWake.notify_one();
++    return;
++  }
++
++  rt_wait_idle();
+   guarded([&] { std::move(task)(); });
+ }
+ 
+ void call(Task task) noexcept {
+-  post(std::move(task));
++  if (!g_context)
++    return;
++  rt_wait_idle();
++  if (!on_render_thread())
++    fail("GXM task called outside the context owner");
++  guarded([&] { std::move(task)(); });
+ }
+ 
+ bool gpu_frame_pending() noexcept {
+@@ -2461,3 +2545,12 @@
+   return gl::guarded([] { return gl::renderer().residency(); });
+ }
+ } // namespace aurora::gxm
++
++extern "C" void aurora_vita_set_render_thread(int enabled) {
++  aurora::gl::g_rtRequested.store(enabled != 0);
++}
++extern "C" void aurora_vita_render_thread_stats(unsigned long long* waitUs, unsigned long long* busyUs, unsigned long long* waits) {
++  *waitUs = aurora::gl::g_rtWaitUs.load();
++  *busyUs = aurora::gl::g_rtBusyUs.load();
++  *waits = aurora::gl::g_rtWaits.load();
++}
