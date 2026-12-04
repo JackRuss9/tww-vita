@@ -1,0 +1,62 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -57,6 +57,7 @@
+ // that could not merge into the previous one, per painter phase (vita_census_phase). Logged as
+ // vita-dirty lines: site line, draws it dirtied, and draws where it was the only reason.
+ unsigned g_vitaDirtyPhase = 0;
++static std::atomic<u32> s_plainPreparedDraws{0}; // 02.69 plain (mode 0) prepared shape draws
+ static unsigned short s_dirtyLines[64];
+ static unsigned s_dirtyLineCount = 0;
+ static unsigned long long s_dirtyPending = 0;
+@@ -3714,6 +3715,8 @@
+                 s_colourFull / frames, s_colourWaiting / frames, s_colourCooled);
+   sink(line);
+   s_colourOnlyBreaks = s_colourJoined = s_colourTableDraws = s_colourFull = s_colourWaiting = s_colourCooled = 0;
++  std::snprintf(line, sizeof line, "vita-plain-prepared-shapes draws=%u", s_plainPreparedDraws.exchange(0) / frames);
++  sink(line);
+   {
+     // Top six particle pipelines: draws/vertices per frame, stages (TEV/texgen/indirect),
+     // blend src>dst, depth (1 test, 2 write), blend test.
+@@ -4208,14 +4211,18 @@
+   const u32 stride = g_gxState.lastVtxFmt == fmt ? g_gxState.lastVtxSize : calculate_last_vtx_size(fmt);
+   const bool xluOk = shape->nativeMode == WorldGeometry && g_vitaNativeXlu.load(std::memory_order_relaxed);
+   const auto* arrays = find_room_arrays(xluOk);
++  // 02.69 (phase 3a): plain prepared shapes (mode 0: blend-shape models such as Link and the
++  // NPCs) only replace the list decoding; their arrays change on the CPU, so the draw uploads
++  // the bound arrays as a GX draw does, and any blend or depth state is fine.
++  const bool plain = shape->nativeMode == 0;
+   const auto reject = [&] {
+     if (stride != shape->stride)
+       return NativeRoomReject::Stride;
+-    if (!xluOk && g_gxState.blendMode != GX_BM_NONE)
++    if (!plain && !xluOk && g_gxState.blendMode != GX_BM_NONE)
+       return NativeRoomReject::Blend;
+-    if (!xluOk && !g_gxState.depthUpdate)
++    if (!plain && !xluOk && !g_gxState.depthUpdate)
+       return NativeRoomReject::Depth;
+-    if (!arrays)
++    if (!plain && !arrays)
+       return NativeRoomReject::Arrays;
+     if (frame_interpolation_identity_needed() || gfx::port_capture::enabled())
+       return NativeRoomReject::Capture;
+@@ -4237,9 +4244,18 @@
+ 
+   // Only uniforms need staging. All three vertex/index buffers are resident.
+   const auto& info = resolve_pipeline_state(prim, fmt).shaderInfo;
+-  const gfx::StagingSizes demand{0, gfx::staging_uniform_bytes(info.uniformSize), 0, 0};
++  gfx::StagingSizes demand{0, gfx::staging_uniform_bytes(g_vitaColourMerge ? std::max<u32>(info.uniformSize, MaxUniformSize) : info.uniformSize), 0, 0};
++  if (!arrays) {
++    for (int i = GX_VA_POS; i <= GX_VA_TEX7; ++i) {
++      if ((g_gxState.vtxDesc[i] == GX_INDEX8 || g_gxState.vtxDesc[i] == GX_INDEX16) &&
++          g_gxState.arrays[i].cachedRange.size == 0)
++        demand[3] += gfx::staging_storage_bytes(g_gxState.arrays[i].size);
++    }
++  }
+   if (!gfx::staging_has_space(demand))
+     return DrawStep::BatchFull;
++  if (plain)
++    s_plainPreparedDraws.fetch_add(1, std::memory_order_relaxed);
+ 
+   gfx::retain_staging_arrays(shape);
+   handle_draw_unmerged(prim, fmt, shape->vertexCount, {}, 0, 0, 0, false, shape.get(), arrays);

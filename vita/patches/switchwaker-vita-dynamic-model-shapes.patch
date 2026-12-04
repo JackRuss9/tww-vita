@@ -1,0 +1,98 @@
+diff --git a/game/src/d/actor/d_a_bg.cpp b/game/src/d/actor/d_a_bg.cpp
+--- a/game/src/d/actor/d_a_bg.cpp
++++ b/game/src/d/actor/d_a_bg.cpp
+@@ -38,11 +38,18 @@
+ extern "C" void aurora_vita_unregister_room_arrays(const void* owner);
+ extern "C" void pc_milestone(const char* name);
+ 
++// 02.69: shapes per kind for the archive report (d_resorce.cpp): prepared, NBT, unsupported.
++unsigned tww_vita_shape_stats[3];
++
+ static void prepare_room_shapes(const void* owner, J3DModelData& model, unsigned nativeMode) {
+     for (u16 i = 0; i < model.getShapeNum(); ++i) {
+         const auto* shape = model.getShapeNodePointer(i);
+-        if (!shape || !shape->getVtxDesc() || shape->getNBTFlag())
++        if (!shape || !shape->getVtxDesc())
++            continue;
++        if (shape->getNBTFlag()) {
++            ++tww_vita_shape_stats[1];
+             continue;
++        }
+ 
+         u32 stride = 0;
+         bool supported = true;
+@@ -61,8 +68,11 @@
+             }
+         }
+ 
+-        if (!supported || !stride)
++        if (!supported || !stride) {
++            ++tww_vita_shape_stats[2];
+             continue;
++        }
++        ++tww_vita_shape_stats[0];
+         for (u32 j = 0; j < shape->getMtxGroupNum(); ++j) {
+             if (const auto* draw = shape->getShapeDraw(j)) {
+                 const auto* list = draw->getDisplayList();
+@@ -110,6 +120,14 @@
+     prepare_room_shapes(owner, model, WorldGeometry);
+ }
+ 
++// 02.69 (phase 3a): models whose vertices the CPU changes every frame (blend-shape faces: Link,
++// NPCs) keep their arrays out of the resident path, but their shape display lists are still
++// fixed: prepared as plain shapes (mode 0), the worker draws them from the prepared index stream
++// and uploads the current arrays, instead of decoding each list again.
++void tww_vita_register_dynamic_model(const void* owner, J3DModelData& model) {
++    prepare_room_shapes(owner, model, 0);
++}
++
+ void tww_vita_register_windfall_object(const void* owner, J3DModelData& model) {
+     if (aurora_vita_world_geometry_enabled()) {
+         tww_vita_register_world_model(owner, model);
+diff --git a/game/src/d/d_resorce.cpp b/game/src/d/d_resorce.cpp
+--- a/game/src/d/d_resorce.cpp
++++ b/game/src/d/d_resorce.cpp
+@@ -27,14 +27,17 @@
+ extern "C" bool aurora_vita_world_geometry_enabled();
+ void tww_vita_register_world_model(const void* owner, J3DModelData& model);
+ void tww_vita_unregister_windfall_objects(const void* owner);
++void tww_vita_register_dynamic_model(const void* owner, J3DModelData& model);
++extern unsigned tww_vita_shape_stats[3];
++namespace pc { void writef(int, const char*, ...); }
+ 
+ static void prepare_world_archive(dRes_info_c& resource, void** loaded) {
+     auto* archive = resource.getArchive();
+     auto* cluster = JKRGetFirstResource('BLS ', archive);
+     const bool deformable = JKRIsFileFinderAvailable(cluster);
+     delete cluster;
+-    if (deformable)
+-        return;
++    tww_vita_shape_stats[0] = tww_vita_shape_stats[1] = tww_vita_shape_stats[2] = 0;
++    unsigned models = 0;
+ 
+     static constexpr u32 modelTypes[] = {
+         'BMD ', 'BMDM', 'BMDC', 'BMDS', 'BSMD', 'BDL ', 'BDLM', 'BDLC', 'BDLI',
+@@ -44,11 +47,21 @@
+         auto* finder = JKRGetFirstResource(type, archive);
+         for (; JKRIsFileFinderAvailable(finder); finder->findNextFile()) {
+             const auto index = finder->mEntryFileIndex;
+-            if (index < fileCount && loaded[index])
+-                tww_vita_register_world_model(&resource, *static_cast<J3DModelData*>(loaded[index]));
++            if (index < fileCount && loaded[index]) {
++                ++models;
++                if (deformable)
++                    tww_vita_register_dynamic_model(&resource, *static_cast<J3DModelData*>(loaded[index]));
++                else
++                    tww_vita_register_world_model(&resource, *static_cast<J3DModelData*>(loaded[index]));
++            }
+         }
+         delete finder;
+     }
++    // 02.69: which archives keep shapes on the GX path, and why (NBT normals, direct attributes).
++    if (models)
++        pc::writef(2, "vita-prepare-archive %s models=%u deformable=%d shapes=%u nbt=%u unsupported=%u\n",
++                   resource.getArchiveName(), models, deformable ? 1 : 0, tww_vita_shape_stats[0],
++                   tww_vita_shape_stats[1], tww_vita_shape_stats[2]);
+ }
+ #endif
+ 

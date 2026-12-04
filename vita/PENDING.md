@@ -26,6 +26,9 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
    el worker en cada una:
    - 3a. Cobertura de modelos J3D: por qué cada forma/material cae a GX (`shape_gx`, `mat_gx`)
      y llevarlos al camino nativo (prepared shapes / native material).
+     02.69: hecho el primer paso (formas de modelos con caras deformables: Link, NPC). Por medir:
+     `vita-plain-prepared-shapes`, `vita-dl-coverage` y el worker en el mar/Fortaleza. Siguiente:
+     según `vita-prepare-archive`, las formas NBT/atributos directos y los materiales (`mat_gx`).
    - 3b. Partículas (JPA) con lotes nativos (MH3 "particle batching").
    - 3c. 2D/HUD (J2D) nativo (MH3 "HUD and text"): ~200–300 dibujos por fotograma.
    - 3d. Superficie del mar y efectos de agua.
