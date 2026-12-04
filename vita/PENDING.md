@@ -24,11 +24,11 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
    de CPU por fotograma en el mar). Ya hay una parte nativa (salas, parte de los modelos):
    `vita-dl-coverage` muestra ~la mitad de las formas de actores aún por GX. Por fases, midiendo
    el worker en cada una:
-   - 3a. Cobertura de modelos J3D: por qué cada forma/material cae a GX (`shape_gx`, `mat_gx`)
-     y llevarlos al camino nativo (prepared shapes / native material).
-     02.69: sin efecto — todos los modelos de archivos ya estaban preparados (0 deformables, 0 NBT,
-     0 no soportados). Las listas que van por GX vienen de otro sitio: 02.70 las censa por quien
-     llama (`vita-gx-lists`). Siguiente: identificarlas en el ELF y prepararlas.
+   - 3a. ~~Cobertura de geometría J3D~~ (cerrada en 02.71): toda la geometría de modelos va
+     preparada; lo que sigue por GX son listas de registros (packets, VCD/VAT, materiales).
+   - 3a'. **Materiales nativos** (MH3 "material uniform blocks" / "compiled dispatch
+     materials"): resolver el estado de cada material (TEV, texturas, pipeline, uniforms) una vez
+     y reutilizarlo, en vez de procesar BP/XF por dibujo. Es lo que gasta el worker. Siguiente.
    - 3b. Partículas (JPA) con lotes nativos (MH3 "particle batching").
    - 3c. 2D/HUD (J2D) nativo (MH3 "HUD and text"): ~200–300 dibujos por fotograma.
    - 3d. Superficie del mar y efectos de agua.
@@ -100,7 +100,9 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
   fusión por colores (la 02.66 da lo mismo). 02.67 confirmó: la escena 3D principal tarda
   ~450–500 ms de GPU (no son fondo, actores ni el 2D). Sospechosas: las partículas del fuego.
   02.69 confirmó: sin partículas la GPU baja a ~37 ms. Son ~410 partículas aditivas con textura
-  indirecta (distorsión). 02.70 calcula ese indirecto en float: por medir.
+  indirecta (distorsión). 02.70 (indirecto en float): 8–9 fps, GPU ~115 ms (~80 del fuego).
+  02.71 añade media precisión a esos programas: por medir. Si no basta, siguiente idea:
+  agrupar las ~410 partículas en menos dibujos (3b) y revisar el coste por píxel.
 
 ## Por comprobar a lo largo del juego
 

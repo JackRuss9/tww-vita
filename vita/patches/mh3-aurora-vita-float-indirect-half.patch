@@ -1,0 +1,69 @@
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -1311,13 +1311,35 @@
+   };
+ 
+   static std::array regName{"prev"sv, "tevreg0"sv, "tevreg1"sv, "tevreg2"sv};
++  // 02.70 FLOAT INDIRECT: the fire particles of the Ganondorf story (~400 additive quads a frame)
++  // cost ~330 ms of GPU with the integer fixed-point emulation of the indirect stage. For the plain
++  // case (one indirect stage, one TEV stage, 8-bit offsets, a static matrix, no wrap, no
++  // accumulation, no alpha bump) the same offset is computed in floats; the hardware's rounding
++  // of the >>3 and of the S17.7 coordinate is not reproduced (sub-texel differences).
++  bool floatInd = false;
++  int floatIndCoord = -1;
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  if (g_vitaFloatIndirect && fastTex && !nativeVertices && config.numIndStages == 1 && config.tevStageCount == 1) {
++    const auto& st = config.tevStages[0];
++    const auto dep = tev_stage_texture_dependency(config, 0);
++    floatIndCoord = tev_effective_texcoord(config, config.indStages[0].texCoordId);
++    floatInd = st.indTexStage == 0 && st.indTexFormat == GX_ITF_8 && st.indTexMtxId >= GX_ITM_0 &&
++               st.indTexMtxId <= GX_ITM_2 && tev_indirect_wrap_mask(st.indTexWrapS) == -1 &&
++               tev_indirect_wrap_mask(st.indTexWrapT) == -1 && !st.indTexAddPrev &&
++               st.indTexAlphaSel == GX_ITBA_OFF && dep.texCoordId >= 0 && dep.texMapId >= 0 &&
++               floatIndCoord >= 0 && zTexStage != 0;
++  }
++#endif
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+-  bool halfColour = g_vitaHalfColour && nativeFloat && !usesZTextureDepth && config.numIndStages == 0 &&
+-                    g_vitaShaderTest == 0;
++  // 02.71: a float-indirect program (02.70) also combines its colours at half precision: the
++  // offset is already resolved into a float UV, so the TEV stage itself is a plain one.
++  bool halfColour = g_vitaHalfColour && nativeFloat && !usesZTextureDepth &&
++                    (config.numIndStages == 0 || floatInd) && g_vitaShaderTest == 0;
+   for (u32 idx = 0; idx < config.tevStageCount && halfColour; ++idx) {
+     const auto& st = config.tevStages[idx];
+-    if (st.colorOp.op > GX_TEV_SUB || st.alphaOp.op > GX_TEV_SUB || st.indTexMtxId != GX_ITM_OFF ||
+-        st.indTexWrapS != GX_ITW_OFF || st.indTexWrapT != GX_ITW_OFF || st.indTexAddPrev)
++    if (st.colorOp.op > GX_TEV_SUB || st.alphaOp.op > GX_TEV_SUB ||
++        (!floatInd && (st.indTexMtxId != GX_ITM_OFF || st.indTexWrapS != GX_ITW_OFF || st.indTexWrapT != GX_ITW_OFF ||
++                       st.indTexAddPrev)))
+       halfColour = false;
+   }
+ #else
+@@ -1673,25 +1695,6 @@
+     }
+   };
+ 
+-  // 02.70 FLOAT INDIRECT: the fire particles of the Ganondorf story (~400 additive quads a frame)
+-  // cost ~330 ms of GPU with the integer fixed-point emulation of the indirect stage. For the plain
+-  // case (one indirect stage, one TEV stage, 8-bit offsets, a static matrix, no wrap, no
+-  // accumulation, no alpha bump) the same offset is computed in floats; the hardware's rounding
+-  // of the >>3 and of the S17.7 coordinate is not reproduced (sub-texel differences).
+-  bool floatInd = false;
+-  int floatIndCoord = -1;
+-#ifdef TWW_GXM_RUNTIME_SHADERS
+-  if (g_vitaFloatIndirect && fastTex && !nativeVertices && config.numIndStages == 1 && config.tevStageCount == 1) {
+-    const auto& st = config.tevStages[0];
+-    const auto dep = tev_stage_texture_dependency(config, 0);
+-    floatIndCoord = tev_effective_texcoord(config, config.indStages[0].texCoordId);
+-    floatInd = st.indTexStage == 0 && st.indTexFormat == GX_ITF_8 && st.indTexMtxId >= GX_ITM_0 &&
+-               st.indTexMtxId <= GX_ITM_2 && tev_indirect_wrap_mask(st.indTexWrapS) == -1 &&
+-               tev_indirect_wrap_mask(st.indTexWrapT) == -1 && !st.indTexAddPrev &&
+-               st.indTexAlphaSel == GX_ITBA_OFF && dep.texCoordId >= 0 && dep.texMapId >= 0 &&
+-               floatIndCoord >= 0 && zTexStage != 0;
+-  }
+-#endif
+   for (int i = 0; i < info.usedIndStages.size(); ++i) {
+     if (!info.usedIndStages.test(i)) {
+       continue;
