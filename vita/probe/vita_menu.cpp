@@ -44,6 +44,7 @@ extern "C" int tww_vita_gpu_profile; // vita_runtime_hooks.cpp: painter phase ma
 extern int tww_vita_mist_lowres; // vita_runtime_hooks.cpp: LOW-RES MIST divisor (02.46)
 extern "C" void aurora_vita_set_merge_runs(int enabled);
 extern "C" void aurora_vita_set_colour_merge(int enabled); // mh3-aurora-vita-colour-merge.patch
+extern "C" void aurora_vita_set_tex_id_merge(int enabled); // mh3-aurora-vita-tex-id-merge.patch
 extern "C" void aurora_vita_set_gx_queue(int frames);
 extern "C" void aurora_vita_set_publish_batch(int bytes);
 extern "C" void aurora_vita_set_fast_arrays(int enabled);
@@ -114,6 +115,7 @@ volatile int g_cmprBc1 = 1;      // read at start-up: CMPR textures stay compres
 volatile int g_aspect = 1;       // read at start-up: 0 4:3, 1 16:9
 volatile int g_asyncShaders = 1; // live: 1 new shaders compile in the background
 volatile int g_gxThread = 2;     // read at start-up: 0 off, 1 on, 2 full
+volatile int g_texIdMerge = 1; // live: same image under a new texture id keeps merging (02.72)
 volatile int g_colourMerge = 1; // live: draws that differ only in TEV/konst colours merge (02.63)
 volatile int g_mergeRuns = 1;    // live: Aurora takes runs of strips in one pass
 volatile int g_gxQueue = 1;      // live: frames the GX worker may lag behind (GX THREAD FULL)
@@ -218,6 +220,7 @@ const Item kItems[] = {
     {"cpu_profile", "CPU PROFILE (LOG)", &tww_vita_cpu_profile, kOnOff, 2, ON_OFF, 0},
     {"merge_runs", "FAST STRIPS", &g_mergeRuns, kOnOff, 2, ON_OFF, 1},
     {"colour_merge", "MERGE COLOUR-ONLY DRAWS", &g_colourMerge, kOnOff, 2, ON_OFF, 1},
+    {"tex_id_merge", "MERGE SAME-TEXTURE DRAWS", &g_texIdMerge, kOnOff, 2, ON_OFF, 1},
     {"gx_batch", "GX BATCH", &g_gxBatch, kBatch, 3, KBYTES, 16},
     {"fast_arrays", "FAST ARRAYS", &g_fastArrays, kOnOff, 2, ON_OFF, 1},
     {"room_arrays", "RESIDENT ROOM GEOMETRY", &g_roomArrays, kOnOff, 2, ON_OFF, 1, 0},
@@ -293,6 +296,8 @@ void step(const Item& it, int dir)
         aurora_vita_set_merge_runs(g_mergeRuns);
     if (it.value == &g_colourMerge)
         aurora_vita_set_colour_merge(g_colourMerge);
+    if (it.value == &g_texIdMerge)
+        aurora_vita_set_tex_id_merge(g_texIdMerge);
     if (it.value == &g_gxQueue)
         aurora_vita_set_gx_queue(g_gxQueue);
     if (it.value == &g_gxBatch)
@@ -557,6 +562,7 @@ extern "C" void tww_vita_settings_load()
     pc::writef(2, "vita-settings-0257 shadow_half_rate=%d\n", tww_vita_shadow_half_rate);
     pc::writef(2, "vita-settings-0262 demo_realtime=%d\n", tww_vita_demo_realtime);
     pc::writef(2, "vita-settings-0263 colour_merge=%d\n", g_colourMerge);
+    pc::writef(2, "vita-settings-0272 tex_id_merge=%d\n", g_texIdMerge);
     aurora_vita_set_shader_test(g_shaderTest);
     aurora_vita_set_fast_texcoords(g_fastTex);
     aurora_vita_set_float_indirect(g_floatIndirect);
@@ -564,6 +570,7 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_set_fog(g_fog);
     aurora_vita_set_merge_runs(g_mergeRuns);
     aurora_vita_set_colour_merge(g_colourMerge);
+    aurora_vita_set_tex_id_merge(g_texIdMerge);
     aurora_vita_set_gx_queue(g_gxQueue);
     aurora_vita_set_publish_batch(g_gxBatch * 1024);
     aurora_vita_set_fast_arrays(g_fastArrays);

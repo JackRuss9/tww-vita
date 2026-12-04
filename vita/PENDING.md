@@ -29,7 +29,12 @@ codifica comandos de GameCube que el worker decodifica (40–65 ms por fotograma
    - 3a'. **Materiales nativos** (MH3 "material uniform blocks" / "compiled dispatch
      materials"): resolver el estado de cada material (TEV, texturas, pipeline, uniforms) una vez
      y reutilizarlo, en vez de procesar BP/XF por dibujo. Es lo que gasta el worker. Siguiente.
-   - 3b. Partículas (JPA) con lotes nativos (MH3 "particle batching").
+     02.72: medición `vita-tex-resolve` (por qué camino se resuelve cada textura). No hace falta
+     la escena del fuego para medir esto: basta mar y Fortaleza.
+   - 3b. Partículas (JPA) con lotes nativos (MH3 "particle batching"). 02.72, primer paso:
+     misma imagen con id de textura nuevo ya no rompe la fusión (MERGE SAME-TEXTURE DRAWS).
+     Por medir: dibujos de partículas por fotograma y fps en el fuego. Siguiente si hace falta:
+     matrices por partícula (L452) en una tabla como la de colores.
    - 3c. 2D/HUD (J2D) nativo (MH3 "HUD and text"): ~200–300 dibujos por fotograma.
    - 3d. Superficie del mar y efectos de agua.
    Sin tocar resolución ni densidad de hierba: los gráficos originales se mantienen.
