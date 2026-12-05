@@ -212,3 +212,15 @@ material-uniform-blocks.md, gx-replacement.md, fixed-shading-models.md).
 - Opciones: (a) reponer también el alfa de la lista translúcida del cielo (pase sin color; medir
   cuánto se come de la ganancia) y dejar las estrellas a resolución completa; (b) shaders fijos
   y baratos para cúpula y nubes a resolución completa (la vía MH3).
+
+## Principio acordado (5 dic)
+
+Siempre que sea posible, aligerar el trabajo de lo que se dibuja (shaders fijos, menos
+dibujados, menos estado), pero nunca bajando resoluciones. LOW-RES SKY queda solo como prueba.
+
+## Estado "al estilo MH3" (5 dic)
+
+- Hecho: partículas con colores empaquetados (02.85; ~98 % de uniones solo-color).
+- A medias: partículas con texturas distintas; registro de escrituras y caché de texturas (3a').
+- Sin empezar: productor nativo de JPA; bloques de material (uniforms); shaders fijos
+  (siguiente: cielo -> partículas -> mar); bind groups.
