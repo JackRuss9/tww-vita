@@ -221,6 +221,17 @@ dibujados, menos estado), pero nunca bajando resoluciones. LOW-RES SKY queda sol
 ## Estado "al estilo MH3" (5 dic)
 
 - Hecho: partículas con colores empaquetados (02.85; ~98 % de uniones solo-color).
-- A medias: partículas con texturas distintas; registro de escrituras y caché de texturas (3a').
+- En prueba (02.91): partículas con texturas distintas en un mismo dibujado (4 ranuras de
+  textura por dibujado combinado, opción MERGE PARTICLE TEXTURES). Medir `tex_swaps`,
+  `tex_joined`, `slots_full` en `vita-colour-merge` y fps en tormenta/lluvia.
+- A medias: registro de escrituras y caché de texturas (3a').
 - Sin empezar: productor nativo de JPA; bloques de material (uniforms); shaders fijos
   (siguiente: cielo -> partículas -> mar); bind groups.
+
+## Tras la 02.91 (pendiente del log)
+
+- Fuentes completas del cielo en `ux0:data/tww/vita-sky-shaders.txt` -> diseñar los shaders
+  fijos de cúpula, nubes y material `h4bf1c5c6` a resolución completa.
+- Si `slots_full` es alto: más ranuras (8 unidades) o tablas por textura.
+- Siguen: uniforms de material (`vtxStart` fuera del bloque), bind groups, productor nativo de
+  JPA, coste del hilo de audio en tormenta, niebla original a ~30 fps, Gohma/Ganondorf.
