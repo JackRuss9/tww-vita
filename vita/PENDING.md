@@ -204,3 +204,11 @@ material-uniform-blocks.md, gx-replacement.md, fixed-shading-models.md).
   resolución. Si el cielo se ve mal, alternativa: shaders fijos para nubes y cúpula.
 - Con las partículas de lluvia/salpicaduras (~850) vuelven `no_table` altos: en esas ventanas la
   variante de tabla se enfría o no se usa (pendiente de mirar).
+
+## Cielo en mar abierto (pendiente, 02.89)
+
+- LOW-RES SKY daba 11–13 -> 15–17 fps en mar abierto, pero rompe capas de agua (estela, agua
+  bajo barcos e islas, burbujas de tornados) y hace parpadear estrellas. Desactivado por defecto.
+- Opciones: (a) reponer también el alfa de la lista translúcida del cielo (pase sin color; medir
+  cuánto se come de la ganancia) y dejar las estrellas a resolución completa; (b) shaders fijos
+  y baratos para cúpula y nubes a resolución completa (la vía MH3).

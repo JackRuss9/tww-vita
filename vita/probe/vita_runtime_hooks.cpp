@@ -626,7 +626,7 @@ extern "C" void* pc_fire_lowres_target(unsigned int* w, unsigned int* h)
 // 02.86 LOW-RES SKY (m_Do_graphic.cpp, switchwaker-vita-lowres-sky.patch): the sky lists drawn
 // at half the EFB's width and height. Its own buffer.
 extern "C" int tww_vita_sky_lowres;
-int tww_vita_sky_lowres = 2; // vita_menu.cpp LOW-RES SKY (2 or 0)
+int tww_vita_sky_lowres = 0; // vita_menu.cpp LOW-RES SKY (2 or 0); off by default since 02.89
 extern "C" void* tww_vita_sky_lowres_target(unsigned int* w, unsigned int* h)
 {
     const int div = tww_vita_sky_lowres;

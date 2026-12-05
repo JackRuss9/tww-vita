@@ -2799,3 +2799,14 @@ equivocada. Ahora se guarda la proyección con `GXGetProjectionv` antes del ciel
 con `GXSetProjectionv`. Probablemente explica también las bandas de la 02.86.
 
 El parche `switchwaker-vita-lowres-sky.patch` incluye ya este cambio.
+
+## 02.89 — LOW-RES SKY desactivado por defecto
+
+Con la 02.88 la proyección ya era correcta, pero con LOW-RES SKY seguían fallando: estrellas que
+parpadean (puntos pequeños a media resolución), la estela trasera del barco, el agua bajo el
+barco de Terri y alrededor de las islas (falta una capa de agua) y las burbujas de los tornados
+por encima del agua. Las capas de agua parecen depender del alfa (o la profundidad) que dejan en
+el EFB las nubes y estrellas (lista translúcida del cielo), que el pase de la 02.87 no repone.
+
+- La opción pasa a llamarse LOW-RES SKY (TEST) (clave `lowres_sky2`) y viene desactivada: el juego
+  se ve como el original y el cielo vuelve a costar ~40 ms de GPU en mar abierto.

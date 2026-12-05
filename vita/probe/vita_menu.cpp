@@ -103,7 +103,7 @@ volatile int g_bpFilter = 1; // 02.52: the game thread drops BP writes the worke
 volatile int g_nativeSkinned = 1; // 02.49: skeleton models registered for the native path as they load
 volatile int g_nativeXlu = 1;    // 02.48: blended parts of registered models use the native vertex path
 volatile int g_lowresFire = 0;  // 02.74: additive distortion particles at half resolution (02.75: off by default)
-volatile int g_lowresSky = 1;    // 02.86: sky lists at half resolution (m_Do_graphic.cpp)
+volatile int g_lowresSky = 0;    // 02.86: sky lists at half resolution (m_Do_graphic.cpp); 02.89: off by default (water layers, stars)
 volatile int g_lowresMist = 1;   // 02.46: mist at 1/4 resolution (pc_gpu_hooks.cpp)
 volatile int g_copyFilter = 0;   // 02.45: GX vertical copy filter on EFB copies
 volatile int g_blendTest = 1;    // 02.44: alpha test of blended draws as a zero output
@@ -203,7 +203,7 @@ const Item kItems[] = {
     {"blend_test", "ALPHA TEST AS BLEND", &g_blendTest, kOnOff, 2, ON_OFF, 1},
     {"copy_filter", "EFB COPY FILTER", &g_copyFilter, kOnOff, 2, ON_OFF, 0},
     {"lowres_mist", "LOW-RES MIST", &g_lowresMist, kOnOff, 2, ON_OFF, 1},
-    {"lowres_sky", "LOW-RES SKY", &g_lowresSky, kOnOff, 2, ON_OFF, 1},
+    {"lowres_sky2", "LOW-RES SKY (TEST)", &g_lowresSky, kOnOff, 2, ON_OFF, 0},
     {"lowres_fire2", "LOW-RES FIRE", &g_lowresFire, kOnOff, 2, ON_OFF, 0},
     {"native_xlu", "NATIVE TRANSLUCENT SHAPES", &g_nativeXlu, kOnOff, 2, ON_OFF, 1},
     {"native_skinned", "NATIVE SKINNED MODELS (NEXT AREA)", &g_nativeSkinned, kOnOff, 2, ON_OFF, 1},
