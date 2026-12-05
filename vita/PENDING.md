@@ -251,3 +251,10 @@ dibujados, menos estado), pero nunca bajando resoluciones. LOW-RES SKY queda sol
 - Siguiente según el reparto: nubes (3 capas a pantalla completa, 4 lecturas) -> shader fijo
   o menos capas; niebla por píxel en el cielo (división) -> por vértice.
 - Hilo de audio en tormenta: 45–55 ms por fotograma (pendiente).
+
+## Tras los logs de la 02.93 (tormenta)
+
+- FLOAT INDIRECT ALL: ~9 -> ~14 fps en tormenta (GPU 111 -> 68 ms). Comprobar que no hay fallos
+  visuales en mar/cielo.
+- Lo que más pesa ahora: dibujados con mezcla (~39 ms), cielo (~22 ms), coste fijo/vértices
+  (~22 ms). Con la 02.94, repartir el cielo entre `sky_indirect`, `sky_clouds` y `sky_other`.

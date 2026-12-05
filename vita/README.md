@@ -2879,3 +2879,17 @@ MAGIC AND AMMO y TELEPORT (izquierda/derecha eligen el destino, Cruz viaja: Wind
 salas de jefes). Un punto de entrada que el escenario no tenga usa el primero del escenario.
 
 Parches: `mh3-aurora-vita-sky-gpu.patch`, `switchwaker-vita-cheats2.patch`.
+
+## 02.94 — Modos de GPU PROFILE del cielo (corrección)
+
+Medido con la 02.93 en tormenta (mar abierto):
+
+- FLOAT INDIRECT ALL: GPU ~68 ms por fotograma y ~14 fps; con ONE STAGE (lo de antes),
+  ~111 ms y ~9 fps. Se crean 8 programas con la vía nueva (`float_ind_multi=8`).
+- SHARE TEXTURE READS: ningún par de mapas con la misma imagen (`alias_stages=0`), pero 33
+  programas reutilizan lecturas repetidas (`shared_samples=33`).
+- GPU PROFILE AUTO: sin el cielo, 47 ms (el cielo cuesta ~22 ms); sin los dibujados con mezcla,
+  31 ms (~39 ms); con solo la ventana pequeña, 22 ms (vértices y coste fijo).
+
+Los modos `sky_indirect`, `sky_clouds` y `sky_other` de la 02.93 no estaban en el ejecutable (la
+biblioteca gráfica no se había vuelto a enlazar); la 02.94 los incluye. Sin cambios de código.
