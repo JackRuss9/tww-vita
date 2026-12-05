@@ -1,0 +1,367 @@
+diff --git a/lib/gl/gl.hpp b/lib/gl/gl.hpp
+--- a/lib/gl/gl.hpp
++++ b/lib/gl/gl.hpp
+@@ -299,6 +299,7 @@
+   std::array<float, 4> m_alphaReferences{};
+   bool m_usesAlphaReferences = false;
+   bool m_usesDiscard = false, m_replacesDepth = false;
++  unsigned char m_vitaKind = 0; // 02.93 GPU PROFILE: 1 indirect texturing, 2 three or more texture reads
+   GLuint m_program = 0;
+   bool m_failed = false;
+ };
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -71,6 +71,7 @@
+ } // namespace aurora::gx::fifo
+ extern "C" void aurora_vita_set_tex_swap_join(int enabled) { aurora::gx::fifo::g_vitaTexSwapJoin = enabled; }
+ extern "C" void aurora_vita_tex_resolve_counts(unsigned* out);
++namespace aurora::gx { extern unsigned g_vitaFloatIndirectMulti, g_vitaTexAliasStages, g_vitaSharedSamples; }
+ namespace aurora::gx { bool vita_may_be_copy_destination(const void* address) noexcept; unsigned vita_take_texture_digests() noexcept; unsigned vita_take_identity_revalidated() noexcept; }
+ namespace aurora::gx::fifo {
+ static unsigned short s_dirtyLines[64];
+@@ -2492,6 +2493,8 @@
+     const CachedPipelineState* state = nullptr;
+     u32 generation = 0;
+     u32 sampleCount = 0;
++    u32 texGeneration = 0; // 02.93: textures seen when the alias was computed
++    u32 alias = 0;
+     GXPrimitive prim = static_cast<GXPrimitive>(0);
+     GXVtxFmt fmt = static_cast<GXVtxFmt>(0);
+   };
+@@ -2503,7 +2506,12 @@
+ 
+   if (memo.state != nullptr && memo.generation == generation && memo.sampleCount == sampleCount &&
+       memo.prim == prim && memo.fmt == fmt) LIKELY {
+-    return *memo.state;
++    // 02.93: textures are not pipeline state, but which maps share an image is.
++    if (memo.texGeneration == g_textureStateGeneration)
++      return *memo.state;
++    memo.texGeneration = g_textureStateGeneration;
++    if (vita_texture_alias() == memo.alias)
++      return *memo.state;
+   }
+ 
+   PipelineConfig config{};
+@@ -2515,6 +2523,8 @@
+       .state = &state,
+       .generation = generation,
+       .sampleCount = sampleCount,
++      .texGeneration = g_textureStateGeneration,
++      .alias = config.shaderConfig.vitaTexAlias,
+       .prim = prim,
+       .fmt = fmt,
+   };
+@@ -3891,7 +3901,8 @@
+     int n = std::snprintf(pl, sizeof pl, "vita-sky-census");
+     unsigned total = 0;
+     for (const auto& e : s_skyCensus) total += e.draws;
+-    n += std::snprintf(pl + n, sizeof pl - n, " draws=%u", total / frames);
++    n += std::snprintf(pl + n, sizeof pl - n, " draws=%u float_ind_multi=%u alias_stages=%u shared_samples=%u", total / frames,
++                       g_vitaFloatIndirectMulti, g_vitaTexAliasStages, g_vitaSharedSamples);
+     for (unsigned k = 0; k < 8 && n < 520; ++k) {
+       const auto& e = s_skyCensus[order[k]];
+       if (e.draws / frames == 0) break;
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -2065,6 +2065,41 @@
+   return indexSize;
+ }
+ 
++int g_vitaTexAlias = 1; // 02.93: SHARE TEXTURE SAMPLES
++u32 vita_texture_alias() noexcept {
++  if (!g_vitaTexAlias)
++    return 0;
++  u32 used = 0;
++  for (u32 i = 0; i < g_gxState.numTevStages; ++i) {
++    const auto& st = g_gxState.tevStages[i];
++    if (st.texMapId != GX_TEXMAP_NULL && st.texMapId < MaxTextures)
++      used |= 1u << underlying(st.texMapId);
++  }
++  if ((used & (used - 1)) == 0)
++    return 0;
++  u32 alias = 0;
++  for (u32 j = 1; j < MaxTextures; ++j) {
++    if (!(used & (1u << j)))
++      continue;
++    const auto& b = g_gxState.loadedTextures[j];
++    if (b.data == nullptr)
++      continue;
++    for (u32 i = 0; i < j; ++i) {
++      if (!(used & (1u << i)) || (alias >> (4 * i)) & 8u)
++        continue;
++      const auto& a = g_gxState.loadedTextures[i];
++      if (a.data == b.data && a.width() == b.width() && a.height() == b.height() && a.format() == b.format() &&
++          a.tlut == b.tlut && a.flags == b.flags && a.mode0 == b.mode0 && a.mode1 == b.mode1 &&
++          a.texDataVersion == b.texDataVersion) {
++        alias |= (8u | i) << (4 * j);
++        break;
++      }
++    }
++  }
++  return alias;
++}
++extern "C" void aurora_vita_set_tex_alias(int enabled) { g_vitaTexAlias = enabled; }
++
+ void populate_pipeline_config(PipelineConfig& config, GXPrimitive primitive, GXVtxFmt fmt) noexcept {
+ 
+   const auto& vtxFmt = g_gxState.vtxFmts[fmt];
+@@ -2153,6 +2188,7 @@
+   }
+ 
+   config.shaderConfig.numIndStages = g_gxState.numIndStages;
++  config.shaderConfig.vitaTexAlias = vita_texture_alias();
+ 
+   for (u8 i = 0; i < MaxColorChannels; ++i) {
+     const auto& cc = g_gxState.colorChannelConfig[i];
+diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -504,6 +504,8 @@
+ // texture bindings and bind groups.
+ extern u32 g_textureStateGeneration;
+ inline void bump_texture_state() noexcept { ++g_textureStateGeneration; }
++// 02.93: ShaderConfig::vitaTexAlias for the current TEV stages and loaded textures.
++u32 vita_texture_alias() noexcept;
+ struct ShaderInfo;
+ struct MappedRenderState {
+   gfx::Viewport viewport{};
+@@ -629,6 +631,9 @@
+   AlphaCompare alphaCompare;
+   std::array<IndStage, MaxIndStages> indStages{};
+   u32 numIndStages = 0;
++  // 02.93 (Vita): texture maps that hold the same image with the same sampler as a lower map
++  // (4 bits per map: bit 3 set, bits 0-2 the lower map). Their samples are shared.
++  u32 vitaTexAlias = 0;
+ 
+   bool operator==(const ShaderConfig& rhs) const { return memcmp(this, &rhs, sizeof(*this)) == 0; }
+ };
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -1077,7 +1077,10 @@
+ int g_vitaFastTexcoords = 1;
+ // 02.70: one indirect stage feeding one TEV stage (the fire of the Ganondorf story, heat haze)
+ // computed in floats instead of the hardware's fixed-point integer steps.
+-int g_vitaFloatIndirect = 1;
++int g_vitaFloatIndirect = 2; // 02.93: 2 = also several TEV stages (FLOAT INDIRECT ALL)
++unsigned g_vitaFloatIndirectMulti = 0; // 02.93: programs built with FLOAT INDIRECT ALL
++unsigned g_vitaTexAliasStages = 0;     // 02.93: TEV stages that sample a lower map holding the same image
++unsigned g_vitaSharedSamples = 0;      // 02.93: texture reads reused from an earlier stage
+ // tww-vita FOG (next start): 0 FULL (GX range adjustment), 1 FAST (no range
+ // adjustment: its per-pixel table lookup on the screen x was ~40 ms of the
+ // exterior's main scene), 2 OFF.
+@@ -1330,6 +1333,31 @@
+                tev_indirect_wrap_mask(st.indTexWrapT) == -1 && !st.indTexAddPrev &&
+                st.indTexAlphaSel == GX_ITBA_OFF && dep.texCoordId >= 0 && dep.texMapId >= 0 &&
+                floatIndCoord >= 0 && zTexStage != 0;
++  } else if (g_vitaFloatIndirect >= 2 && fastTex && !nativeVertices && config.numIndStages == 1 &&
++             config.tevStageCount > 1 && zTexStage < 0) {
++    // 02.93 FLOAT INDIRECT ALL: several TEV stages, each either a plain indirect stage on indirect
++    // stage 0 (as above) or a stage without indirect texturing at all (the sea and sky of the
++    // open sea: two indirect stages and a combining stage, fully in integers until now).
++    floatIndCoord = tev_effective_texcoord(config, config.indStages[0].texCoordId);
++    floatInd = floatIndCoord >= 0;
++    bool anyIndirect = false;
++    for (u32 idx = 0; idx < config.tevStageCount && floatInd; ++idx) {
++      const auto& st = config.tevStages[idx];
++      const auto dep = tev_stage_texture_dependency(config, idx);
++      if (st.indTexMtxId == GX_ITM_OFF) {
++        floatInd = st.indTexWrapS == GX_ITW_OFF && st.indTexWrapT == GX_ITW_OFF && !st.indTexAddPrev &&
++                   st.indTexAlphaSel == GX_ITBA_OFF && !dep.needsFixedTexcoordState;
++        continue;
++      }
++      anyIndirect = true;
++      floatInd = st.indTexStage == 0 && st.indTexFormat == GX_ITF_8 && st.indTexMtxId >= GX_ITM_0 &&
++                 st.indTexMtxId <= GX_ITM_2 && tev_indirect_wrap_mask(st.indTexWrapS) == -1 &&
++                 tev_indirect_wrap_mask(st.indTexWrapT) == -1 && !st.indTexAddPrev &&
++                 st.indTexAlphaSel == GX_ITBA_OFF && dep.texCoordId >= 0 && dep.texMapId >= 0;
++    }
++    floatInd = floatInd && anyIndirect;
++    if (floatInd)
++      ++g_vitaFloatIndirectMulti;
+   }
+ #endif
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+@@ -1732,9 +1760,23 @@
+     fragmentFnPre += "\n    ivec2 t_TexCoord = vec2i(0);";
+   }
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  std::vector<std::pair<std::string, int>> vitaSamplesSeen; // 02.93
++#endif
+   for (int i = 0; i < config.tevStageCount; ++i) {
+     const auto& stage = config.tevStages[i];
+-    const auto textureDependency = tev_stage_texture_dependency(config, static_cast<u32>(i));
++    auto textureDependency = tev_stage_texture_dependency(config, static_cast<u32>(i));
++#ifdef TWW_GXM_RUNTIME_SHADERS
++    // 02.93: a map holding the same image (and sampler) as a lower map samples that one, so the
++    // two samples become one below.
++    if (textureDependency.texMapId > 0 && config.vitaTexAlias != 0) {
++      const u32 a = (config.vitaTexAlias >> (4 * textureDependency.texMapId)) & 0xFu;
++      if ((a & 8u) && info.sampledTextures.test(a & 7u)) {
++        textureDependency.texMapId = static_cast<int>(a & 7u);
++        ++g_vitaTexAliasStages;
++      }
++    }
++#endif
+     const bool needsIndirectCoord = stage.indTexMtxId != GX_ITM_OFF;
+     const bool hasIndirectStage = stage.indTexStage < config.numIndStages;
+     const bool needsTevTexCoord = textureDependency.needsFixedTexcoordState;
+@@ -1748,7 +1790,7 @@
+     const bool hasBaseCoord = textureDependency.texCoordId >= 0;
+     std::string uvIn;
+ 
+-    if (floatInd && i == 0) {
++    if (floatInd && needsIndirectCoord) {
+       const u32 n = static_cast<u32>(textureDependency.texCoordId), m = static_cast<u32>(textureDependency.texMapId);
+       const u32 mtxIdx = stage.indTexMtxId - GX_ITM_0;
+       std::string bias = "vec3(0.0)";
+@@ -1762,16 +1804,16 @@
+         bias = fmt::format("vec3({}, {}, {})", bs ? "-128.0" : "0.0", bt ? "-128.0" : "0.0", bu ? "-128.0" : "0.0");
+       }
+       fragmentFnPre += fmt::format(
+-          "\n    // TEV stage 0 indirect (float)"
+-          "\n    vec3 ind0_coordf = t_IndTexCoordF{0} + {1};"
+-          "\n    vec4 ind0_m0 = vec4(ubuf.ind_mtx[{2}]);"
+-          "\n    vec4 ind0_m1 = vec4(ubuf.ind_mtx[{3}]);"
+-          "\n    vec2 ind0_offf = vec2(ind0_m0.x * ind0_coordf.x + ind0_m0.z * ind0_coordf.y + ind0_m1.x * ind0_coordf.z,"
+-          "\n                         ind0_m0.y * ind0_coordf.x + ind0_m0.w * ind0_coordf.y + ind0_m1.y * ind0_coordf.z)"
+-          " * (exp2(-ind0_m1.z) / 1024.0);"
+-          "\n    vec2 ind0_uv = (tex{4}_uv * ubuf.texcoord{4}_scale.xy + ind0_offf) / ubuf.tex{5}_size_bias.xy;",
+-          underlying(stage.indTexStage), bias, mtxIdx * 2, mtxIdx * 2 + 1, n, m);
+-      uvIn = "ind0_uv";
++          "\n    // TEV stage {6} indirect (float)"
++          "\n    vec3 ind{6}_coordf = t_IndTexCoordF{0} + {1};"
++          "\n    vec4 ind{6}_m0 = vec4(ubuf.ind_mtx[{2}]);"
++          "\n    vec4 ind{6}_m1 = vec4(ubuf.ind_mtx[{3}]);"
++          "\n    vec2 ind{6}_offf = vec2(ind{6}_m0.x * ind{6}_coordf.x + ind{6}_m0.z * ind{6}_coordf.y + ind{6}_m1.x * ind{6}_coordf.z,"
++          "\n                         ind{6}_m0.y * ind{6}_coordf.x + ind{6}_m0.w * ind{6}_coordf.y + ind{6}_m1.y * ind{6}_coordf.z)"
++          " * (exp2(-ind{6}_m1.z) / 1024.0);"
++          "\n    vec2 ind{6}_uv = (tex{4}_uv * ubuf.texcoord{4}_scale.xy + ind{6}_offf) / ubuf.tex{5}_size_bias.xy;",
++          underlying(stage.indTexStage), bias, mtxIdx * 2, mtxIdx * 2 + 1, n, m, i);
++      uvIn = fmt::format("ind{}_uv", i);
+     } else if (needsTevTexCoord) {
+       fragmentFnPre += fmt::format("\n    // TEV stage {} indirect", i);
+ 
+@@ -1956,6 +1998,7 @@
+       }
+     }
+ 
++    const size_t sampleBegin = fragmentFnPre.size();
+     if (nativeVertices && (nativeZeroLodBiasMask & (1u << textureDependency.texMapId))) {
+       if(directCoordinate && textureDependency.texCoordId>=0 &&
+          config.tcgs[textureDependency.texCoordId].type==GX_TG_MTX3x4 &&
+@@ -1972,6 +2015,28 @@
+           fmt::format("\n    {3} sampled{0} = texture(tex{1}, {2}, ubuf.tex{1}_size_bias.z);", i,
+                       textureDependency.texMapId, uvIn, colourVec4);
+     }
++#ifdef TWW_GXM_RUNTIME_SHADERS
++    // 02.93: the same texture read with the same coordinates as an earlier stage reuses it.
++    {
++      const std::string line = fragmentFnPre.substr(sampleBegin);
++      const size_t eq = line.find(" = ");
++      if (eq != std::string::npos) {
++        const std::string expr = line.substr(eq + 3);
++        bool shared = false;
++        for (const auto& [seenExpr, seenStage] : vitaSamplesSeen) {
++          if (seenExpr == expr) {
++            fragmentFnPre.resize(sampleBegin);
++            fragmentFnPre += fmt::format("\n    {1} sampled{0} = sampled{2};", i, colourVec4, seenStage);
++            ++g_vitaSharedSamples;
++            shared = true;
++            break;
++          }
++        }
++        if (!shared)
++          vitaSamplesSeen.emplace_back(expr, i);
++      }
++    }
++#endif
+     if (g_vitaShaderTest == 3) // SHADER TEST 3: no texture reads, the TEV maths stays
+       fragmentFnPre += fmt::format("\n    sampled{0} = vec4(0.5, 0.5, 0.5, 1.0);", i);
+   }
+diff --git a/lib/gxm/renderer.cpp b/lib/gxm/renderer.cpp
+--- a/lib/gxm/renderer.cpp
++++ b/lib/gxm/renderer.cpp
+@@ -99,6 +99,7 @@
+ struct NativeProgram {
+   std::string label;
+   bool usesDiscard = false, replacesDepth = false;
++  unsigned char vitaKind = 0; // 02.93
+   std::shared_ptr<PatchedProgram> program;
+   std::vector<std::pair<std::string, int>> samplers;
+   // "aur_size_<sampler>" per sampler, built once (a string a draw before).
+@@ -457,7 +458,7 @@
+   bool vita_profile_skips() {
+     const auto found = programs.find(state.program);
+     const bool alphaTest = found != programs.end() && found->second.usesDiscard;
+-    return gxm::vita_profile_skips(state.raster.blend, alphaTest);
++    return gxm::vita_profile_skips(state.raster.blend, alphaTest, found != programs.end() ? found->second.vitaKind : 0);
+   }
+ 
+   void prepare(GLuint id) {
+@@ -1620,6 +1621,12 @@
+     // properties until the compiled program can provide exact flags.
+     m_usesDiscard = m_desc.fragment.find("discard;") != std::string::npos;
+     m_replacesDepth = m_desc.fragment.find("gl_FragDepth =") != std::string::npos;
++    {
++      unsigned reads = 0;
++      for (size_t p = 0; (p = m_desc.fragment.find("texture(tex", p)) != std::string::npos; ++p)
++        ++reads;
++      m_vitaKind = m_desc.fragment.find("// Indirect stage") != std::string::npos ? 1 : reads >= 3 ? 2 : 0;
++    }
+   });
+ }
+ 
+@@ -1656,6 +1663,7 @@
+ 
+     native.usesDiscard = m_usesDiscard;
+     native.replacesDepth = m_replacesDepth;
++    native.vitaKind = m_vitaKind;
+     native.nativeMaterialVertices = m_desc.nativeMaterialVertices;
+     native.nativeMeshLayout = m_desc.nativeMeshLayout;
+     native.shaded = m_desc.cg;
+diff --git a/lib/gxm/vita_profile.hpp b/lib/gxm/vita_profile.hpp
+--- a/lib/gxm/vita_profile.hpp
++++ b/lib/gxm/vita_profile.hpp
+@@ -33,11 +33,14 @@
+   VitaSkipNone = 0,
+   VitaSkipBg, VitaSkipActor, VitaSkipXluBg, VitaSkipXlu, VitaSkipParticle, VitaSkipPost, VitaSkip2d, VitaSkipSky,
+   VitaSkipBlend, VitaSkipAlphaTest, VitaSkipSmall,
++  // 02.93: sky pieces: indirect-textured sky draws, sky draws with 3+ texture reads (clouds), the rest of the sky.
++  VitaSkipSkyIndirect, VitaSkipSkyClouds, VitaSkipSkyOther,
+   VitaSkipCount
+ };
+ inline constexpr const char* VitaSkipNames[VitaSkipCount] = {
+-    "none", "bg", "actor", "xlu_bg", "xlu", "particle", "post", "2d", "sky", "blended", "alphatest", "small"};
+-inline constexpr int VitaSkipGroup[VitaSkipCount] = {-1, 2, 3, 4, 5, 6, 7, 8, 1, -1, -1, -1};
++    "none", "bg", "actor", "xlu_bg", "xlu", "particle", "post", "2d", "sky", "blended", "alphatest", "small",
++    "sky_indirect", "sky_clouds", "sky_other"};
++inline constexpr int VitaSkipGroup[VitaSkipCount] = {-1, 2, 3, 4, 5, 6, 7, 8, 1, -1, -1, -1, -1, -1, -1};
+ 
+ extern int g_vitaPhase;
+ extern std::atomic<uint32_t> g_vitaGroupDraws[VitaGroupCount][3];
+@@ -45,7 +48,7 @@
+ extern char g_vitaSceneTag[28];
+ 
+ // Counts the draw; true when the current skip mode drops it.
+-inline bool vita_profile_skips(bool blended, bool alphaTest) {
++inline bool vita_profile_skips(bool blended, bool alphaTest, unsigned char kind = 0) {
+   const int group = vita_phase_group(g_vitaPhase);
+   g_vitaGroupDraws[group][0].fetch_add(1, std::memory_order_relaxed);
+   if (blended)
+@@ -59,6 +62,12 @@
+     return blended;
+   if (skip == VitaSkipAlphaTest)
+     return alphaTest;
++  if (skip >= VitaSkipSkyIndirect) {
++    if (group != 1)
++      return false;
++    const unsigned char want = skip == VitaSkipSkyIndirect ? 1 : skip == VitaSkipSkyClouds ? 2 : 0;
++    return kind == want;
++  }
+   return VitaSkipGroup[skip] == group;
+ }
+ } // namespace aurora::gxm

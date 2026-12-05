@@ -34,7 +34,8 @@ void aurora_vita_set_async_offscreen(int enabled);
 void aurora_vita_set_render_thread(int enabled);
 void aurora_vita_set_shader_test(int mode);
 void aurora_vita_set_fast_texcoords(int enabled);
-void aurora_vita_set_float_indirect(int enabled); // mh3-aurora-vita-float-indirect.patch
+void aurora_vita_set_float_indirect(int enabled); // mh3-aurora-vita-float-indirect.patch (02.93: 2 = all stages)
+void aurora_vita_set_tex_alias(int enabled);      // mh3-aurora-vita-sky-gpu.patch
 void aurora_vita_set_fog(int mode);
 int aurora_vita_shaders_compiling();
 extern int tww_vita_fast_grass_enabled;
@@ -93,6 +94,12 @@ volatile int tww_vita_cheat_weather = 0;     // 0 game, 1 sun, 2 clouds, 3 light
 volatile int tww_vita_cheat_time = -1;       // hour to jump to (-1: keep); applied when the serial changes
 volatile int tww_vita_cheat_time_serial = 0;
 volatile int tww_vita_cheat_freeze_time = 0; // the clock stops
+// 02.93
+volatile int tww_vita_cheat_health = 0;        // life refilled
+volatile int tww_vita_cheat_ammo = 0;          // magic, arrows and bombs refilled
+volatile int tww_vita_cheat_clock_speed = 1;   // 1, 10 or 60 times the game's clock
+volatile int tww_vita_cheat_teleport = 0;      // destination (d_kankyo.cpp kVitaTeleports); action
+volatile int tww_vita_cheat_teleport_serial = 0;
 }
 
 namespace {
@@ -128,7 +135,8 @@ void vita_apply_gpu_profile()
     aurora_vita_set_gpu_timing(g_gpuTiming || g_gpuProfile);
 }
 volatile int g_fog = 1;          // read at start-up: 0 FULL, 1 FAST (no range adjustment), 2 OFF
-volatile int g_floatIndirect = 1; // 02.70 read at start-up: plain indirect stages in floats
+volatile int g_floatIndirect = 2; // 02.70 read at start-up: plain indirect stages in floats (02.93: 2 = ALL)
+volatile int g_texAlias = 1;      // 02.93 live: maps holding the same image share one texture read
 volatile int g_fastTex = 1;      // read at start-up: float texture coordinates and fog; 1 PIXEL, 2 VERTEX (slow vertex recompiles)
 volatile int g_cmprBc1 = 1;      // read at start-up: CMPR textures stay compressed (UBC1) when enabled
 volatile int g_aspect = 1;       // read at start-up: 0 4:3, 1 16:9
@@ -175,7 +183,7 @@ struct AutoRes {
     uint64_t blockedUntil = 0;
 } g_auto;
 
-enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS, WINDFALL_GXM, WEATHER, HOUR };
+enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS, WINDFALL_GXM, WEATHER, HOUR, FLOAT_IND, SPEED, PLACE };
 struct Item {
     const char* key;
     const char* label;
@@ -193,6 +201,7 @@ constexpr int Item::*kPreviousDefaults[] = {
     &Item::legacyDefault, &Item::performanceDefault, &Item::fidelityDefault, &Item::shaderDefault,
 };
 const int kOnOff[] = {1, 0};
+const int kFloatInd[] = {2, 1, 0};
 const int kShadowModes[] = {1, 2, 0};
 const int kGxThread[] = {0, 1, 2};
 const int kNativeGxm[] = {0, 1, 2, 3};
@@ -210,7 +219,8 @@ const Item kItems[] = {
     {"audio", "AUDIO (NEXT START)", &g_audio, kOnOff, 2, ON_OFF, 1},
     {"fog", "FOG (NEXT START)", &g_fog, kGxThread, 3, FOG_MODE, 1, -1, -1, 0},
     {"fast_tex", "FAST TEXCOORDS (NEXT START)", &g_fastTex, kGxThread, 3, FAST_TEX, 1, -1, -1, 0},
-    {"float_indirect", "FLOAT INDIRECT (NEXT START)", &g_floatIndirect, kOnOff, 2, ON_OFF, 1},
+    {"float_indirect2", "FLOAT INDIRECT (NEXT START)", &g_floatIndirect, kFloatInd, 3, FLOAT_IND, 2},
+    {"tex_alias", "SHARE TEXTURE READS", &g_texAlias, kOnOff, 2, ON_OFF, 1},
     {"shader_test", "SHADER TEST (NEXT START)", &g_shaderTest, kShaderTests, 7, SHADER_TEST, 0},
     {"gpu_timing", "GPU TIMING (SLOW, LOG)", &g_gpuTiming, kOnOff, 2, ON_OFF, 0},
     {"blend_test", "ALPHA TEST AS BLEND", &g_blendTest, kOnOff, 2, ON_OFF, 1},
@@ -270,11 +280,23 @@ constexpr int kCount = int(sizeof kItems / sizeof kItems[0]);
 // 02.92: the cheats menu. TIME OF DAY is an action (not saved): choosing an hour jumps to it.
 const int kWeathers[] = {0, 1, 2, 3, 4, 5, 6};
 const int kHours[] = {-1, 6, 9, 12, 15, 18, 21, 0, 3};
+const int kSpeeds[] = {1, 10, 60};
+// Same order as kVitaTeleports in d_kankyo.cpp (switchwaker-vita-cheats.patch).
+const char* const kPlaceNames[] = {"CHOOSE", "WINDFALL", "DRAGON ROOST CAVE", "GOHMA", "FOREST HAVEN",
+                                   "FORBIDDEN WOODS", "KALLE DEMOS", "TOWER OF THE GODS", "GOHDAN",
+                                   "FORSAKEN FORTRESS", "HYRULE CASTLE", "EARTH TEMPLE", "JALHALLA",
+                                   "WIND TEMPLE", "MOLGERA", "GANON TOWER", "PUPPET GANON", "GANONDORF"};
+constexpr int kPlaceCount = int(sizeof kPlaceNames / sizeof kPlaceNames[0]);
+const int kPlaces[kPlaceCount] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17};
 const Item kCheats[] = {
     {"all_songs", "ALL WIND WAKER SONGS", &tww_vita_cheat_songs, kOnOff, 2, ON_OFF, 0},
     {"weather", "WEATHER", &tww_vita_cheat_weather, kWeathers, 7, WEATHER, 0},
     {"time", "TIME OF DAY", &tww_vita_cheat_time, kHours, 9, HOUR, -1},
     {"freeze_time", "STOP THE CLOCK", &tww_vita_cheat_freeze_time, kOnOff, 2, ON_OFF, 0},
+    {"clock_speed", "CLOCK SPEED", &tww_vita_cheat_clock_speed, kSpeeds, 3, SPEED, 1},
+    {"health", "INFINITE HEALTH", &tww_vita_cheat_health, kOnOff, 2, ON_OFF, 0},
+    {"ammo", "INFINITE MAGIC AND AMMO", &tww_vita_cheat_ammo, kOnOff, 2, ON_OFF, 0},
+    {"teleport", "TELEPORT (CROSS: GO)", &tww_vita_cheat_teleport, kPlaces, kPlaceCount, PLACE, 0},
 };
 constexpr int kCheatCount = int(sizeof kCheats / sizeof kCheats[0]);
 constexpr char kCheatFile[] = "ux0:data/tww/cheats.txt";
@@ -319,7 +341,7 @@ void save_cheats()
     char text[512];
     int length = std::snprintf(text, sizeof text, "# SwitchWaker Vita cheats. The in-game menu (D-pad left + Circle) writes this file.\n");
     for (const Item& it : kCheats)
-        if (it.value != &tww_vita_cheat_time)
+        if (it.value != &tww_vita_cheat_time && it.value != &tww_vita_cheat_teleport)
             length += std::snprintf(text + length, sizeof text - length, "%s=%d\n", it.key, *it.value);
     sceIoWrite(file, text, static_cast<SceSize>(length));
     sceIoClose(file);
@@ -335,7 +357,7 @@ void load_cheats()
     sceIoClose(file);
     text[length > 0 ? length : 0] = '\0';
     for (const Item& it : kCheats) {
-        if (it.value == &tww_vita_cheat_time)
+        if (it.value == &tww_vita_cheat_time || it.value == &tww_vita_cheat_teleport)
             continue;
         char key[40];
         std::snprintf(key, sizeof key, "\n%s=", it.key);
@@ -361,7 +383,8 @@ void step(const Item& it, int dir)
     if (g_menu == &kCheatMenu) {
         if (it.value == &tww_vita_cheat_time)
             ++tww_vita_cheat_time_serial;
-        save_cheats();
+        if (it.value != &tww_vita_cheat_teleport)
+            save_cheats();
         return;
     }
     if (it.value == &g_showFps)
@@ -398,6 +421,8 @@ void step(const Item& it, int dir)
         aurora_vita_set_tex_id_merge(g_texIdMerge);
     if (it.value == &g_texSwapJoin)
         aurora_vita_set_tex_swap_join(g_texSwapJoin);
+    if (it.value == &g_texAlias)
+        aurora_vita_set_tex_alias(g_texAlias);
     if (it.value == &g_nativeTexMemo)
         aurora_vita_set_native_tex_memo(g_nativeTexMemo);
     if (it.value == &g_guestWrites)
@@ -535,7 +560,7 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
     const int shown = listCount < kRowsShown ? listCount : kRowsShown;
     const int top = g_top;
     const int x0 = 40, y0 = 30, pad = 14, valueCol = 34 * kCellW;
-    const int w = 47 * kCellW + 2 * pad, h = (shown + 5) * kLineH + 2 * pad;
+    const int w = 52 * kCellW + 2 * pad, h = (shown + 5) * kLineH + 2 * pad;
     c.color = 0xff301010;
     c.rect(x0, y0, w, h);
     c.color = 0xff1ac0f2;
@@ -556,7 +581,7 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
         }
         c.color = 0xffffffff;
         c.text(x0 + pad, y, it.label);
-        char v[16];
+        char v[24];
         if (it.shown == ON_OFF)
             std::snprintf(v, sizeof v, "%s", *it.value ? "ON" : "OFF");
         else if (it.shown == ASPECT)
@@ -585,6 +610,12 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
             static constexpr const char* weathers[] = {"GAME", "SUN", "CLOUDS", "LIGHT RAIN", "RAIN", "STORM", "THUNDER"};
             std::snprintf(v, sizeof v, "%s", weathers[*it.value]);
         }
+        else if (it.shown == FLOAT_IND)
+            std::snprintf(v, sizeof v, "%s", *it.value == 2 ? "ALL" : *it.value ? "ONE STAGE" : "OFF");
+        else if (it.shown == SPEED)
+            std::snprintf(v, sizeof v, "X%d", *it.value);
+        else if (it.shown == PLACE)
+            std::snprintf(v, sizeof v, "%s", kPlaceNames[*it.value]);
         else if (it.shown == HOUR)
         {
             if (*it.value < 0)
@@ -694,6 +725,7 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_set_shader_test(g_shaderTest);
     aurora_vita_set_fast_texcoords(g_fastTex);
     aurora_vita_set_float_indirect(g_floatIndirect);
+    aurora_vita_set_tex_alias(g_texAlias);
     pc::writef(2, "vita-settings-0270 float_indirect=%d\n", g_floatIndirect);
     aurora_vita_set_fog(g_fog);
     aurora_vita_set_merge_runs(g_mergeRuns);
@@ -870,6 +902,23 @@ extern "C" bool tww_vita_menu_pad(uint32_t buttons)
         top = selected - kRowsShown + 1;
     g_top = top;
     g_selected = selected;
+    const Item& row = g_menu->items[selected];
+    if (row.value == &tww_vita_cheat_teleport) {
+        // TELEPORT: left/right choose the place, Cross goes there (the menu closes).
+        if (pressed & SCE_CTRL_RIGHT)
+            step(row, 1);
+        if (pressed & SCE_CTRL_LEFT)
+            step(row, -1);
+        if ((pressed & SCE_CTRL_CROSS) && tww_vita_cheat_teleport > 0) {
+            ++tww_vita_cheat_teleport_serial;
+            pc::writef(2, "vita-cheat-teleport %s\n", kPlaceNames[tww_vita_cheat_teleport]);
+            g_cheatSelected = g_selected;
+            g_cheatTop = g_top;
+            g_open = false;
+            g_waitRelease = true;
+        }
+        return true;
+    }
     if (pressed & (SCE_CTRL_CROSS | SCE_CTRL_RIGHT))
         step(g_menu->items[selected], 1);
     if (pressed & SCE_CTRL_LEFT)

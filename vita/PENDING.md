@@ -241,3 +241,13 @@ dibujados, menos estado), pero nunca bajando resoluciones. LOW-RES SKY queda sol
 - Menú de trucos (D-pad izquierda + Círculo): melodías, tiempo atmosférico, hora y reloj
   parado, para probar día/noche, lluvia y tormenta. Comprobar que los eventos de la historia
   que enseñan melodías siguen funcionando si se activan antes de tiempo.
+
+## Tras el log de la 02.91 (lluvia)
+
+- Partículas: 840 -> 21 dibujados por fotograma, sin cambio de fps: el límite es la GPU
+  (begin_frame espera 15–50 ms). Núcleos de CPU ociosos un 30–50 %.
+- 02.93: FLOAT INDIRECT ALL + SHARE TEXTURE READS para cielo/mar. Medir con GPU PROFILE AUTO
+  (`sky_indirect`, `sky_clouds`, `sky_other`) y comparar fps con FLOAT INDIRECT ONE STAGE.
+- Siguiente según el reparto: nubes (3 capas a pantalla completa, 4 lecturas) -> shader fijo
+  o menos capas; niebla por píxel en el cielo (división) -> por vértice.
+- Hilo de audio en tormenta: 45–55 ms por fotograma (pendiente).

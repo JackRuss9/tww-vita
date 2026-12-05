@@ -1,0 +1,112 @@
+diff --git a/game/src/d/d_kankyo.cpp b/game/src/d/d_kankyo.cpp
+--- a/game/src/d/d_kankyo.cpp
++++ b/game/src/d/d_kankyo.cpp
+@@ -2172,6 +2172,36 @@
+ // Vita cheats menu (D-pad left + Circle, vita_menu.cpp): songs, weather and the clock.
+ extern "C" volatile int tww_vita_cheat_songs, tww_vita_cheat_weather, tww_vita_cheat_time,
+     tww_vita_cheat_time_serial, tww_vita_cheat_freeze_time;
++// 02.93: more test cheats.
++extern "C" volatile int tww_vita_cheat_health, tww_vita_cheat_ammo, tww_vita_cheat_clock_speed,
++    tww_vita_cheat_teleport, tww_vita_cheat_teleport_serial;
++
++struct VitaTeleport {
++    const char* stage;
++    s16 point;
++};
++// Index = the menu's TELEPORT choice (vita_menu.cpp kTeleportNames). The room comes from the
++// stage's player start (room -1); an unknown start falls back to the first one (d_stage.cpp).
++static const VitaTeleport kVitaTeleports[] = {
++    {NULL, 0},        // keep
++    {"sea", 5},       // Windfall Island
++    {"M_NewD2", 0},   // Dragon Roost Cavern
++    {"M_DragB", 0},   // Gohma
++    {"Omori", 0},     // Forest Haven
++    {"kindan", 0},    // Forbidden Woods
++    {"kinBOSS", 0},   // Kalle Demos
++    {"Siren", 0},     // Tower of the Gods
++    {"SirenB", 0},    // Gohdan
++    {"MajyuE", 0},    // Forsaken Fortress
++    {"Hyrule", 0},    // Hyrule Castle
++    {"M_Dai", 0},     // Earth Temple
++    {"M_DaiB", 0},    // Jalhalla
++    {"kaze", 0},      // Wind Temple
++    {"kazeB", 0},     // Molgera
++    {"GanonA", 0},    // Ganon's Tower
++    {"GanonK", 0},    // Puppet Ganon
++    {"GTower", 0},    // Ganondorf
++};
+ 
+ // Returns true when the cheat decides the weather (the game's own weather is skipped).
+ static bool vita_cheats() {
+@@ -2186,6 +2216,29 @@
+         }
+     }
+ 
++    if (tww_vita_cheat_health) {
++        const u16 full = (dComIfGs_getMaxLife() / 4) * 4;
++        if (dComIfGs_getLife() < full)
++            dComIfGs_setLife(full);
++    }
++    if (tww_vita_cheat_ammo) {
++        if (dComIfGs_getMagic() < dComIfGs_getMaxMagic())
++            dComIfGs_setMagic(dComIfGs_getMaxMagic());
++        if (dComIfGs_getArrowNum() < dComIfGs_getArrowMax())
++            dComIfGs_setArrowNum(dComIfGs_getArrowMax());
++        if (dComIfGs_getBombNum() < dComIfGs_getBombMax())
++            dComIfGs_setBombNum(dComIfGs_getBombMax());
++    }
++
++    static int s_teleportSerial = 0;
++    if (tww_vita_cheat_teleport_serial != s_teleportSerial && dComIfGp_getPlayer(0) != NULL &&
++        !dComIfGp_event_runCheck()) {
++        s_teleportSerial = tww_vita_cheat_teleport_serial;
++        const int dest = tww_vita_cheat_teleport;
++        if (dest > 0 && dest < (int)(sizeof(kVitaTeleports) / sizeof(kVitaTeleports[0])))
++            dComIfGp_setNextStage(kVitaTeleports[dest].stage, kVitaTeleports[dest].point, -1);
++    }
++
+     static int s_timeSerial = 0;
+     static bool s_frozen = false;
+     static f32 s_frozenTime = 0.0f;
+@@ -2198,6 +2251,17 @@
+             s_frozenTime = dComIfGs_getTime();
+         }
+     }
++    const int speed = tww_vita_cheat_clock_speed;
++    if (speed > 1 && !tww_vita_cheat_freeze_time && dComIfGp_roomControl_getTimePass() &&
++        !dComIfGp_event_runCheck()) {
++        f32 t = dComIfGs_getTime() + g_env_light.mTimeAdv * (speed - 1);
++        if (t >= 360.0f) {
++            t -= 360.0f;
++            dComIfGs_setDate(dComIfGs_getDate() + 1);
++            dKankyo_DayProc();
++        }
++        dComIfGs_setTime(t);
++    }
+     if (tww_vita_cheat_freeze_time) {
+         if (!s_frozen) {
+             s_frozen = true;
+diff --git a/game/src/d/d_stage.cpp b/game/src/d/d_stage.cpp
+--- a/game/src/d/d_stage.cpp
++++ b/game/src/d/d_stage.cpp
+@@ -1462,12 +1462,20 @@
+         appen->base.angle.set(0, dComIfGs_getRestartRoomAngleY(), -0x100);
+     } else {
+         int i;
++#ifdef __vita__
++        stage_actor_data_class* const vita_first = player_data;
++#endif
+         for (i = 0; i < num; i++) {
+             if ((u8)player_data->base.angle.z == point) {
+                 break;
+             }
+             player_data++;
+         }
++#ifdef __vita__
++        // Vita TELEPORT cheat: a start point the stage does not have uses its first one.
++        if (i == num && num > 0)
++            player_data = vita_first;
++#endif
+ 
+         JUT_ASSERT(DEMO_SELECT(1757, 1787), i != num);
+ 
