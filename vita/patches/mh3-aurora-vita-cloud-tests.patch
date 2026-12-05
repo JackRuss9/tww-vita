@@ -1,0 +1,127 @@
+diff --git a/lib/gxm/renderer.cpp b/lib/gxm/renderer.cpp
+--- a/lib/gxm/renderer.cpp
++++ b/lib/gxm/renderer.cpp
+@@ -461,6 +461,53 @@
+     return gxm::vita_profile_skips(state.raster.blend, alphaTest, found != programs.end() ? found->second.vitaKind : 0);
+   }
+ 
++  // 02.97 cloud tests (GPU PROFILE): change a cloud draw before prepare(); true to drop it.
++  // vita_cloud_end() puts back what vita_cloud_begin() changed.
++  int vitaCloudMode = 0;
++  RasterState vitaCloudSaved{};
++  uint64_t vitaCloudFrame = ~0ull;
++  unsigned vitaCloudSeen = 0;
++  bool vita_cloud_begin() {
++    const auto found = programs.find(state.program);
++    vitaCloudMode = gxm::vita_cloud_test(found != programs.end() ? found->second.vitaKind : 0);
++    if (!vitaCloudMode)
++      return false;
++    vitaCloudSaved = state.raster;
++    switch (vitaCloudMode) {
++    case gxm::VitaCloudNoBlend: state.raster.blend = false; break;
++    case gxm::VitaCloudNoDepth: state.raster.depthTest = false; break;
++    case gxm::VitaCloudFirstOnly: {
++      const uint64_t frame = gfx::current_frame();
++      if (frame != vitaCloudFrame) {
++        vitaCloudFrame = frame;
++        vitaCloudSeen = 0;
++      }
++      if (vitaCloudSeen++) {
++        vitaCloudMode = 0;
++        return true;
++      }
++      break;
++    }
++    default: break;
++    }
++    return false;
++  }
++  void vita_cloud_after_prepare() {
++    if (vitaCloudMode == gxm::VitaCloudSmall && device.scene_active()) {
++      // Only a 240x136 window at the centre of the 960x544 scene is shaded for this draw.
++      sceGxmSetRegionClip(device.context(), SCE_GXM_REGION_CLIP_OUTSIDE, 360, 204, 599, 339);
++    }
++  }
++  void vita_cloud_end() {
++    if (!vitaCloudMode)
++      return;
++    if (vitaCloudMode == gxm::VitaCloudSmall)
++      sceGxmSetRegionClip(device.context(), SCE_GXM_REGION_CLIP_NONE, 0, 0, 0, 0);
++    else if (vitaCloudMode != gxm::VitaCloudFirstOnly)
++      state.raster = vitaCloudSaved;
++    vitaCloudMode = 0;
++  }
++
+   void prepare(GLuint id) {
+     auto found = programs.find(id);
+ 
+@@ -2045,8 +2092,12 @@
+     auto& r = renderer();
+     if (r.vita_profile_skips())
+       return;
++    if (r.vita_cloud_begin())
++      return;
+     r.prepare(r.state.program);
++    r.vita_cloud_after_prepare();
+     r.draws.draw(indexCount, indexOffset, instances, arrays, vertices, indices);
++    r.vita_cloud_end();
+     r.capture_draw("indexed", r.state.program, 0, indexCount, instances);
+   });
+ }
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -398,7 +398,9 @@
+     // 02.33: leave at least 4 MB of user memory (02.32's 60 MB block left 2 MB, and the
+     // compiler module could not even load: "Missing runtime shader compiler"); 8 MB for the
+     // smaller blocks of 02.61.
+-    if ((size_t(mb) << 20) + (size_t(mb >= 48 ? 4u : 8u) << 20) > info.size_user)
++    // 02.97: 12 MB for every size. With 4-6 MB left, the GXM driver could not create render
++    // targets in user memory at sea (02.95 stopped on 805b0017 after a burst of evictions).
++    if ((size_t(mb) << 20) + (size_t(12u) << 20) > info.size_user)
+       continue;
+     const SceUID block = sceKernelAllocMemBlock("shader-compiler", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW, mb << 20, nullptr);
+     if (block < 0)
+diff --git a/lib/gxm/vita_profile.hpp b/lib/gxm/vita_profile.hpp
+--- a/lib/gxm/vita_profile.hpp
++++ b/lib/gxm/vita_profile.hpp
+@@ -35,12 +35,15 @@
+   VitaSkipBlend, VitaSkipAlphaTest, VitaSkipSmall,
+   // 02.93: sky pieces: indirect-textured sky draws, sky draws with 3+ texture reads (clouds), the rest of the sky.
+   VitaSkipSkyIndirect, VitaSkipSkyClouds, VitaSkipSkyOther,
++  // 02.97: the cloud draws (sky, 3+ texture reads) are drawn, but changed: without blending,
++  // without depth test, only inside the small window, or only the first of them per frame.
++  VitaCloudNoBlend, VitaCloudNoDepth, VitaCloudSmall, VitaCloudFirstOnly,
+   VitaSkipCount
+ };
+ inline constexpr const char* VitaSkipNames[VitaSkipCount] = {
+     "none", "bg", "actor", "xlu_bg", "xlu", "particle", "post", "2d", "sky", "blended", "alphatest", "small",
+-    "sky_indirect", "sky_clouds", "sky_other"};
+-inline constexpr int VitaSkipGroup[VitaSkipCount] = {-1, 2, 3, 4, 5, 6, 7, 8, 1, -1, -1, -1, -1, -1, -1};
++    "sky_indirect", "sky_clouds", "sky_other", "cloud_noblend", "cloud_nodepth", "cloud_small", "cloud_first"};
++inline constexpr int VitaSkipGroup[VitaSkipCount] = {-1, 2, 3, 4, 5, 6, 7, 8, 1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1};
+ 
+ extern int g_vitaPhase;
+ extern std::atomic<uint32_t> g_vitaGroupDraws[VitaGroupCount][3];
+@@ -62,6 +65,8 @@
+     return blended;
+   if (skip == VitaSkipAlphaTest)
+     return alphaTest;
++  if (skip >= VitaCloudNoBlend)
++    return false; // handled by vita_cloud_test (the draw is changed, not dropped)
+   if (skip >= VitaSkipSkyIndirect) {
+     if (group != 1)
+       return false;
+@@ -70,4 +75,12 @@
+   }
+   return VitaSkipGroup[skip] == group;
+ }
++
++// 02.97: the cloud test mode for this draw (0 when the draw is not a cloud or no test runs).
++inline int vita_cloud_test(unsigned char kind) {
++  const int skip = g_vitaProfileSkip.load(std::memory_order_relaxed);
++  if (skip < VitaCloudNoBlend || kind != 2 || vita_phase_group(g_vitaPhase) != 1)
++    return 0;
++  return skip;
++}
+ } // namespace aurora::gxm

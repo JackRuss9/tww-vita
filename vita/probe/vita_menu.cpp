@@ -131,7 +131,7 @@ volatile int g_gpuProfile = 0;   // 02.43: GPU timing + one painter group skippe
 // GPU PROFILE implies GPU TIMING; the 10 s report (vita_gxm_frames.cpp) moves the skip on.
 void vita_apply_gpu_profile()
 {
-    tww_vita_gpu_profile = g_gpuProfile ? 1 : 0;
+    tww_vita_gpu_profile = g_gpuProfile; // 1 all windows, 2 cloud tests only (02.97)
     aurora_vita_set_gpu_profile_skip(0);
     aurora_vita_set_gpu_timing(g_gpuTiming || g_gpuProfile);
 }
@@ -185,7 +185,7 @@ struct AutoRes {
     uint64_t blockedUntil = 0;
 } g_auto;
 
-enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS, WINDFALL_GXM, WEATHER, HOUR, FLOAT_IND, SPEED, PLACE };
+enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS, WINDFALL_GXM, WEATHER, HOUR, FLOAT_IND, SPEED, PLACE, PROFILE };
 struct Item {
     const char* key;
     const char* label;
@@ -204,6 +204,7 @@ constexpr int Item::*kPreviousDefaults[] = {
 };
 const int kOnOff[] = {1, 0};
 const int kFloatInd[] = {2, 1, 0};
+const int kProfileSets[] = {0, 1, 2}; // 02.97 GPU PROFILE AUTO: OFF, ALL, CLOUDS
 const int kShadowModes[] = {1, 2, 0};
 const int kGxThread[] = {0, 1, 2};
 const int kNativeGxm[] = {0, 1, 2, 3};
@@ -239,7 +240,7 @@ const Item kItems[] = {
     {"shadow_offscreen", "SHADOWS IN OWN TARGET", &tww_vita_shadow_offscreen, kOnOff, 2, ON_OFF, 1},
     {"shadow_half_rate", "SHADOW SHAPES EVERY 2ND FRAME", &tww_vita_shadow_half_rate, kOnOff, 2, ON_OFF, 1},
     {"demo_realtime", "CUTSCENES IN REAL TIME", &tww_vita_demo_realtime, kOnOff, 2, ON_OFF, 1},
-    {"gpu_profile", "GPU PROFILE AUTO (SLOW, LOG)", &g_gpuProfile, kOnOff, 2, ON_OFF, 0},
+    {"gpu_profile", "GPU PROFILE AUTO (SLOW, LOG)", &g_gpuProfile, kProfileSets, 3, PROFILE, 0},
     {"cmpr_bc1", "CMPR AS DXT1 (NEXT START)", &g_cmprBc1, kOnOff, 2, ON_OFF, 1, -1, -1, 0, 0},
     {"skip_intro", "SKIP INTRO (NEXT START)", &g_skipIntro, kOnOff, 2, ON_OFF, 0},
     {"title_sparkle", "TITLE SPARKLE", &g_titleSparkle, kOnOff, 2, ON_OFF, 1},
@@ -615,6 +616,8 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
         }
         else if (it.shown == FLOAT_IND)
             std::snprintf(v, sizeof v, "%s", *it.value == 2 ? "ALL" : *it.value ? "ONE STAGE" : "OFF");
+        else if (it.shown == PROFILE)
+            std::snprintf(v, sizeof v, "%s", *it.value == 2 ? "CLOUDS" : *it.value ? "ALL" : "OFF");
         else if (it.shown == SPEED)
             std::snprintf(v, sizeof v, "X%d", *it.value);
         else if (it.shown == PLACE)

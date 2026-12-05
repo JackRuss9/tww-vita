@@ -279,3 +279,11 @@ dibujados, menos estado), pero nunca bajando resoluciones. LOW-RES SKY queda sol
   `vita-memory` cada 10 s (memoria libre del kernel y contadores de targets) para ver si hay
   una fuga que se come la memoria del controlador.
 - Siguiente en GPU: shader fijo de las nubes y formatos de textura más ligeros que RGBA8.
+
+## Tras el log de la 02.96 (tormenta, ~15 min)
+
+- Causa del cierre de la 02.95: el bloque del compilador de shaders dejaba ~5 MB de memoria de
+  usuario y los render targets del controlador no cabían. 02.97: margen de 12 MB.
+- Nubes: 25–60 ms de GPU para 3 dibujados pequeños. 02.97: GPU PROFILE AUTO = CLOUDS para
+  aislar mezcla / profundidad / píxeles / número de dibujados. Según el resultado: shader fijo,
+  dibujar las nubes de otra forma o corregir el estado que las encarece.

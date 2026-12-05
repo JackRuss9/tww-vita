@@ -595,6 +595,12 @@ extern "C" void pc_frame_end()
             } else {
                 aurora_vita_set_gpu_profile_skip(kDiagOrder[diag_step]);
             }
+        } else if (tww_vita_gpu_profile == 2) {
+            // 02.97 CLOUDS: none, sky_clouds, cloud_noblend, cloud_nodepth, cloud_small, cloud_first, sky.
+            static const int kCloudOrder[] = {0, 13, 15, 16, 17, 18, 8};
+            static int cloud_step = 0;
+            cloud_step = (cloud_step + 1) % int(sizeof kCloudOrder / sizeof kCloudOrder[0]);
+            aurora_vita_set_gpu_profile_skip(kCloudOrder[cloud_step]);
         } else if (tww_vita_gpu_profile)
             aurora_vita_set_gpu_profile_skip((profile_skip + 1) % aurora_vita_gpu_profile_skip_count());
         aurora_vita_log_copies(copies_sink);
