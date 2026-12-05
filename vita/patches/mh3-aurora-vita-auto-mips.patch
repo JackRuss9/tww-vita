@@ -1,0 +1,170 @@
+diff --git a/lib/gfx/texture.cpp b/lib/gfx/texture.cpp
+--- a/lib/gfx/texture.cpp
++++ b/lib/gfx/texture.cpp
+@@ -9,6 +9,8 @@
+ #include "../gx/gx_fmt.hpp"
+ 
+ #include <algorithm>
++#include <cstring>
++#include <vector>
+ #include <cstdint>
+ #include <memory>
+ #include <utility>
+@@ -19,6 +21,8 @@
+ namespace {
+ Module Log("aurora::gfx");
+ 
++int g_vitaAutoMips = 1;                 // 02.95 AUTO MIPMAPS (read at start-up)
++unsigned g_vitaAutoMipTextures = 0;     // 02.95: textures given a chain
+ uint32_t clamp_mip_count(uint32_t width, uint32_t height, uint32_t mips, const char* label) noexcept {
+   const uint32_t maxMips = max_texture_mip_count(width, height);
+   const uint32_t safeMips = std::clamp(mips, 1u, maxMips);
+@@ -140,6 +144,17 @@
+ #endif
+ 
+   mips = clamp_mip_count(width, height, mips, label);
++#ifdef AURORA_GXM
++  // 02.95 AUTO MIPMAPS: a big power-of-two texture without mips (the sky's clouds) is read
++  // minified across the whole screen, so every pixel misses the texture cache. A box-filtered
++  // chain lets the GPU read a level that fits (the sampler then uses nearest-mip filtering).
++  const bool autoMips = g_vitaAutoMips && mips == 1 && !tlut && to_gl_format(format) == gl::Format::RGBA8 &&
++                        width >= 64 && height >= 64 && std::has_single_bit(width) && std::has_single_bit(height);
++  if (autoMips)
++    mips = max_texture_mip_count(width, height);
++#else
++  constexpr bool autoMips = false;
++#endif
+   auto handle = new_dynamic_texture_2d(width, height, mips, format, label);
+   auto& ref = *handle;
+ 
+@@ -151,7 +166,7 @@
+       CHECK(ref.mipCount == 1, "new_static_texture_2d[{}]: expected tlut mipCount 1, got {}", label, ref.mipCount);
+       converted = convert_tlut(ref.gxFormat, ref.size.width, data);
+     } else {
+-      converted = convert_texture(ref.gxFormat, ref.size.width, ref.size.height, ref.mipCount, data);
++      converted = convert_texture(ref.gxFormat, ref.size.width, ref.size.height, autoMips ? 1 : ref.mipCount, data);
+     }
+ 
+     if (!converted.data.empty()) {
+@@ -160,6 +175,38 @@
+     }
+   }
+ 
++  if (autoMips) {
++    const size_t base = size_t(width) * height * 4;
++    if (data.size() >= base) {
++      std::vector<uint8_t> chain(calc_texture_size(gl::Format::RGBA8, width, height, ref.mipCount));
++      std::memcpy(chain.data(), data.data(), base);
++      size_t src = 0, dst = base;
++      for (uint32_t mip = 1; mip < ref.mipCount; ++mip) {
++        const uint32_t sw = std::max(width >> (mip - 1), 1u), sh = std::max(height >> (mip - 1), 1u);
++        const uint32_t w = std::max(width >> mip, 1u), h = std::max(height >> mip, 1u);
++        for (uint32_t y = 0; y < h; ++y)
++          for (uint32_t x = 0; x < w; ++x) {
++            const uint32_t x0 = std::min(x * 2, sw - 1), x1 = std::min(x * 2 + 1, sw - 1);
++            const uint32_t y0 = std::min(y * 2, sh - 1), y1 = std::min(y * 2 + 1, sh - 1);
++            const uint8_t* p00 = &chain[src + (size_t(y0) * sw + x0) * 4];
++            const uint8_t* p01 = &chain[src + (size_t(y0) * sw + x1) * 4];
++            const uint8_t* p10 = &chain[src + (size_t(y1) * sw + x0) * 4];
++            const uint8_t* p11 = &chain[src + (size_t(y1) * sw + x1) * 4];
++            uint8_t* out = &chain[dst + (size_t(y) * w + x) * 4];
++            for (int c = 0; c < 4; ++c)
++              out[c] = static_cast<uint8_t>((p00[c] + p01[c] + p10[c] + p11[c] + 2) / 4);
++          }
++        src = dst;
++        dst += size_t(w) * h * 4;
++      }
++      ref.autoMips = true;
++      ++g_vitaAutoMipTextures;
++      upload_mips(ref, {chain.data(), chain.size()}, label);
++      return handle;
++    }
++    // Conversion gave less than a level: upload what there is; mips 1+ stay as allocated.
++  }
++
+   upload_mips(ref, data, label);
+   return handle;
+ }
+@@ -199,3 +246,6 @@
+   upload_mips(ref, data, "write_texture");
+ }
+ } // namespace aurora::gfx
++
++extern "C" void aurora_vita_set_auto_mips(int enabled) { aurora::gfx::g_vitaAutoMips = enabled; }
++extern "C" unsigned aurora_vita_auto_mip_textures() { return aurora::gfx::g_vitaAutoMipTextures; }
+diff --git a/lib/gfx/texture.hpp b/lib/gfx/texture.hpp
+--- a/lib/gfx/texture.hpp
++++ b/lib/gfx/texture.hpp
+@@ -38,6 +38,7 @@
+   bool hasArbitraryMips = false;
+   bool isReplacement = false;
+   bool isRenderTarget = false;
++  bool autoMips = false; // 02.95 AUTO MIPMAPS: a mip chain built here for a texture the game gave without one
+ 
+   TextureRef(gl::TexturePtr texture, Extent size, gl::Format format, uint32_t mipCount, u32 gxFormat)
+   : texture(std::move(texture)), size(size), format(format), mipCount(mipCount), gxFormat(gxFormat) {}
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -72,6 +72,7 @@
+ extern "C" void aurora_vita_set_tex_swap_join(int enabled) { aurora::gx::fifo::g_vitaTexSwapJoin = enabled; }
+ extern "C" void aurora_vita_tex_resolve_counts(unsigned* out);
+ namespace aurora::gx { extern unsigned g_vitaFloatIndirectMulti, g_vitaTexAliasStages, g_vitaSharedSamples; }
++extern "C" unsigned aurora_vita_auto_mip_textures();
+ namespace aurora::gx { bool vita_may_be_copy_destination(const void* address) noexcept; unsigned vita_take_texture_digests() noexcept; unsigned vita_take_identity_revalidated() noexcept; }
+ namespace aurora::gx::fifo {
+ static unsigned short s_dirtyLines[64];
+@@ -2678,6 +2679,27 @@
+   }
+   ++slot->draws;
+   slot->vertices += vtxCount;
++  // 02.95: the textures of the sky's multi-texture clouds (~25 ms of GPU in a storm), once each.
++  if (g_vitaDirtyPhase == 1 && slot->stages >= 4) {
++    static const void* seen[16]{};
++    static unsigned seenCount = 0;
++    const auto& t0 = g_gxState.loadedTextures[0];
++    bool known = false;
++    for (unsigned i = 0; i < seenCount; ++i)
++      known |= seen[i] == t0.data;
++    if (!known && seenCount < 16) {
++      seen[seenCount++] = t0.data;
++      for (u32 i = 0; i < 4; ++i) {
++        const auto& t = g_gxState.loadedTextures[i];
++        const auto& bound = g_gxState.textures[i];
++        Log.warn("vita-sky-cloud-tex h{:08x} map{} {}x{} fmt={} mips={} wrap={}/{} min={} mag={} data={} gl_fmt={} gl_mips={}",
++                 static_cast<unsigned>(slot->hash), i, t.width(), t.height(), t.format(), t.mip_count(),
++                 static_cast<int>(t.wrap_s()), static_cast<int>(t.wrap_t()), static_cast<int>(t.min_filter()),
++                 static_cast<int>(t.mag_filter()), t.data, bound.ref ? static_cast<int>(bound.ref->format) : -1,
++                 bound.ref ? bound.ref->mipCount : 0);
++      }
++    }
++  }
+ }
+ 
+ struct ColourHeat {
+@@ -3901,8 +3923,8 @@
+     int n = std::snprintf(pl, sizeof pl, "vita-sky-census");
+     unsigned total = 0;
+     for (const auto& e : s_skyCensus) total += e.draws;
+-    n += std::snprintf(pl + n, sizeof pl - n, " draws=%u float_ind_multi=%u alias_stages=%u shared_samples=%u", total / frames,
+-                       g_vitaFloatIndirectMulti, g_vitaTexAliasStages, g_vitaSharedSamples);
++    n += std::snprintf(pl + n, sizeof pl - n, " draws=%u float_ind_multi=%u alias_stages=%u shared_samples=%u auto_mips=%u", total / frames,
++                       g_vitaFloatIndirectMulti, g_vitaTexAliasStages, g_vitaSharedSamples, aurora_vita_auto_mip_textures());
+     for (unsigned k = 0; k < 8 && n < 520; ++k) {
+       const auto& e = s_skyCensus[order[k]];
+       if (e.draws / frames == 0) break;
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -2509,6 +2509,11 @@
+     maxLod = static_cast<float>(std::max(ref->mipCount, 1u) - 1u);
+   } else if (ref && ref->hasArbitraryMips && mipFilter != MipFilter::None) {
+     mipFilter = MipFilter::Linear;
++  } else if (ref && ref->autoMips && mipFilter == MipFilter::None && minLinear) {
++    // 02.95 AUTO MIPMAPS: the chain built for a texture the game gave without mips.
++    mipFilter = MipFilter::Nearest;
++    minLod = 0.f;
++    maxLod = static_cast<float>(std::max(ref->mipCount, 1u) - 1u);
+   } else if (mipFilter == MipFilter::None) {
+     minLod = 0.f;
+     maxLod = 0.f;

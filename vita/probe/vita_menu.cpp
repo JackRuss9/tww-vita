@@ -36,6 +36,7 @@ void aurora_vita_set_shader_test(int mode);
 void aurora_vita_set_fast_texcoords(int enabled);
 void aurora_vita_set_float_indirect(int enabled); // mh3-aurora-vita-float-indirect.patch (02.93: 2 = all stages)
 void aurora_vita_set_tex_alias(int enabled);      // mh3-aurora-vita-sky-gpu.patch
+void aurora_vita_set_auto_mips(int enabled);      // mh3-aurora-vita-auto-mips.patch
 void aurora_vita_set_fog(int mode);
 int aurora_vita_shaders_compiling();
 extern int tww_vita_fast_grass_enabled;
@@ -137,6 +138,7 @@ void vita_apply_gpu_profile()
 volatile int g_fog = 1;          // read at start-up: 0 FULL, 1 FAST (no range adjustment), 2 OFF
 volatile int g_floatIndirect = 2; // 02.70 read at start-up: plain indirect stages in floats (02.93: 2 = ALL)
 volatile int g_texAlias = 1;      // 02.93 live: maps holding the same image share one texture read
+volatile int g_autoMips = 1;      // 02.95 read at start-up: mip chains for big textures given without them
 volatile int g_fastTex = 1;      // read at start-up: float texture coordinates and fog; 1 PIXEL, 2 VERTEX (slow vertex recompiles)
 volatile int g_cmprBc1 = 1;      // read at start-up: CMPR textures stay compressed (UBC1) when enabled
 volatile int g_aspect = 1;       // read at start-up: 0 4:3, 1 16:9
@@ -221,6 +223,7 @@ const Item kItems[] = {
     {"fast_tex", "FAST TEXCOORDS (NEXT START)", &g_fastTex, kGxThread, 3, FAST_TEX, 1, -1, -1, 0},
     {"float_indirect2", "FLOAT INDIRECT (NEXT START)", &g_floatIndirect, kFloatInd, 3, FLOAT_IND, 2},
     {"tex_alias", "SHARE TEXTURE READS", &g_texAlias, kOnOff, 2, ON_OFF, 1},
+    {"auto_mips", "AUTO MIPMAPS (NEXT START)", &g_autoMips, kOnOff, 2, ON_OFF, 1},
     {"shader_test", "SHADER TEST (NEXT START)", &g_shaderTest, kShaderTests, 7, SHADER_TEST, 0},
     {"gpu_timing", "GPU TIMING (SLOW, LOG)", &g_gpuTiming, kOnOff, 2, ON_OFF, 0},
     {"blend_test", "ALPHA TEST AS BLEND", &g_blendTest, kOnOff, 2, ON_OFF, 1},
@@ -726,6 +729,8 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_set_fast_texcoords(g_fastTex);
     aurora_vita_set_float_indirect(g_floatIndirect);
     aurora_vita_set_tex_alias(g_texAlias);
+    aurora_vita_set_auto_mips(g_autoMips);
+    pc::writef(2, "vita-settings-0295 auto_mips=%d\n", g_autoMips);
     pc::writef(2, "vita-settings-0270 float_indirect=%d\n", g_floatIndirect);
     aurora_vita_set_fog(g_fog);
     aurora_vita_set_merge_runs(g_mergeRuns);

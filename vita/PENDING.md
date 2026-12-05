@@ -258,3 +258,11 @@ dibujados, menos estado), pero nunca bajando resoluciones. LOW-RES SKY queda sol
   visuales en mar/cielo.
 - Lo que más pesa ahora: dibujados con mezcla (~39 ms), cielo (~22 ms), coste fijo/vértices
   (~22 ms). Con la 02.94, repartir el cielo entre `sky_indirect`, `sky_clouds` y `sky_other`.
+
+## Tras el log de la 02.94 (tormenta, GPU PROFILE)
+
+- Nubes del fondo (`vr_back_cloud`, 3 dibujados x 4 texturas): ~25 ms de ~75. Resto del cielo
+  ~9 ms; indirecto ~0 (resuelto en la 02.93). Con mezcla ~45 ms; fijo/vértices ~22 ms.
+- 02.95: AUTO MIPMAPS + `vita-sky-cloud-tex`. Si no baja `sky_clouds`, siguiente: shader fijo
+  de las nubes (2 lecturas RGB + 2 de alfa) y/o formato de textura más ligero que RGBA8 (todas
+  las texturas no paleta se suben en RGBA8, 4 bytes por píxel aunque sean I4/I8/IA8).
