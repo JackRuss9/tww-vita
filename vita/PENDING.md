@@ -298,3 +298,5 @@ dibujados, menos estado), pero nunca bajando resoluciones. LOW-RES SKY queda sol
 - Con eso, lista de culpables por zona y plan de arreglos (dibujo nativo al estilo MH3).
 - Razor Capture (captura completa de un fotograma) necesita módulos del firmware de devkit y el
   visor de PC del SDK: fuera de alcance.
+- 02.98-pgo: entrenamiento PGO nuevo (mar, islas, interiores, mazmorra con lava). Con sus
+  `pgo-N.stream`, compilar la siguiente versión con el perfil nuevo.

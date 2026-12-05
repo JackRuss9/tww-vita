@@ -2977,3 +2977,18 @@ métricas en vivo de Razor HUD (`SceRazorHud`), sin quitar nada de la escena.
 - `vita-settings-0298 razor=... param_buffer_mb=...`.
 
 Parche: `mh3-aurora-vita-razor.patch`.
+
+## 02.98-pgo — nueva versión de entrenamiento PGO
+
+La 01.97-pgo se entrenó solo desde la espada hasta el escudo (Isla Initia, el bosque, las
+casas): el código que solo corre navegando (mar, cielo, nubes, barco) no tiene perfil. Esta
+versión (código de la 02.98) cuenta las ramas otra vez para cubrir el mar y el resto del juego.
+
+- Un fichero por sesión: `ux0:data/tww/pgo-1.stream`, `pgo-2.stream`... (antes cada arranque
+  sustituía al anterior). Se escribe cada 1200 fotogramas y al cerrar el menú de ajustes
+  (`vita-pgo dump ... pgo-N.stream` en el log).
+- En la máquina de compilación: `gcov-tool merge-stream` de cada fichero sobre el mismo
+  directorio (los contadores se suman) y compilación normal con `-DTWW_VITA_PGO=use`.
+- Configuración de la Aurora instrumentada: además de lo de la 01.97, `-DBUILD_SHARED_LIBS=OFF`
+  hace falta para que zlib no genere dos `libz.a`, y las opciones de FreeType (`FT_DISABLE_*`) y
+  libpng de la compilación normal.

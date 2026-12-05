@@ -11,6 +11,8 @@
 // far: a dump every 2 minutes of frames and whenever the settings menu closes.
 
 #include <psp2/io/fcntl.h>
+#include <psp2/io/stat.h>
+#include <cstdio>
 #include <psp2/kernel/processmgr.h>
 
 #include <cstdint>
@@ -33,8 +35,22 @@ extern const gcov_info* const __stop_gcov_info[];
 }
 
 namespace {
-constexpr char kStream[] = "ux0:data/tww/pgo.stream";
-constexpr char kTemp[] = "ux0:data/tww/pgo.stream.tmp";
+// 02.99: one stream per session (pgo-1.stream, pgo-2.stream...), so several play
+// sessions add up instead of each boot replacing the last one's profile.
+char kStream[64];
+char kTemp[64];
+void choose_stream_name()
+{
+    if (kStream[0])
+        return;
+    for (int n = 1; n < 1000; ++n) {
+        std::snprintf(kStream, sizeof kStream, "ux0:data/tww/pgo-%d.stream", n);
+        SceIoStat st;
+        if (sceIoGetstat(kStream, &st) < 0)
+            break;
+    }
+    std::snprintf(kTemp, sizeof kTemp, "%s.tmp", kStream);
+}
 
 struct Writer {
     SceUID file;
@@ -89,6 +105,7 @@ unsigned g_frames;
 extern "C" void tww_vita_pgo_dump(const char* why)
 {
     const uint64_t start = sceKernelGetProcessTimeWide();
+    choose_stream_name();
     Writer w{};
     w.buffer = static_cast<uint8_t*>(std::malloc(kBuffer));
     w.file = sceIoOpen(kTemp, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
@@ -116,13 +133,13 @@ extern "C" void tww_vita_pgo_dump(const char* why)
     }
     sceIoRemove(kStream);
     sceIoRename(kTemp, kStream);
-    pc::writef(2, "vita-pgo dump %s: %u objects, %llu KB in %llu ms\n", why, objects, w.total / 1024,
+    pc::writef(2, "vita-pgo dump %s: %s %u objects, %llu KB in %llu ms\n", why, kStream, objects, w.total / 1024,
                (sceKernelGetProcessTimeWide() - start) / 1000);
 }
 
 extern "C" void tww_vita_pgo_frame()
 {
-    if (++g_frames % 3600 == 0)  // ~2 min at 30 fps, longer when slower
+    if (++g_frames % 1200 == 0)  // 02.99: every 1200 frames (the training build runs at a few fps)
         tww_vita_pgo_dump("timer");
 }
 extern "C" int tww_vita_pgo_build() { return 1; }
