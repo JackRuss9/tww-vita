@@ -13,6 +13,8 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+extern "C" int aurora_vita_razor_enabled;    // 02.98 vita_razor.cpp
+extern "C" int aurora_vita_param_buffer_mb;  // 02.98 device.cpp
 
 extern "C" {
 extern volatile int aurora_vita_show_fps;
@@ -138,6 +140,8 @@ void vita_apply_gpu_profile()
 volatile int g_fog = 1;          // read at start-up: 0 FULL, 1 FAST (no range adjustment), 2 OFF
 volatile int g_floatIndirect = 2; // 02.70 read at start-up: plain indirect stages in floats (02.93: 2 = ALL)
 volatile int g_texAlias = 1;      // 02.93 live: maps holding the same image share one texture read
+volatile int g_razor = 0;         // 02.98 RAZOR METRICS (next start): GPU hardware counters in the log
+volatile int g_paramBuffer = 16;  // 02.98 PARAM BUFFER (next start), MB
 volatile int g_autoMips = 0;      // 02.95 read at start-up: mip chains for big textures given without them (02.96: off, no gain)
 volatile int g_fastTex = 1;      // read at start-up: float texture coordinates and fog; 1 PIXEL, 2 VERTEX (slow vertex recompiles)
 volatile int g_cmprBc1 = 1;      // read at start-up: CMPR textures stay compressed (UBC1) when enabled
@@ -185,7 +189,7 @@ struct AutoRes {
     uint64_t blockedUntil = 0;
 } g_auto;
 
-enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS, WINDFALL_GXM, WEATHER, HOUR, FLOAT_IND, SPEED, PLACE, PROFILE };
+enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS, WINDFALL_GXM, WEATHER, HOUR, FLOAT_IND, SPEED, PLACE, PROFILE, MEGABYTES };
 struct Item {
     const char* key;
     const char* label;
@@ -205,6 +209,7 @@ constexpr int Item::*kPreviousDefaults[] = {
 const int kOnOff[] = {1, 0};
 const int kFloatInd[] = {2, 1, 0};
 const int kProfileSets[] = {0, 1, 2}; // 02.97 GPU PROFILE AUTO: OFF, ALL, CLOUDS
+const int kParamBuffers[] = {16, 24, 32}; // 02.98 GXM parameter buffer (MB)
 const int kShadowModes[] = {1, 2, 0};
 const int kGxThread[] = {0, 1, 2};
 const int kNativeGxm[] = {0, 1, 2, 3};
@@ -241,6 +246,8 @@ const Item kItems[] = {
     {"shadow_half_rate", "SHADOW SHAPES EVERY 2ND FRAME", &tww_vita_shadow_half_rate, kOnOff, 2, ON_OFF, 1},
     {"demo_realtime", "CUTSCENES IN REAL TIME", &tww_vita_demo_realtime, kOnOff, 2, ON_OFF, 1},
     {"gpu_profile", "GPU PROFILE AUTO (SLOW, LOG)", &g_gpuProfile, kProfileSets, 3, PROFILE, 0},
+    {"razor", "RAZOR METRICS (NEXT START, LOG)", &g_razor, kOnOff, 2, ON_OFF, 0},
+    {"param_buffer", "PARAM BUFFER (NEXT START)", &g_paramBuffer, kParamBuffers, 3, MEGABYTES, 16},
     {"cmpr_bc1", "CMPR AS DXT1 (NEXT START)", &g_cmprBc1, kOnOff, 2, ON_OFF, 1, -1, -1, 0, 0},
     {"skip_intro", "SKIP INTRO (NEXT START)", &g_skipIntro, kOnOff, 2, ON_OFF, 0},
     {"title_sparkle", "TITLE SPARKLE", &g_titleSparkle, kOnOff, 2, ON_OFF, 1},
@@ -616,6 +623,8 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
         }
         else if (it.shown == FLOAT_IND)
             std::snprintf(v, sizeof v, "%s", *it.value == 2 ? "ALL" : *it.value ? "ONE STAGE" : "OFF");
+        else if (it.shown == MEGABYTES)
+            std::snprintf(v, sizeof v, "%d MB", *it.value);
         else if (it.shown == PROFILE)
             std::snprintf(v, sizeof v, "%s", *it.value == 2 ? "CLOUDS" : *it.value ? "ALL" : "OFF");
         else if (it.shown == SPEED)
@@ -733,6 +742,9 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_set_float_indirect(g_floatIndirect);
     aurora_vita_set_tex_alias(g_texAlias);
     aurora_vita_set_auto_mips(g_autoMips);
+    aurora_vita_razor_enabled = g_razor;
+    aurora_vita_param_buffer_mb = g_paramBuffer;
+    pc::writef(2, "vita-settings-0298 razor=%d param_buffer_mb=%d\n", g_razor, g_paramBuffer);
     pc::writef(2, "vita-settings-0295 auto_mips=%d\n", g_autoMips);
     pc::writef(2, "vita-settings-0270 float_indirect=%d\n", g_floatIndirect);
     aurora_vita_set_fog(g_fog);

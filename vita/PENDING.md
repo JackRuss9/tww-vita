@@ -287,3 +287,14 @@ dibujados, menos estado), pero nunca bajando resoluciones. LOW-RES SKY queda sol
 - Nubes: 25–60 ms de GPU para 3 dibujados pequeños. 02.97: GPU PROFILE AUTO = CLOUDS para
   aislar mezcla / profundidad / píxeles / número de dibujados. Según el resultado: shader fijo,
   dibujar las nubes de otra forma o corregir el estado que las encarece.
+
+## Razor (02.98) y ronda de mediciones por zonas
+
+- RAZOR METRICS: si funciona en retail, medir con contadores de hardware en: mar abierto con
+  tormenta, mar con sol, exterior de Isla Initia, bosque de Isla Initia (hierba), una casa
+  (interior), mazmorra normal, sala con lava (Cueva del Dragón), Fortaleza, Windfall de noche.
+  ~1 min quieto en cada sitio (4 ventanas = los 4 grupos de contadores).
+- PARAM BUFFER 32 MB en el peor sitio: si `partial_renders` > 0 con 16 MB y baja con 32.
+- Con eso, lista de culpables por zona y plan de arreglos (dibujo nativo al estilo MH3).
+- Razor Capture (captura completa de un fotograma) necesita módulos del firmware de devkit y el
+  visor de PC del SDK: fuera de alcance.

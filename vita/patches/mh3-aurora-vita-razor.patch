@@ -1,0 +1,272 @@
+diff --git a/cmake/aurora_core.cmake b/cmake/aurora_core.cmake
+--- a/cmake/aurora_core.cmake
++++ b/cmake/aurora_core.cmake
+@@ -79,7 +79,7 @@
+ 
+       # The executable links the generated shader bank tables and blob
+       # (cmake/GxmShaderBank.cmake, docs/optimizations/rendering/offline-shader-bank.md).
+-      target_sources(aurora_core PRIVATE lib/gxm/renderer.cpp lib/gxm/device.cpp lib/gxm/memory.cpp
++      target_sources(aurora_core PRIVATE lib/gxm/renderer.cpp lib/gxm/device.cpp lib/gxm/vita_razor.cpp lib/gxm/memory.cpp
+         lib/gxm/draw_memory.cpp lib/gxm/texture.cpp lib/gxm/native_assets.cpp lib/gxm/raster.cpp lib/gxm/shader_bank.cpp)
+       if(NOT TARGET libzstd_static)
+         message(FATAL_ERROR "The GXM shader bank decompresses with zstd; enable AURORA_CACHE_USE_ZSTD")
+diff --git a/lib/gxm/device.cpp b/lib/gxm/device.cpp
+--- a/lib/gxm/device.cpp
++++ b/lib/gxm/device.cpp
+@@ -46,6 +46,12 @@
+   }
+ }
+ extern "C" void aurora_vita_render_target_stats(unsigned* targets, unsigned* evictions, unsigned* failures, unsigned* own_blocks);
++extern "C" void aurora_vita_razor_init();  // vita_razor.cpp (02.98)
++extern "C" void aurora_vita_razor_frame();
++// 02.98 PARAM BUFFER (NEXT START): GXM parameter buffer in MB (16 is the SDK default). When it
++// fills mid-scene the GPU renders partially (stores and reloads every tile).
++extern "C" int aurora_vita_param_buffer_mb;
++int aurora_vita_param_buffer_mb = 16;
+ namespace {
+ std::atomic<Device*> g_frameDevice{nullptr};
+ std::atomic<uint32_t> g_displayQueued{0}, g_displayCompleted{0};
+@@ -310,9 +316,11 @@
+   init.displayQueueMaxPendingCount = aurora::GpuFrameRing::BufferCount + 1;
+   init.displayQueueCallback = display_callback;
+   init.displayQueueCallbackDataSize = sizeof(DisplayData);
+-  init.parameterBufferSize = SCE_GXM_DEFAULT_PARAMETER_BUFFER_SIZE;
++  const unsigned paramBufferMb = aurora_vita_param_buffer_mb >= 16 && aurora_vita_param_buffer_mb <= 32 ? unsigned(aurora_vita_param_buffer_mb) : 16u;
++  init.parameterBufferSize = paramBufferMb << 20;
+   check(sceGxmInitialize(&init), "initialize");
+   m_initialized = true;
++  aurora_vita_razor_init();
+ 
+   // The devkit runs the debug libgxm (more state checks per draw): its CPU
+   // profiles overstate the library's share against a retail Vita.
+@@ -390,7 +398,9 @@
+   // Textures have no spill, and the old 32 MiB left them 31 MiB, which the
+   // opening movie after character creation filled.
+   constexpr unsigned producerReserve = NativeProducerReserve;
+-  constexpr unsigned modelReserve = 16u << 20;
++  // 02.98: a larger parameter buffer comes out of the model reservation (TWW leaves ~21 MiB
++  // of CDRAM unused at sea), so the texture arena keeps its size.
++  const unsigned modelReserve = (16u << 20) - ((std::min(std::max(unsigned(aurora_vita_param_buffer_mb), 16u), 32u) - 16u) << 20);
+   constexpr unsigned driverReserve = 8u << 20;
+ 
+   if (available.size_cdram <= producerReserve + modelReserve + driverReserve)
+@@ -759,6 +769,7 @@
+     check(sceCommonDialogUpdate(&params), "render common dialog");
+   }
+ 
++  aurora_vita_razor_frame();
+   check(sceGxmPadHeartbeat(&m_display[back], m_sync[back]), "display heartbeat");
+   const DisplayData display{m_displayData[back], m_presentGameUs, m_presentInputUs, m_presentPublishedUs, m_presentInputUs ? steady_us() : 0};
+   g_displayQueued.fetch_add(1, std::memory_order_release);
+diff --git a/lib/gxm/vita_razor.cpp b/lib/gxm/vita_razor.cpp
+new file mode 100644
+--- /dev/null
++++ b/lib/gxm/vita_razor.cpp
+@@ -0,0 +1,207 @@
++// 02.98 RAZOR METRICS: GPU hardware counters through the Razor HUD live metrics
++// (SceRazorHud). Each frame the results of the previous one are read at present time and
++// summed; every 10 s the probe logs the window and moves to the next metrics group:
++// PBUFFER (parameter buffer peak, partial renders), OVERVIEW_1 (USSE load, dependent texture
++// reads), OVERVIEW_2 (primitives, pixels before/after hidden surface removal), OVERVIEW_3
++// (tiling writes, ISP parameter reads). Job times (vertex/fragment, per scene) in all groups.
++// On a retail Vita the module may be missing: the load and start results are logged.
++#include <psp2/razor_hud.h>
++#include <psp2/sysmodule.h>
++#include <psp2/kernel/processmgr.h>
++#include <atomic>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <malloc.h>
++#include <cstring>
++#include <mutex>
++
++extern "C" int aurora_vita_razor_enabled;
++int aurora_vita_razor_enabled = 0; // set by the menu before the GXM device starts
++
++namespace {
++constexpr size_t kBufBytes = 512u << 10;
++constexpr int kScenes = 12;
++struct Window {
++  uint32_t frames, overflow_frames, overflow_entries, entries, jobs_v, jobs_f, jobs_fw;
++  uint64_t vertex_us, fragment_us, firmware_us, gpu_active_us, frame_us;
++  uint64_t scene_v[kScenes], scene_f[kScenes];
++  uint32_t scenes_max;
++  uint32_t pb_entries, partial_renders, vertex_paused, pb_peak;
++  double usse_v, usse_f, dep, nondep;
++  uint32_t n_v1, n_f1;
++  uint64_t prims_in, prims_out, verts_in, verts_out, px_before_hsr, px_out, samples_out, tiling_writes, isp_reads;
++};
++std::mutex g_lock;
++Window g_window{};
++uint8_t* g_buf[2] = {};
++int g_bufIndex = 0;
++int g_group = SCE_RAZOR_GPU_LIVE_METRICS_GROUP_PBUFFER_USAGE;
++int g_loadResult = 1, g_startResult = 1;
++bool g_live = false;
++SceUID g_pid = 0;
++const char* const kGroupNames[] = {"pbuffer", "overview1", "overview2", "overview3"};
++} // namespace
++
++extern "C" void aurora_vita_razor_init() {
++  if (!aurora_vita_razor_enabled)
++    return;
++  g_loadResult = sceSysmoduleLoadModule(SCE_SYSMODULE_RAZOR_HUD);
++  g_pid = sceKernelGetProcessId();
++  for (auto& b : g_buf)
++    b = static_cast<uint8_t*>(memalign(8, kBufBytes));
++  if (g_loadResult < 0 || !g_buf[0] || !g_buf[1])
++    return;
++  sceRazorGpuLiveSetMetricsGroup(g_group);
++  g_startResult = sceRazorGpuLiveStart();
++  g_live = g_startResult >= 0;
++}
++
++// Present time (render thread): take the results of the buffer filled since the last call.
++extern "C" void aurora_vita_razor_frame() {
++  if (!g_live)
++    return;
++  SceRazorGpuLiveResultInfo res{};
++  g_bufIndex ^= 1;
++  sceRazorGpuLiveSetBuffer(g_buf[g_bufIndex], kBufBytes, &res);
++  if (!res.result_data)
++    return;
++  std::lock_guard<std::mutex> lock(g_lock);
++  auto& w = g_window;
++  ++w.frames;
++  if (res.overflow_count) {
++    ++w.overflow_frames;
++    w.overflow_entries += res.overflow_count;
++  }
++  w.entries += res.entry_count;
++  auto* p = static_cast<uint8_t*>(res.result_data);
++  for (SceSize i = 0; i < res.entry_count; ++i) {
++    const auto* header = reinterpret_cast<const SceRazorGpuLiveEntryHeader*>(p);
++    if (!header->entry_size)
++      break;
++    if (header->entry_type == SCE_RAZOR_LIVE_TRACE_METRIC_ENTRY_TYPE_JOB) {
++      const auto* job = reinterpret_cast<const SceRazorGpuLiveEntryJob*>(p);
++      const uint64_t us = job->end_time - job->start_time;
++      if (job->type == SCE_RAZOR_LIVE_TRACE_METRIC_JOB_TYPE_FIRMWARE) {
++        ++w.jobs_fw;
++        w.firmware_us += us;
++      } else if (job->process_id == g_pid) {
++        const int scene = job->scene_index < kScenes ? job->scene_index : kScenes - 1;
++        if (job->scene_index + 1u > w.scenes_max)
++          w.scenes_max = job->scene_index + 1u;
++        const auto& v = job->job_values;
++        switch (job->type) {
++        case SCE_RAZOR_LIVE_TRACE_METRIC_JOB_TYPE_VERTEX0:
++        case SCE_RAZOR_LIVE_TRACE_METRIC_JOB_TYPE_VERTEX1:
++        case SCE_RAZOR_LIVE_TRACE_METRIC_JOB_TYPE_VERTEX2:
++        case SCE_RAZOR_LIVE_TRACE_METRIC_JOB_TYPE_VERTEX3:
++          ++w.jobs_v;
++          w.vertex_us += us;
++          w.scene_v[scene] += us;
++          break;
++        default:
++          ++w.jobs_f;
++          w.fragment_us += us;
++          w.scene_f[scene] += us;
++          break;
++        }
++        switch (job->type) {
++        case SCE_RAZOR_LIVE_TRACE_METRIC_JOB_TYPE_VERTEX1:
++          w.usse_v += v.vertex_values_type1.usse_vertex_processing_percent;
++          ++w.n_v1;
++          break;
++        case SCE_RAZOR_LIVE_TRACE_METRIC_JOB_TYPE_FRAGMENT1:
++          w.usse_f += v.fragment_values_type1.usse_fragment_processing_percent;
++          w.dep += v.fragment_values_type1.usse_dependent_texture_reads_percent;
++          w.nondep += v.fragment_values_type1.usse_non_dependent_texture_reads_percent;
++          ++w.n_f1;
++          break;
++        case SCE_RAZOR_LIVE_TRACE_METRIC_JOB_TYPE_VERTEX2:
++          w.prims_in += v.vertex_values_type2.vdm_primitives_input_num;
++          w.prims_out += v.vertex_values_type2.mte_primitives_output_num;
++          w.verts_in += v.vertex_values_type2.vdm_vertices_input_num;
++          w.verts_out += v.vertex_values_type2.mte_vertices_output_num;
++          break;
++        case SCE_RAZOR_LIVE_TRACE_METRIC_JOB_TYPE_FRAGMENT2:
++          w.px_before_hsr += v.fragment_values_type2.rasterized_pixels_before_hsr_num;
++          w.px_out += v.fragment_values_type2.rasterized_output_pixels_num;
++          w.samples_out += v.fragment_values_type2.rasterized_output_samples_num;
++          break;
++        case SCE_RAZOR_LIVE_TRACE_METRIC_JOB_TYPE_VERTEX3:
++          w.tiling_writes += v.vertex_values_type3.tiling_accelerated_mem_writes;
++          break;
++        case SCE_RAZOR_LIVE_TRACE_METRIC_JOB_TYPE_FRAGMENT3:
++          w.isp_reads += v.fragment_values_type3.isp_parameter_fetches_mem_reads;
++          break;
++        default:
++          break;
++        }
++      }
++    } else if (header->entry_type == SCE_RAZOR_LIVE_TRACE_METRIC_ENTRY_TYPE_PARAMETER_BUFFER) {
++      const auto* pb = reinterpret_cast<const SceRazorGpuLiveEntryParameterBuffer*>(p);
++      ++w.pb_entries;
++      w.partial_renders += pb->partial_render ? 1 : 0;
++      w.vertex_paused += pb->vertex_job_paused ? 1 : 0;
++      if (pb->peak_usage_value > w.pb_peak)
++        w.pb_peak = pb->peak_usage_value;
++    } else if (header->entry_type == SCE_RAZOR_LIVE_TRACE_METRIC_ENTRY_TYPE_FRAME) {
++      const auto* frame = reinterpret_cast<const SceRazorGpuLiveEntryFrame*>(p);
++      w.gpu_active_us += frame->gpu_activity_duration_time;
++      w.frame_us += frame->duration;
++    }
++    p += header->entry_size;
++  }
++}
++
++// Probe, every 10 s: one line (two with scenes) for the window, then the next group.
++extern "C" void aurora_vita_razor_report(void (*sink)(const char* line)) {
++  char line[640];
++  if (!aurora_vita_razor_enabled)
++    return;
++  if (!g_live) {
++    std::snprintf(line, sizeof line, "vita-razor unavailable load=%08x start=%08x\n", unsigned(g_loadResult), unsigned(g_startResult));
++    sink(line);
++    return;
++  }
++  Window w;
++  {
++    std::lock_guard<std::mutex> lock(g_lock);
++    w = g_window;
++    g_window = {};
++  }
++  const int group = g_group;
++  const unsigned f = w.frames ? w.frames : 1;
++  std::snprintf(line, sizeof line,
++                "vita-razor group=%s frames=%u entries=%u overflow_frames=%u gpu_active_ms=%.2f frame_ms=%.2f vertex_ms=%.2f fragment_ms=%.2f firmware_ms=%.2f jobs_v=%u jobs_f=%u scenes=%u",
++                kGroupNames[group], w.frames, w.entries / f, w.overflow_frames, w.gpu_active_us / 1000.0 / f, w.frame_us / 1000.0 / f,
++                w.vertex_us / 1000.0 / f, w.fragment_us / 1000.0 / f, w.firmware_us / 1000.0 / f, w.jobs_v / f, w.jobs_f / f, w.scenes_max);
++  size_t n = std::strlen(line);
++  switch (group) {
++  case SCE_RAZOR_GPU_LIVE_METRICS_GROUP_PBUFFER_USAGE:
++    std::snprintf(line + n, sizeof line - n, " pb_entries=%u partial_renders=%u vertex_paused=%u pb_peak_kb=%u\n", w.pb_entries, w.partial_renders,
++                  w.vertex_paused, w.pb_peak / 1024);
++    break;
++  case SCE_RAZOR_GPU_LIVE_METRICS_GROUP_OVERVIEW_1:
++    std::snprintf(line + n, sizeof line - n, " usse_vertex_pct=%.1f usse_fragment_pct=%.1f dep_tex_pct=%.1f nondep_tex_pct=%.1f\n",
++                  w.n_v1 ? w.usse_v / w.n_v1 : 0.0, w.n_f1 ? w.usse_f / w.n_f1 : 0.0, w.n_f1 ? w.dep / w.n_f1 : 0.0, w.n_f1 ? w.nondep / w.n_f1 : 0.0);
++    break;
++  case SCE_RAZOR_GPU_LIVE_METRICS_GROUP_OVERVIEW_2:
++    std::snprintf(line + n, sizeof line - n, " prims_in_k=%.1f prims_out_k=%.1f verts_in_k=%.1f verts_out_k=%.1f px_before_hsr_k=%.0f px_out_k=%.0f samples_out_k=%.0f\n",
++                  w.prims_in / 1000.0 / f, w.prims_out / 1000.0 / f, w.verts_in / 1000.0 / f, w.verts_out / 1000.0 / f, w.px_before_hsr / 1000.0 / f,
++                  w.px_out / 1000.0 / f, w.samples_out / 1000.0 / f);
++    break;
++  default:
++    std::snprintf(line + n, sizeof line - n, " tiling_writes_kb=%.0f isp_reads_kb=%.0f\n", w.tiling_writes / 1024.0 / f, w.isp_reads / 1024.0 / f);
++    break;
++  }
++  sink(line);
++  n = std::snprintf(line, sizeof line, "vita-razor-scenes ms_per_frame vertex/fragment:");
++  for (int i = 0; i < kScenes && i < int(w.scenes_max); ++i)
++    n += std::snprintf(line + n, sizeof line - n, " %d:%.2f/%.2f", i, w.scene_v[i] / 1000.0 / f, w.scene_f[i] / 1000.0 / f);
++  std::snprintf(line + n, sizeof line - n, "\n");
++  sink(line);
++  g_group = (group + 1) % SCE_RAZOR_GPU_LIVE_METRICS_GROUP_NUM;
++  sceRazorGpuLiveStop();
++  sceRazorGpuLiveSetMetricsGroup(g_group);
++  sceRazorGpuLiveStart();
++}

@@ -61,7 +61,7 @@ target_include_directories(switchwaker_assets PUBLIC
   "${TWW_SWITCHWAKER_ASSETS}/include"
   "${TWW_AURORA_DIR}/include")
 
-set(TWW_VITA_GAME_VERSION 02.97)
+set(TWW_VITA_GAME_VERSION 02.98)
 set(sw_game "${TWW_SWITCHWAKER_DIR}/game")
 set(sw_native "${TWW_SWITCHWAKER_DIR}/native")
 set(aurora_os "${TWW_AURORA_DIR}/lib/dolphin/os")
@@ -331,7 +331,7 @@ if(TWW_GXM_BUILD_DIR)
     tww_vita_sdk tww_vita_card tww_vita_dsp_hle ${renderer_archives}
     vitashark SceShaccCgExt SceShaccCg_stub_weak taihen_stub pthread
     SceGxm_stub SceDisplay_stub SceCtrl_stub SceAppMgr_stub SceAppUtil_stub
-    SceAudio_stub SceAudioIn_stub SceSysmodule_stub SceIofilemgr_stub
+    SceAudio_stub SceAudioIn_stub SceSysmodule_stub SceRazorHud_stub_weak SceIofilemgr_stub
     SceCommonDialog_stub SceTouch_stub SceHid_stub SceMotion_stub ScePower_stub
     SceProcessmgr_stub SceCamera_stub SceKernelModulemgr_stub
     -Wl,--end-group)
