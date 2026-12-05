@@ -1,5 +1,7 @@
 // Settings menu (D-pad right + Square), as in sms-vita. It owns
 // ux0:data/tww/settings.txt: read at start-up, written on every change.
+// 02.92: cheats menu (D-pad left + Circle), as in sms-vita, saved to ux0:data/tww/cheats.txt.
+// The game applies the cheats each frame (d_kankyo.cpp, switchwaker-vita-cheats.patch).
 // The menu takes the pad while open and is drawn by the GXM display callback
 // into each finished frame, so it costs the game and GPU nothing.
 
@@ -84,6 +86,15 @@ namespace pc {
 void writef(int, const char* format, ...);
 }
 
+// 02.92: cheats, read by the game thread (d_kankyo.cpp).
+extern "C" {
+volatile int tww_vita_cheat_songs = 0;       // all six Wind Waker songs (and the baton)
+volatile int tww_vita_cheat_weather = 0;     // 0 game, 1 sun, 2 clouds, 3 light rain, 4 rain, 5 storm, 6 thunder
+volatile int tww_vita_cheat_time = -1;       // hour to jump to (-1: keep); applied when the serial changes
+volatile int tww_vita_cheat_time_serial = 0;
+volatile int tww_vita_cheat_freeze_time = 0; // the clock stops
+}
+
 namespace {
 constexpr char kFile[] = "ux0:data/tww/settings.txt";
 constexpr char kDefaultsTag[] = "# perf_defaults=4\n";
@@ -164,7 +175,7 @@ struct AutoRes {
     uint64_t blockedUntil = 0;
 } g_auto;
 
-enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS, WINDFALL_GXM };
+enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS, WINDFALL_GXM, WEATHER, HOUR };
 struct Item {
     const char* key;
     const char* label;
@@ -256,6 +267,29 @@ const Item kItems[] = {
 };
 constexpr int kCount = int(sizeof kItems / sizeof kItems[0]);
 
+// 02.92: the cheats menu. TIME OF DAY is an action (not saved): choosing an hour jumps to it.
+const int kWeathers[] = {0, 1, 2, 3, 4, 5, 6};
+const int kHours[] = {-1, 6, 9, 12, 15, 18, 21, 0, 3};
+const Item kCheats[] = {
+    {"all_songs", "ALL WIND WAKER SONGS", &tww_vita_cheat_songs, kOnOff, 2, ON_OFF, 0},
+    {"weather", "WEATHER", &tww_vita_cheat_weather, kWeathers, 7, WEATHER, 0},
+    {"time", "TIME OF DAY", &tww_vita_cheat_time, kHours, 9, HOUR, -1},
+    {"freeze_time", "STOP THE CLOCK", &tww_vita_cheat_freeze_time, kOnOff, 2, ON_OFF, 0},
+};
+constexpr int kCheatCount = int(sizeof kCheats / sizeof kCheats[0]);
+constexpr char kCheatFile[] = "ux0:data/tww/cheats.txt";
+
+// The open menu's list.
+struct MenuList {
+    const char* title;
+    const Item* items;
+    int count;
+};
+const MenuList kSettingsMenu{"SETTINGS", kItems, kCount};
+const MenuList kCheatMenu{"CHEATS", kCheats, kCheatCount};
+const MenuList* volatile g_menu = &kSettingsMenu;
+int g_settingsSelected, g_settingsTop, g_cheatSelected, g_cheatTop;
+
 volatile bool g_open;
 volatile int g_selected;
 volatile int g_top;  // the first row shown
@@ -277,6 +311,43 @@ void save()
     sceIoClose(file);
 }
 
+void save_cheats()
+{
+    const SceUID file = sceIoOpen(kCheatFile, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    if (file < 0)
+        return;
+    char text[512];
+    int length = std::snprintf(text, sizeof text, "# SwitchWaker Vita cheats. The in-game menu (D-pad left + Circle) writes this file.\n");
+    for (const Item& it : kCheats)
+        if (it.value != &tww_vita_cheat_time)
+            length += std::snprintf(text + length, sizeof text - length, "%s=%d\n", it.key, *it.value);
+    sceIoWrite(file, text, static_cast<SceSize>(length));
+    sceIoClose(file);
+}
+
+void load_cheats()
+{
+    const SceUID file = sceIoOpen(kCheatFile, SCE_O_RDONLY, 0);
+    if (file < 0)
+        return;
+    char text[512];
+    const int length = sceIoRead(file, text, sizeof text - 1);
+    sceIoClose(file);
+    text[length > 0 ? length : 0] = '\0';
+    for (const Item& it : kCheats) {
+        if (it.value == &tww_vita_cheat_time)
+            continue;
+        char key[40];
+        std::snprintf(key, sizeof key, "\n%s=", it.key);
+        const char* at = std::strstr(text, key);
+        int value = 0;
+        if (at && std::sscanf(at + std::strlen(key), "%d", &value) == 1)
+            for (int k = 0; k < it.count; ++k)
+                if (it.choices[k] == value)
+                    *it.value = value;
+    }
+}
+
 void step(const Item& it, int dir)
 {
     int i = 0;
@@ -287,6 +358,12 @@ void step(const Item& it, int dir)
     i = (i + dir + it.count) % it.count;
     *it.value = it.choices[i];
     pc::writef(2, "vita-menu %s=%d\n", it.key, *it.value);
+    if (g_menu == &kCheatMenu) {
+        if (it.value == &tww_vita_cheat_time)
+            ++tww_vita_cheat_time_serial;
+        save_cheats();
+        return;
+    }
     if (it.value == &g_showFps)
         aurora_vita_show_fps = g_showFps;
     if (it.value == &g_asyncShaders)
@@ -453,23 +530,25 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
         return;
     }
     Canvas c{static_cast<volatile uint32_t*>(address), stride, width, height, 0};
-    const int shown = kCount < kRowsShown ? kCount : kRowsShown;
+    const MenuList& menu = *g_menu;
+    const int listCount = menu.count;
+    const int shown = listCount < kRowsShown ? listCount : kRowsShown;
     const int top = g_top;
     const int x0 = 40, y0 = 30, pad = 14, valueCol = 34 * kCellW;
     const int w = 47 * kCellW + 2 * pad, h = (shown + 5) * kLineH + 2 * pad;
     c.color = 0xff301010;
     c.rect(x0, y0, w, h);
     c.color = 0xff1ac0f2;
-    c.text(x0 + pad, y0 + pad, "SETTINGS");
-    if (shown < kCount) {  // where the shown rows are in the list
+    c.text(x0 + pad, y0 + pad, menu.title);
+    if (shown < listCount) {  // where the shown rows are in the list
         char where[32];
-        std::snprintf(where, sizeof where, "%d-%d OF %d", top + 1, top + shown, kCount);
+        std::snprintf(where, sizeof where, "%d-%d OF %d", top + 1, top + shown, listCount);
         c.color = 0xffb3b3b3;
         c.text(x0 + w - pad - int(std::strlen(where)) * kCellW, y0 + pad, where);
     }
     const int selected = g_selected;
     for (int i = top; i < top + shown; ++i) {
-        const Item& it = kItems[i];
+        const Item& it = menu.items[i];
         const int y = y0 + pad + (i - top + 1) * kLineH + kLineH / 2;
         if (i == selected) {
             c.color = 0xff994d33;
@@ -500,6 +579,18 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
         {
             static constexpr const char* modes[] = {"OFF", "BACKGROUNDS", "COMBINED", "WORLD"};
             std::snprintf(v, sizeof v, "%s", modes[*it.value]);
+        }
+        else if (it.shown == WEATHER)
+        {
+            static constexpr const char* weathers[] = {"GAME", "SUN", "CLOUDS", "LIGHT RAIN", "RAIN", "STORM", "THUNDER"};
+            std::snprintf(v, sizeof v, "%s", weathers[*it.value]);
+        }
+        else if (it.shown == HOUR)
+        {
+            if (*it.value < 0)
+                std::snprintf(v, sizeof v, "KEEP");
+            else
+                std::snprintf(v, sizeof v, "%02d:00", *it.value);
         }
         else if (it.shown == GX_MODE)
             std::snprintf(v, sizeof v, "%s", *it.value == 2 ? "FULL" : *it.value ? "ON" : "OFF");
@@ -563,6 +654,9 @@ extern "C" void tww_vita_settings_load()
         }
     }
     save();
+    load_cheats();
+    pc::writef(2, "vita-cheats all_songs=%d weather=%d freeze_time=%d\n", int(tww_vita_cheat_songs),
+               int(tww_vita_cheat_weather), int(tww_vita_cheat_freeze_time));
     aurora_vita_show_fps = g_showFps;
     aurora_vita_set_efb_scale(unsigned(g_resolution ? g_resolution : g_autoPercent));
     aurora_vita_set_float_tev(g_floatTev);
@@ -727,27 +821,47 @@ extern "C" bool tww_vita_menu_pad(uint32_t buttons)
             g_waitRelease = false;
         }
         if ((buttons & SCE_CTRL_RIGHT) && (buttons & SCE_CTRL_SQUARE) && (pressed & (SCE_CTRL_RIGHT | SCE_CTRL_SQUARE))) {
+            g_menu = &kSettingsMenu;
+            g_selected = g_settingsSelected;
+            g_top = g_settingsTop;
             g_open = true;
             pc_milestone("vita-menu-open");
+            return true;
+        }
+        if ((buttons & SCE_CTRL_LEFT) && (buttons & SCE_CTRL_CIRCLE) && (pressed & (SCE_CTRL_LEFT | SCE_CTRL_CIRCLE))) {
+            g_menu = &kCheatMenu;
+            g_selected = g_cheatSelected;
+            g_top = g_cheatTop;
+            g_open = true;
+            g_prev = buttons | SCE_CTRL_CIRCLE;  // the Circle that opened it does not close it
+            pc_milestone("vita-cheats-open");
             return true;
         }
         return false;
     }
     if (pressed & SCE_CTRL_CIRCLE) {
+        if (g_menu == &kCheatMenu) {
+            g_cheatSelected = g_selected;
+            g_cheatTop = g_top;
+        } else {
+            g_settingsSelected = g_selected;
+            g_settingsTop = g_top;
+        }
         g_open = false;
         g_waitRelease = true;
         tww_vita_pgo_dump("menu");  // PGO training build only
         return true;
     }
+    const int listCount = g_menu->count;
     int selected = g_selected;
     if (pressed & SCE_CTRL_UP)
-        selected = (selected + kCount - 1) % kCount;
+        selected = (selected + listCount - 1) % listCount;
     if (pressed & SCE_CTRL_DOWN)
-        selected = (selected + 1) % kCount;
+        selected = (selected + 1) % listCount;
     if (pressed & SCE_CTRL_LTRIGGER)  // a page up or down
         selected = selected >= kRowsShown ? selected - kRowsShown : 0;
     if (pressed & SCE_CTRL_RTRIGGER)
-        selected = selected + kRowsShown < kCount ? selected + kRowsShown : kCount - 1;
+        selected = selected + kRowsShown < listCount ? selected + kRowsShown : listCount - 1;
     // keep the selected row on the screen
     int top = g_top;
     if (selected < top)
@@ -757,8 +871,8 @@ extern "C" bool tww_vita_menu_pad(uint32_t buttons)
     g_top = top;
     g_selected = selected;
     if (pressed & (SCE_CTRL_CROSS | SCE_CTRL_RIGHT))
-        step(kItems[selected], 1);
+        step(g_menu->items[selected], 1);
     if (pressed & SCE_CTRL_LEFT)
-        step(kItems[selected], -1);
+        step(g_menu->items[selected], -1);
     return true;
 }

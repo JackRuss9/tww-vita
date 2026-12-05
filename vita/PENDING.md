@@ -235,3 +235,9 @@ dibujados, menos estado), pero nunca bajando resoluciones. LOW-RES SKY queda sol
 - Si `slots_full` es alto: más ranuras (8 unidades) o tablas por textura.
 - Siguen: uniforms de material (`vtxStart` fuera del bloque), bind groups, productor nativo de
   JPA, coste del hilo de audio en tormenta, niebla original a ~30 fps, Gohma/Ganondorf.
+
+## Trucos (02.92)
+
+- Menú de trucos (D-pad izquierda + Círculo): melodías, tiempo atmosférico, hora y reloj
+  parado, para probar día/noche, lluvia y tormenta. Comprobar que los eventos de la historia
+  que enseñan melodías siguen funcionando si se activan antes de tiempo.
