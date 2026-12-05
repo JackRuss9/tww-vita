@@ -1,3 +1,4 @@
+#include <psp2/kernel/sysmem.h>
 #include <malloc.h>
 #include <pthread.h>
 #include <atomic>
@@ -233,6 +234,7 @@ extern "C" const char* aurora_vita_gpu_profile_skip_name(int skip);
 extern "C" int aurora_vita_gpu_profile_skip();
 extern "C" int aurora_vita_gpu_profile_skip_count();
 extern "C" int tww_vita_gpu_profile;
+extern "C" void aurora_vita_render_target_stats(unsigned* targets, unsigned* evictions, unsigned* failures, unsigned* own_blocks);
 extern "C" void aurora_vita_log_copies(void (*sink)(const char*));
 static void copies_sink(const char* line);
 extern "C" unsigned aurora_vita_fifo_capacity();
@@ -511,6 +513,16 @@ extern "C" void pc_frame_end()
                 probe_log(boot_log, "vita-heap used_kb=%u arena_kb=%u free_kb=%u limit_kb=%u\n",
                           unsigned(mi.uordblks / 1024), unsigned(mi.arena / 1024),
                           unsigned(mi.fordblks / 1024), unsigned(_newlib_heap_size_user / 1024));
+                // 02.96: kernel memory and GXM render targets (02.95 stopped on a
+                // render target the driver could not create, after a burst of evictions).
+                SceKernelFreeMemorySizeInfo free_memory{};
+                free_memory.size = sizeof free_memory;
+                sceKernelGetFreeMemorySize(&free_memory);
+                unsigned targets = 0, evictions = 0, failures = 0, own_blocks = 0;
+                aurora_vita_render_target_stats(&targets, &evictions, &failures, &own_blocks);
+                probe_log(boot_log, "vita-memory free_user_kb=%u free_cdram_kb=%u free_phycont_kb=%u targets=%u target_evictions=%u target_failures=%u target_own_blocks=%u\n",
+                          unsigned(free_memory.size_user / 1024), unsigned(free_memory.size_cdram / 1024),
+                          unsigned(free_memory.size_phycont / 1024), targets, evictions, failures, own_blocks);
             }
         }
         tww_vita_prof_report(boot_log, submitted, probe_log);

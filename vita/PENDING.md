@@ -266,3 +266,16 @@ dibujados, menos estado), pero nunca bajando resoluciones. LOW-RES SKY queda sol
 - 02.95: AUTO MIPMAPS + `vita-sky-cloud-tex`. Si no baja `sky_clouds`, siguiente: shader fijo
   de las nubes (2 lecturas RGB + 2 de alfa) y/o formato de textura más ligero que RGBA8 (todas
   las texturas no paleta se suben en RGBA8, 4 bytes por píxel aunque sean I4/I8/IA8).
+
+## Tras los logs de la 02.95 (tormenta, AUTO MIPMAPS y FAST TEXCOORDS = VERTEX)
+
+- AUTO MIPMAPS: sin ganancia (las nubes son 256x64; no hay reducción fuerte). 02.96: apagado por
+  defecto.
+- FAST TEXCOORDS = VERTEX: GPU 70–80 ms, igual que antes; `sky_clouds` sigue costando ~35 ms.
+  Las lecturas dependientes no son el cuello. Volver a FAST TEXCOORDS por defecto.
+- **Cierre 02.95**: `GXM create render target failed: 805b0017` (error del controlador) tras
+  ~100 desalojos de render targets por falta de memoria en el mar (640x528, 480x270, 128x128
+  recreados cada fotograma). 02.96: reintento ante cualquier error, después con memoria propia;
+  `vita-memory` cada 10 s (memoria libre del kernel y contadores de targets) para ver si hay
+  una fuga que se come la memoria del controlador.
+- Siguiente en GPU: shader fijo de las nubes y formatos de textura más ligeros que RGBA8.

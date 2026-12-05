@@ -1,0 +1,115 @@
+diff --git a/lib/gfx/texture.cpp b/lib/gfx/texture.cpp
+--- a/lib/gfx/texture.cpp
++++ b/lib/gfx/texture.cpp
+@@ -21,7 +21,7 @@
+ namespace {
+ Module Log("aurora::gfx");
+ 
+-int g_vitaAutoMips = 1;                 // 02.95 AUTO MIPMAPS (read at start-up)
++int g_vitaAutoMips = 0;                 // 02.95 AUTO MIPMAPS (read at start-up)
+ unsigned g_vitaAutoMipTextures = 0;     // 02.95: textures given a chain
+ uint32_t clamp_mip_count(uint32_t width, uint32_t height, uint32_t mips, const char* label) noexcept {
+   const uint32_t maxMips = max_texture_mip_count(width, height);
+diff --git a/lib/gxm/device.cpp b/lib/gxm/device.cpp
+--- a/lib/gxm/device.cpp
++++ b/lib/gxm/device.cpp
+@@ -33,6 +33,19 @@
+ 
+ namespace aurora::gxm {
+ std::unordered_map<SceGxmRenderTarget*, uint64_t> g_vitaTargetUse; // 02.36: last scene serial per target
++// 02.96: render targets whose driver memory we allocated ourselves (fallback when the
++// driver's own allocation fails with 805b0002/805b0017), freed with the target.
++std::unordered_map<SceGxmRenderTarget*, SceUID> g_vitaTargetBlocks;
++std::atomic<uint32_t> g_vitaTargetEvictions{0}, g_vitaTargetFailures{0}, g_vitaTargetOwnBlocks{0};
++static void vita_destroy_target(SceGxmRenderTarget* target) {
++  sceGxmDestroyRenderTarget(target);
++  const auto block = g_vitaTargetBlocks.find(target);
++  if (block != g_vitaTargetBlocks.end()) {
++    sceKernelFreeMemBlock(block->second);
++    g_vitaTargetBlocks.erase(block);
++  }
++}
++extern "C" void aurora_vita_render_target_stats(unsigned* targets, unsigned* evictions, unsigned* failures, unsigned* own_blocks);
+ namespace {
+ std::atomic<Device*> g_frameDevice{nullptr};
+ std::atomic<uint32_t> g_displayQueued{0}, g_displayCompleted{0};
+@@ -422,7 +435,7 @@
+     if (sync)
+       sceGxmSyncObjectDestroy(sync);
+   for (auto [size, target] : m_targets)
+-    sceGxmDestroyRenderTarget(target);
++    vita_destroy_target(target);
+   g_vitaTargetUse.clear();
+ 
+   m_targets.clear();
+@@ -517,7 +530,7 @@
+         const auto use = g_vitaTargetUse.find(it->second);
+         const uint64_t last = use == g_vitaTargetUse.end() ? 0 : use->second;
+         if (m_sceneSerial - last > age) {
+-          sceGxmDestroyRenderTarget(it->second);
++          vita_destroy_target(it->second);
+           if (use != g_vitaTargetUse.end())
+             g_vitaTargetUse.erase(use);
+           it = m_targets.erase(it);
+@@ -525,16 +538,47 @@
+         } else
+           ++it;
+       }
++      g_vitaTargetEvictions.fetch_add(destroyed, std::memory_order_relaxed);
++      SceKernelFreeMemorySizeInfo freeMemory{};
++      freeMemory.size = sizeof(freeMemory);
++      sceKernelGetFreeMemorySize(&freeMemory);
+       static aurora::Module TargetLog("aurora::gxm::targets");
+-      TargetLog.warn("vita-render-targets evicted={} kept={} for {}x{}", destroyed, m_targets.size(), width, height);
++      TargetLog.warn("vita-render-targets evicted={} kept={} for {}x{} free_user_kb={} free_cdram_kb={} free_phycont_kb={}", destroyed,
++                     m_targets.size(), width, height, freeMemory.size_user / 1024, freeMemory.size_cdram / 1024,
++                     freeMemory.size_phycont / 1024);
+     };
+     if (m_targets.size() >= 24)
+       evict(64);
+     int result = sceGxmCreateRenderTarget(&params, &target);
+-    if (result == SCE_GXM_ERROR_OUT_OF_MEMORY) {
+-      evict(1);
++    // 02.96: the driver also fails with SCE_GXM_ERROR_DRIVER (805b0017) when its memory runs
++    // short (fatal at sea in 02.95 after a burst of out-of-memory evictions). Any failure:
++    // free the targets not used this scene and retry; then retry with driver memory we
++    // allocate ourselves; only then stop.
++    if (result < 0) {
++      g_vitaTargetFailures.fetch_add(1, std::memory_order_relaxed);
++      static aurora::Module FailLog("aurora::gxm::targets");
++      FailLog.warn("vita-render-target-create-failed {:08x} for {}x{} targets={}", unsigned(result), width, height, m_targets.size());
++      evict(0);
+       result = sceGxmCreateRenderTarget(&params, &target);
+     }
++    if (result < 0) {
++      uint32_t driverBytes = 0;
++      if (sceGxmGetRenderTargetMemSize(&params, &driverBytes) >= 0 && driverBytes) {
++        const uint32_t blockBytes = (driverBytes + 0x3FFFFu) & ~0x3FFFFu;
++        SceUID block = sceKernelAllocMemBlock("aurora_rt", SCE_KERNEL_MEMBLOCK_TYPE_USER_RW_UNCACHE, blockBytes, nullptr);
++        if (block >= 0) {
++          params.driverMemBlock = block;
++          result = sceGxmCreateRenderTarget(&params, &target);
++          if (result >= 0) {
++            g_vitaTargetBlocks[target] = block;
++            g_vitaTargetOwnBlocks.fetch_add(1, std::memory_order_relaxed);
++          } else
++            sceKernelFreeMemBlock(block);
++        }
++        static aurora::Module OwnLog("aurora::gxm::targets");
++        OwnLog.warn("vita-render-target-own-block bytes={} block={:08x} result={:08x}", blockBytes, unsigned(block), unsigned(result));
++      }
++    }
+     check(result, "create render target");
+     found = m_targets.emplace(key, target).first;
+   }
+@@ -1032,3 +1076,10 @@
+     st = VitaSceneStats{};
+   }
+ }
++
++extern "C" void aurora_vita_render_target_stats(unsigned* targets, unsigned* evictions, unsigned* failures, unsigned* own_blocks) {
++  *targets = unsigned(aurora::gxm::g_vitaTargetUse.size());
++  *evictions = aurora::gxm::g_vitaTargetEvictions.load(std::memory_order_relaxed);
++  *failures = aurora::gxm::g_vitaTargetFailures.load(std::memory_order_relaxed);
++  *own_blocks = aurora::gxm::g_vitaTargetOwnBlocks.load(std::memory_order_relaxed);
++}
