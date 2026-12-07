@@ -319,3 +319,26 @@ dibujados, menos estado), pero nunca bajando resoluciones. LOW-RES SKY queda sol
   si el plugin responde y si las capturas empiezan.
 - Teletransporte con sala (03.00): probar los destinos de mazmorra; si alguno no carga, ajustar
   su sala/punto.
+
+## Primeras capturas de GPU (03.01, `tools/gpucap_summary.py`)
+
+Tiempo de fragmentos estimado por muestreo (4–7 % de los dibujados con tiempo; sirve para
+ordenar, no para ms exactos):
+
+| Escena | Reparto |
+|---|---|
+| Mar con tormenta | cielo 71 % (shader `f5457d4c` solo: 55 %), actores 18 % (sombras ~11 %) |
+| Mar despejando | cielo 67 % (`f5457d4c` 43 %), actores 23 % (sombras ~14 %) |
+| Isla Taura | cielo 36 %, actores 33 % (sombras 17 %), mundo 26 % |
+| Interior (Pdrgsh) | actores 64 % (sombras 55 %), 2D 17 %, mundo 16 % |
+| Cueva del Dragón | actores 44 % (sombras 30 %), mundo 30 %, post 14 % |
+
+- `f5457d4c`: un solo paso TEV con textura, mezclado, 2 dibujados por fotograma (tablas de
+  color unidas por COLOUR MERGE): los sprites del cielo. Shader trivial: el coste es superficie
+  y superposición. Siguiente: censo (cuántos, tamaño en pantalla, alfa) y ahorro sin cambiar la
+  imagen (sprites con alfa 0, geometría ajustada a la parte visible de la textura).
+- Sombras reales (`dc265bd5`, `e61d7357`, `e050d291`): limitar cada dibujado de receptor al
+  rectángulo de pantalla de su sombra (misma imagen, menos píxeles). Comparar con REAL SHADOWS
+  OFF.
+- Mundo de la Cueva del Dragón (`8c5789a9`), post en la cueva, 2D en interiores: después.
+- La captura de Gohma no dio tiempos (revisar).
