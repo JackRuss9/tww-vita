@@ -61,7 +61,7 @@ target_include_directories(switchwaker_assets PUBLIC
   "${TWW_SWITCHWAKER_ASSETS}/include"
   "${TWW_AURORA_DIR}/include")
 
-set(TWW_VITA_GAME_VERSION 02.98)
+set(TWW_VITA_GAME_VERSION 02.99)
 set(sw_game "${TWW_SWITCHWAKER_DIR}/game")
 set(sw_native "${TWW_SWITCHWAKER_DIR}/native")
 set(aurora_os "${TWW_AURORA_DIR}/lib/dolphin/os")
@@ -322,6 +322,18 @@ if(TWW_GXM_BUILD_DIR)
     pthread_cond_signal pthread_cond_broadcast pthread_cond_destroy)
   list(TRANSFORM vita_pthread_symbols PREPEND "-Wl,--undefined=")
   target_link_options(switchwaker-vita PRIVATE ${vita_pthread_symbols})
+  # 02.99 GPU HW PROFILE: psp2-cex-gpues4-prof's GXM observer wraps these calls (an
+  # unset observer costs one branch). Same list as its GPUPROF_GXM_CALLS.
+  set(tww_gpuprof_gxm_calls BeginScene EndScene MidSceneFlush Draw DrawInstanced DrawPrecomputed
+      SetVertexProgram SetFragmentProgram CreateContext DestroyContext
+      ShaderPatcherCreateVertexProgram ShaderPatcherCreateFragmentProgram
+      ShaderPatcherAddRefVertexProgram ShaderPatcherAddRefFragmentProgram
+      ShaderPatcherReleaseVertexProgram ShaderPatcherReleaseFragmentProgram ShaderPatcherDestroy
+      DisplayQueueAddEntry TransferCopy TransferFill TransferDownscale TransferFinish
+      SetFrontFragmentProgramEnable SetBackFragmentProgramEnable
+      ShaderPatcherCreateMaskUpdateFragmentProgram)
+  list(TRANSFORM tww_gpuprof_gxm_calls PREPEND "-Wl,--wrap=sceGxm")
+  target_link_options(switchwaker-vita PRIVATE ${tww_gpuprof_gxm_calls})
   if(TWW_VITASHARK_PREFIX)
     target_link_directories(switchwaker-vita PRIVATE "${TWW_VITASHARK_PREFIX}/lib")
   endif()
@@ -334,6 +346,7 @@ if(TWW_GXM_BUILD_DIR)
     SceAudio_stub SceAudioIn_stub SceSysmodule_stub SceRazorHud_stub_weak SceIofilemgr_stub
     SceCommonDialog_stub SceTouch_stub SceHid_stub SceMotion_stub ScePower_stub
     SceProcessmgr_stub SceCamera_stub SceKernelModulemgr_stub
+    psp2_gpuprof_client psp2_gpuprof_gxm_observer psp2_gpuprof_stub_weak
     -Wl,--end-group)
 
   # LiveArea artwork is not kept in git: build it with vita/tools/make_livearea.py

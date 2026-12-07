@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 extern "C" int aurora_vita_razor_enabled;    // 02.98 vita_razor.cpp
+extern "C" int aurora_vita_gpucap_enabled;   // 02.99 vita_gpucap.cpp
 extern "C" int aurora_vita_param_buffer_mb;  // 02.98 device.cpp
 
 extern "C" {
@@ -140,7 +141,8 @@ void vita_apply_gpu_profile()
 volatile int g_fog = 1;          // read at start-up: 0 FULL, 1 FAST (no range adjustment), 2 OFF
 volatile int g_floatIndirect = 2; // 02.70 read at start-up: plain indirect stages in floats (02.93: 2 = ALL)
 volatile int g_texAlias = 1;      // 02.93 live: maps holding the same image share one texture read
-volatile int g_razor = 0;         // 02.98 RAZOR METRICS (next start): GPU hardware counters in the log
+volatile int g_razor = 0;         // 02.99: Razor HUD is not on retail Vitas (menu entry removed)
+volatile int g_gpuHwProfile = 0;  // 02.99 GPU HW PROFILE (next start): psp2_gpuprof.skprx captures
 volatile int g_paramBuffer = 16;  // 02.98 PARAM BUFFER (next start), MB
 volatile int g_autoMips = 0;      // 02.95 read at start-up: mip chains for big textures given without them (02.96: off, no gain)
 volatile int g_fastTex = 1;      // read at start-up: float texture coordinates and fog; 1 PIXEL, 2 VERTEX (slow vertex recompiles)
@@ -246,7 +248,7 @@ const Item kItems[] = {
     {"shadow_half_rate", "SHADOW SHAPES EVERY 2ND FRAME", &tww_vita_shadow_half_rate, kOnOff, 2, ON_OFF, 1},
     {"demo_realtime", "CUTSCENES IN REAL TIME", &tww_vita_demo_realtime, kOnOff, 2, ON_OFF, 1},
     {"gpu_profile", "GPU PROFILE AUTO (SLOW, LOG)", &g_gpuProfile, kProfileSets, 3, PROFILE, 0},
-    {"razor", "RAZOR METRICS (NEXT START, LOG)", &g_razor, kOnOff, 2, ON_OFF, 0},
+    {"gpu_hw_profile", "GPU HW PROFILE (NEXT START, PLUGIN)", &g_gpuHwProfile, kOnOff, 2, ON_OFF, 0},
     {"param_buffer", "PARAM BUFFER (NEXT START)", &g_paramBuffer, kParamBuffers, 3, MEGABYTES, 16},
     {"cmpr_bc1", "CMPR AS DXT1 (NEXT START)", &g_cmprBc1, kOnOff, 2, ON_OFF, 1, -1, -1, 0, 0},
     {"skip_intro", "SKIP INTRO (NEXT START)", &g_skipIntro, kOnOff, 2, ON_OFF, 0},
@@ -307,7 +309,7 @@ const Item kCheats[] = {
     {"clock_speed", "CLOCK SPEED", &tww_vita_cheat_clock_speed, kSpeeds, 3, SPEED, 1},
     {"health", "INFINITE HEALTH", &tww_vita_cheat_health, kOnOff, 2, ON_OFF, 0},
     {"ammo", "INFINITE MAGIC AND AMMO", &tww_vita_cheat_ammo, kOnOff, 2, ON_OFF, 0},
-    {"teleport", "TELEPORT (CROSS: GO)", &tww_vita_cheat_teleport, kPlaces, kPlaceCount, PLACE, 0},
+    {"teleport", "TELEPORT (CROSS/SQUARE: GO)", &tww_vita_cheat_teleport, kPlaces, kPlaceCount, PLACE, 0},
 };
 constexpr int kCheatCount = int(sizeof kCheats / sizeof kCheats[0]);
 constexpr char kCheatFile[] = "ux0:data/tww/cheats.txt";
@@ -742,9 +744,10 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_set_float_indirect(g_floatIndirect);
     aurora_vita_set_tex_alias(g_texAlias);
     aurora_vita_set_auto_mips(g_autoMips);
-    aurora_vita_razor_enabled = g_razor;
+    aurora_vita_razor_enabled = 0;
+    aurora_vita_gpucap_enabled = g_gpuHwProfile;
     aurora_vita_param_buffer_mb = g_paramBuffer;
-    pc::writef(2, "vita-settings-0298 razor=%d param_buffer_mb=%d\n", g_razor, g_paramBuffer);
+    pc::writef(2, "vita-settings-0299 gpu_hw_profile=%d param_buffer_mb=%d\n", g_gpuHwProfile, g_paramBuffer);
     pc::writef(2, "vita-settings-0295 auto_mips=%d\n", g_autoMips);
     pc::writef(2, "vita-settings-0270 float_indirect=%d\n", g_floatIndirect);
     aurora_vita_set_fog(g_fog);
@@ -929,7 +932,10 @@ extern "C" bool tww_vita_menu_pad(uint32_t buttons)
             step(row, 1);
         if (pressed & SCE_CTRL_LEFT)
             step(row, -1);
-        if ((pressed & SCE_CTRL_CROSS) && tww_vita_cheat_teleport > 0) {
+        if (pressed & ~(SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_UP | SCE_CTRL_DOWN))
+            pc::writef(2, "vita-cheat-teleport-buttons pressed=%08x held=%08x place=%d\n", unsigned(pressed), unsigned(buttons), tww_vita_cheat_teleport);
+        // 02.99: Square and START go too (02.98 logs show no Cross press reaching this row).
+        if ((pressed & (SCE_CTRL_CROSS | SCE_CTRL_SQUARE | SCE_CTRL_START)) && tww_vita_cheat_teleport > 0) {
             ++tww_vita_cheat_teleport_serial;
             pc::writef(2, "vita-cheat-teleport %s\n", kPlaceNames[tww_vita_cheat_teleport]);
             g_cheatSelected = g_selected;

@@ -1,0 +1,528 @@
+diff --git a/cmake/aurora_core.cmake b/cmake/aurora_core.cmake
+--- a/cmake/aurora_core.cmake
++++ b/cmake/aurora_core.cmake
+@@ -79,7 +79,7 @@
+ 
+       # The executable links the generated shader bank tables and blob
+       # (cmake/GxmShaderBank.cmake, docs/optimizations/rendering/offline-shader-bank.md).
+-      target_sources(aurora_core PRIVATE lib/gxm/renderer.cpp lib/gxm/device.cpp lib/gxm/vita_razor.cpp lib/gxm/memory.cpp
++      target_sources(aurora_core PRIVATE lib/gxm/renderer.cpp lib/gxm/device.cpp lib/gxm/vita_razor.cpp lib/gxm/vita_gpucap.cpp lib/gxm/memory.cpp
+         lib/gxm/draw_memory.cpp lib/gxm/texture.cpp lib/gxm/native_assets.cpp lib/gxm/raster.cpp lib/gxm/shader_bank.cpp)
+       if(NOT TARGET libzstd_static)
+         message(FATAL_ERROR "The GXM shader bank decompresses with zstd; enable AURORA_CACHE_USE_ZSTD")
+diff --git a/lib/gxm/device.cpp b/lib/gxm/device.cpp
+--- a/lib/gxm/device.cpp
++++ b/lib/gxm/device.cpp
+@@ -47,6 +47,7 @@
+ }
+ extern "C" void aurora_vita_render_target_stats(unsigned* targets, unsigned* evictions, unsigned* failures, unsigned* own_blocks);
+ extern "C" void aurora_vita_razor_init();  // vita_razor.cpp (02.98)
++extern "C" void aurora_vita_gpucap_init(); // vita_gpucap.cpp (02.99)
+ extern "C" void aurora_vita_razor_frame();
+ // 02.98 PARAM BUFFER (NEXT START): GXM parameter buffer in MB (16 is the SDK default). When it
+ // fills mid-scene the GPU renders partially (stores and reloads every tile).
+@@ -318,6 +319,7 @@
+   init.displayQueueCallbackDataSize = sizeof(DisplayData);
+   const unsigned paramBufferMb = aurora_vita_param_buffer_mb >= 16 && aurora_vita_param_buffer_mb <= 32 ? unsigned(aurora_vita_param_buffer_mb) : 16u;
+   init.parameterBufferSize = paramBufferMb << 20;
++  aurora_vita_gpucap_init(); // 02.99: the GPU profiler's observer counts GXM history from here
+   check(sceGxmInitialize(&init), "initialize");
+   m_initialized = true;
+   aurora_vita_razor_init();
+diff --git a/lib/gxm/renderer.cpp b/lib/gxm/renderer.cpp
+--- a/lib/gxm/renderer.cpp
++++ b/lib/gxm/renderer.cpp
+@@ -53,6 +53,10 @@
+ }
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
++extern "C" void aurora_vita_gpucap_draw(int phase, const char* shader, const void* patcher, const void* fragment); // vita_gpucap.cpp (02.99)
++namespace aurora::gxm {
++extern std::atomic<bool> g_vitaGpuCapRecording;
++}
+ namespace aurora::gxm { extern std::atomic<unsigned> g_vitaDraws; }
+ #include "vita_profile.hpp"
+ #endif
+@@ -532,6 +536,7 @@
+       blend.colorMask = SCE_GXM_COLOR_MASK_NONE;
+ 
+     bind_program(*native.program, blend);
++    aurora_vita_gpucap_draw(g_vitaPhase, native.label.c_str(), device.patcher(), native.program->fragment_program()); // 02.99
+ 
+     if (native.buffer0) {
+       if (!state.uniformValid)
+@@ -586,6 +591,7 @@
+   // units[r].
+   void prepare_shaded(NativeProgram& native, PatchedProgram& program, const ShadedBlocks& blocks, const ShadedTextureUnits& units) {
+     bind_program(program, shaded_blend(native));
++    aurora_vita_gpucap_draw(g_vitaPhase, native.label.c_str(), device.patcher(), program.fragment_program()); // 02.99
+     draws.bind_shaded(blocks.draw, blocks.drawBytes, blocks.shadeOffset, blocks.shadeBytes, blocks.paletteOffset, blocks.paletteBytes, blocks.scene, blocks.sceneBytes, blocks.view,
+                       blocks.viewBytes);
+ 
+@@ -738,7 +744,7 @@
+   // the frame; false when it must be drawn the plain way.
+   bool draw_precomputed(NativeProgram& native, const std::shared_ptr<PatchedProgram>& program, const ShadedBlocks& blocks, const ShadedTextureUnits& units, const void* vertices,
+                         const void* indices, uint32_t count) {
+-    if (precomputedOff)
++    if (precomputedOff || g_vitaGpuCapRecording.load(std::memory_order_relaxed)) // 02.99: the GPU profiler rejects precomputed draws
+       return false;
+ 
+     // Admitted native frames: a record serves one draw per frame, and its
+@@ -2613,3 +2619,17 @@
+   *busyUs = aurora::gl::g_rtBusyUs.load();
+   *waits = aurora::gl::g_rtWaits.load();
+ }
++
++// 02.99: texture residency for the probe's vita-memory line (where textures live: CDRAM or
++// the slower spill arenas in main/phycont memory). Off the render thread this returns the
++// snapshot of the previous request.
++extern "C" void aurora_vita_texture_residency(unsigned* arena_used_kb, unsigned* arena_kb, unsigned* main_spill_kb, unsigned* phycont_spill_kb,
++                                              unsigned* textures, unsigned* retired_kb) {
++  const auto stats = aurora::gxm::residency_statistics();
++  *arena_used_kb = unsigned(stats.arena_used / 1024);
++  *arena_kb = unsigned(stats.arena_capacity / 1024);
++  *main_spill_kb = unsigned(stats.main_spill_bytes / 1024);
++  *phycont_spill_kb = unsigned(stats.phycont_spill_bytes / 1024);
++  *textures = stats.textures;
++  *retired_kb = unsigned(stats.retired_texture_bytes / 1024);
++}
+diff --git a/lib/gxm/vita_gpucap.cpp b/lib/gxm/vita_gpucap.cpp
+new file mode 100644
+--- /dev/null
++++ b/lib/gxm/vita_gpucap.cpp
+@@ -0,0 +1,435 @@
++// 02.99 GPU HW PROFILE: hardware GPU captures through psp2-cex-gpues4-prof
++// (github.com/shoui520/psp2-cex-gpues4-prof, MIT; kernel plugin psp2_gpuprof.skprx).
++//
++// The plugin's GXM observer (linked with -Wl,--wrap=sceGxm*) sees every GXM call. From
++// sceGxmInitialize on, this file counts presentations and scenes exactly like the 3.65
++// firmware does, so a capture can start at any presentation with a known identity seed
++// (the analyzer needs one before any GXM history). Every CaptureEvery seconds, at a
++// presentation, a capture of CaptureFrames frames starts: GXM calls, draw labels (the
++// game's painter phase, e.g. "sky", "opa_bg", "xlu"), fragment shader names (the native
++// program label) and hardware diagnostic samples from a sampler thread. Then it is
++// written to ux0:data/tww/gpucap-N.csv for tools/analyze.py, which ranks passes, draws
++// and shaders by fragment time and shows stall signals (texture, cache, ...).
++//
++// While a capture records, precomputed draws are off (the analyzer rejects them).
++// Without the plugin psp2GpuProfGetInfo fails (weak import) and nothing is set up.
++#include <psp2/gxm.h>
++#include <psp2/kernel/processmgr.h>
++#include <psp2/kernel/threadmgr.h>
++#include <psp2/power.h>
++
++#include <atomic>
++#include <map>
++#include <tuple>
++#include <vector>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++
++extern "C" {
++#include <psp2_gpuprof.h>
++#include <psp2_gpuprof_capture.h>
++#include <psp2_gpuprof_capture_diagnostic.h>
++#include <psp2_gpuprof_diagnostic.h>
++#include <psp2_gpuprof_gxm_observer.h>
++#include <psp2_gpuprof_labels.h>
++}
++
++extern "C" int aurora_vita_gpucap_enabled;
++int aurora_vita_gpucap_enabled = 0; // menu, read before sceGxmInitialize
++
++namespace aurora::gxm {
++std::atomic<bool> g_vitaGpuCapRecording{false};
++}
++
++namespace {
++constexpr size_t CaptureEvents = 40000;    // ~9.6 MB while a capture runs
++constexpr unsigned CaptureFrames = 12;     // presentations per capture
++constexpr uint64_t CaptureEveryUs = 30'000'000;
++constexpr uint64_t FirstCaptureUs = 45'000'000;
++
++const char* const kPhaseNames[] = {"other", "sky", "opa_bg", "shadow_image", "shadow", "alpha_model", "light_model", "opa_p",
++                                   "opa", "xlu_bg", "xlu_p1", "xlu", "particle", "particle_wind", "particle_toon", "filter",
++                                   "spot", "maskoff", "motion_blur", "dof", "particle_proj", "invisible", "2d"};
++const char* const kPassNames[] = {"other", "sky", "bg", "actor", "xlu_bg", "xlu", "particle", "post", "2d"};
++int pass_of(int phase) {
++  switch (phase) {
++  case 1: return 1;
++  case 2: return 2;
++  case 3: case 4: case 5: case 6: case 7: case 8: return 3;
++  case 9: return 4;
++  case 10: case 11: return 5;
++  case 12: case 13: case 14: case 20: return 6;
++  case 15: case 16: case 17: case 18: case 19: case 21: return 7;
++  case 22: return 8;
++  default: return 0;
++  }
++}
++
++bool g_available = false;
++SceUID g_pid = 0;
++SceUID g_mutex = -1;
++Psp2GpuProfInfo g_info{};
++
++// Firmware-equivalent counters (render thread only: begin/end/present are serialized there).
++uint32_t g_frame = 0, g_scene = 0;
++bool g_sceneOpen = false, g_countersValid = true;
++
++Psp2GpuProfCaptureEvent* g_events = nullptr;
++Psp2GpuProfCapture g_capture{};
++Psp2GpuProfLabels g_labels{};
++bool g_recording = false;
++unsigned g_framesLeft = 0;
++uint64_t g_nextCaptureUs = 0;
++unsigned g_captureIndex = 0;
++int g_lastPhase = -1, g_lastPass = -1;
++uint32_t g_unsupported = 0; // instanced/precomputed/flush/transfer calls in this capture
++
++// GXM object lifetimes since sceGxmInitialize (the plugin's psp2GpuProfGxmStateObserve does the
++// same with linear scans per call; this keeps maps). At capture start the live objects are
++// written as the snapshot prefix the analyzer needs to resolve contexts and shaders.
++struct Obj {
++  unsigned kind = 0; // 1 context, 2 vertex, 3 fragment
++  uintptr_t owner = 0, handle = 0;
++  uint64_t generation = 0, refs = 0, after_us = 0, vertex = 0, fragment = 0;
++  unsigned open = 0, front = 0, back = 0;
++};
++std::map<std::tuple<unsigned, uintptr_t, uintptr_t>, Obj> g_objects;
++uint64_t g_nextGeneration = 0;
++bool g_incomplete = false;
++SceUID g_stateMutex = -1;
++bool g_attached = false;
++
++Obj* find_obj(unsigned kind, uintptr_t owner, uintptr_t handle) {
++  auto it = g_objects.find({kind, owner, handle});
++  return it == g_objects.end() ? nullptr : &it->second;
++}
++// handle -> generation per program kind, for binds (handles are unique per kind).
++std::map<std::pair<unsigned, uintptr_t>, std::pair<uint64_t, unsigned>> g_handles;
++uint64_t handle_generation(unsigned kind, uintptr_t handle) {
++  auto it = g_handles.find({kind, handle});
++  if (it == g_handles.end() || it->second.second != 1) { g_incomplete = true; return 0; }
++  return it->second.first;
++}
++void track(const Psp2GpuProfGxmCall* c) {
++  if (c->result) return;
++  unsigned k = c->kind;
++  if (k == PSP2_GPUPROF_GXM_MASK_FRAGMENT_CREATE) k = PSP2_GPUPROF_GXM_FRAGMENT_CREATE;
++  if (k >= PSP2_GPUPROF_GXM_PRESENT && k <= PSP2_GPUPROF_GXM_TRANSFER_FINISH) return;
++  auto drop = [](std::map<std::tuple<unsigned, uintptr_t, uintptr_t>, Obj>::iterator it) {
++    if (std::get<0>(it->first) >= 2) {
++      auto h = g_handles.find({std::get<0>(it->first), it->second.handle});
++      if (h != g_handles.end() && !--h->second.second) g_handles.erase(h);
++    }
++    return g_objects.erase(it);
++  };
++  if (k == PSP2_GPUPROF_GXM_PATCHER_DESTROY) {
++    for (auto it = g_objects.begin(); it != g_objects.end();)
++      it = (it->second.kind >= 2 && it->second.owner == c->args[0]) ? drop(it) : std::next(it);
++    return;
++  }
++  if (k >= PSP2_GPUPROF_GXM_VERTEX_CREATE && k <= PSP2_GPUPROF_GXM_FRAGMENT_RELEASE) {
++    const unsigned kind = (k % 2) ? 2 : 3;
++    const bool create = k == PSP2_GPUPROF_GXM_VERTEX_CREATE || k == PSP2_GPUPROF_GXM_FRAGMENT_CREATE;
++    const uintptr_t handle = c->args[create ? 2 : 1];
++    auto it = g_objects.find({kind, c->args[0], handle});
++    if (it == g_objects.end() && create) {
++      if (!handle) { g_incomplete = true; return; }
++      Obj o;
++      o.kind = kind; o.owner = c->args[0]; o.handle = handle; o.generation = ++g_nextGeneration;
++      it = g_objects.emplace(std::make_tuple(kind, uintptr_t(c->args[0]), handle), o).first;
++      auto& h = g_handles[{kind, handle}];
++      h.first = o.generation;
++      ++h.second;
++    }
++    if (it == g_objects.end()) { g_incomplete = true; return; }
++    Obj& o = it->second;
++    if (c->before_us < o.after_us) g_incomplete = true;
++    o.after_us = c->after_us;
++    if (k >= PSP2_GPUPROF_GXM_VERTEX_RELEASE) {
++      if (!o.refs) g_incomplete = true;
++      else if (!--o.refs) drop(it);
++    } else
++      ++o.refs;
++    return;
++  }
++  Obj* o = find_obj(1, 0, c->context);
++  if (k == PSP2_GPUPROF_GXM_CONTEXT_CREATE) {
++    if (o) g_incomplete = true;
++    else {
++      Obj n;
++      n.kind = 1; n.handle = c->context; n.generation = ++g_nextGeneration;
++      o = &g_objects.emplace(std::make_tuple(1u, uintptr_t(0), uintptr_t(c->context)), n).first->second;
++    }
++  }
++  if (!o) { g_incomplete = true; return; }
++  if (c->before_us < o->after_us) g_incomplete = true;
++  o->after_us = c->after_us;
++  switch (k) {
++  case PSP2_GPUPROF_GXM_CONTEXT_DESTROY: g_objects.erase({1, 0, c->context}); break;
++  case PSP2_GPUPROF_GXM_BEGIN: if (o->open) g_incomplete = true; o->open = 1; break;
++  case PSP2_GPUPROF_GXM_END: if (!o->open) g_incomplete = true; o->open = 0; break;
++  case PSP2_GPUPROF_GXM_VERTEX_BIND: o->vertex = handle_generation(2, c->args[0]); break;
++  case PSP2_GPUPROF_GXM_FRAGMENT_BIND: o->fragment = handle_generation(3, c->args[0]); break;
++  case PSP2_GPUPROF_GXM_FRONT_FRAGMENT_ENABLE: o->front = c->args[0] == 0 ? 1 : c->args[0] == 0x200000 ? 2 : 0; break;
++  case PSP2_GPUPROF_GXM_BACK_FRAGMENT_ENABLE: o->back = c->args[0] == 0 ? 1 : c->args[0] == 0x200000 ? 2 : 0; break;
++  default: break;
++  }
++}
++// The snapshot prefix (psp2GpuProfGxmStateAttach's format). Under g_stateMutex.
++int write_snapshot(uint64_t time) {
++  std::vector<Psp2GpuProfCaptureEvent> scratch(g_objects.size() + 1);
++  std::memset(scratch.data(), 0, scratch.size() * sizeof scratch[0]);
++  scratch[0].kind = PSP2_GPUPROF_EVENT_GXM_SNAPSHOT;
++  scratch[0].before_us = scratch[0].after_us = time;
++  size_t used = 1;
++  for (auto& [key, o] : g_objects) {
++    if (o.open) return PSP2_GPUPROF_CAPTURE_STATE;
++    auto& e = scratch[used++];
++    e.kind = PSP2_GPUPROF_EVENT_GXM_SNAPSHOT;
++    e.before_us = e.after_us = time;
++    e.object = o.kind;
++    e.context = o.handle;
++    e.args[0] = o.owner; e.args[1] = o.generation; e.args[2] = o.refs;
++    e.args[3] = o.vertex; e.args[4] = o.fragment; e.args[5] = o.front; e.args[6] = o.back;
++  }
++  return psp2GpuProfCaptureRecordBatch(&g_capture, scratch.data(), used);
++}
++
++// Fragment programs named in this capture (address list, small).
++const void* g_named[512];
++unsigned g_namedCount = 0;
++
++std::atomic<bool> g_samplerRun{false};
++SceUID g_sampler = -1;
++
++void lock(void*) { sceKernelLockMutex(g_mutex, 1, nullptr); }
++void unlock(void*) { sceKernelUnlockMutex(g_mutex, 1); }
++
++int sampler_main(SceSize, void*) {
++  static const unsigned groups[] = {2, 4, 43, 55, 71, 72, 75, 76, 77, 78, 103, 104, 107, 108, 109, 110};
++  for (uint64_t id = 0; g_samplerRun.load(std::memory_order_acquire); ++id) {
++    const unsigned group = groups[id % 16];
++    Psp2GpuProfDiagnosticConfig cfg{};
++    cfg.size = sizeof(cfg);
++    cfg.abi = PSP2_GPUPROF_ABI;
++    cfg.group = group;
++    cfg.tag_group = group >= 103 ? 102 : 70;
++    Psp2GpuProfDiagnostic data{};
++    Psp2GpuProfDiagnosticObservation o{};
++    o.sampler_thread = sceKernelGetThreadId();
++    o.sample_id = id;
++    o.group = group;
++    o.tag_group = cfg.tag_group;
++    o.process_id = g_pid;
++    o.driver_fingerprint = g_info.driver_fingerprint;
++    o.clock_before_mhz = scePowerGetGpuClockFrequency();
++    o.before_us = sceKernelGetSystemTimeWide();
++    o.result = psp2GpuProfReadDiagnostic(&cfg, &data);
++    o.after_us = sceKernelGetSystemTimeWide();
++    o.clock_after_mhz = scePowerGetGpuClockFrequency();
++    psp2GpuProfCaptureDiagnostic(&g_capture, &o, o.result ? nullptr : &data);
++    sceKernelDelayThread(500);
++  }
++  return sceKernelExitDeleteThread(0);
++}
++
++struct Pending {
++  Psp2GpuProfCaptureEvent* events;
++  Psp2GpuProfCapture capture;
++  unsigned index;
++  uint32_t unsupported;
++};
++
++int writer_main(SceSize, void* arg) {
++  auto* pending = *static_cast<Pending**>(arg);
++  char path[64];
++  std::snprintf(path, sizeof path, "ux0:data/tww/gpucap-%u.csv", pending->index);
++  const uint64_t start = sceKernelGetSystemTimeWide();
++  if (FILE* file = std::fopen(path, "w")) {
++    static char buffer[64 << 10];
++    std::setvbuf(file, buffer, _IOFBF, sizeof buffer);
++    psp2GpuProfCaptureWriteCsv(&pending->capture, file);
++    std::fclose(file);
++  }
++  std::fprintf(stderr, "vita-gpucap saved %s events=%u dropped=%llu unsupported_calls=%u in %llu ms\n", path, unsigned(pending->capture.count),
++               (unsigned long long)pending->capture.dropped, pending->unsupported,
++               (unsigned long long)((sceKernelGetSystemTimeWide() - start) / 1000));
++  std::free(pending->events);
++  delete pending;
++  return sceKernelExitDeleteThread(0);
++}
++
++void start_capture(const Psp2GpuProfGxmCall* present) {
++  g_events = static_cast<Psp2GpuProfCaptureEvent*>(std::malloc(CaptureEvents * sizeof(Psp2GpuProfCaptureEvent)));
++  if (!g_events) {
++    std::fprintf(stderr, "vita-gpucap no memory for %u events\n", unsigned(CaptureEvents));
++    return;
++  }
++  Psp2GpuProfCaptureConfig cfg{g_events, CaptureEvents, lock, unlock, nullptr};
++  std::memset(&g_capture, 0, sizeof g_capture);
++  psp2GpuProfCaptureInit(&g_capture, &cfg);
++  psp2GpuProfCaptureStart(&g_capture);
++  // Snapshot of live contexts and programs (capture prefix), then the identity seed: the
++  // counters already include this presentation, so the next scene is (g_frame, 0).
++  // tools/analyze_tww.py accepts the seed after the snapshot prefix.
++  sceKernelLockMutex(g_stateMutex, 1, nullptr);
++  const bool snapshotted = !g_incomplete && write_snapshot(sceKernelGetSystemTimeWide()) == 0;
++  if (snapshotted) {
++    psp2GpuProfCaptureGxmIdentitySeed365(&g_capture, uint32_t(g_pid), g_frame, 0);
++    g_attached = true;
++  }
++  sceKernelUnlockMutex(g_stateMutex, 1);
++  if (!snapshotted) {
++    std::fprintf(stderr, "vita-gpucap skipped: GXM lifetime history incomplete (objects=%u)\n", unsigned(g_objects.size()));
++    psp2GpuProfCaptureStop(&g_capture);
++    std::free(g_events);
++    g_events = nullptr;
++    return;
++  }
++  psp2GpuProfLabelsBegin(&g_labels, &g_capture, present->thread);
++  psp2GpuProfFrameName(&g_labels, sceKernelGetSystemTimeWide(), g_frame, "Gameplay");
++  g_namedCount = 0;
++  g_lastPhase = g_lastPass = -1;
++  g_unsupported = 0;
++  g_framesLeft = CaptureFrames;
++  g_recording = true;
++  aurora::gxm::g_vitaGpuCapRecording.store(true, std::memory_order_release);
++  g_samplerRun.store(true, std::memory_order_release);
++  g_sampler = sceKernelCreateThread("gpucap_sampler", sampler_main, 0x10000100, 0x4000, 0, 0, nullptr);
++  if (g_sampler >= 0)
++    sceKernelStartThread(g_sampler, 0, nullptr);
++  std::fprintf(stderr, "vita-gpucap start %u frame=%u objects=%u\n", g_captureIndex + 1, g_frame, unsigned(g_objects.size()));
++}
++
++void stop_capture() {
++  g_samplerRun.store(false, std::memory_order_release);
++  if (g_sampler >= 0) {
++    sceKernelWaitThreadEnd(g_sampler, nullptr, nullptr);
++    g_sampler = -1;
++  }
++  if (g_lastPass >= 0)
++    psp2GpuProfScopePop(&g_labels, sceKernelGetSystemTimeWide());
++  g_recording = false;
++  sceKernelLockMutex(g_stateMutex, 1, nullptr);
++  g_attached = false;
++  sceKernelUnlockMutex(g_stateMutex, 1);
++  aurora::gxm::g_vitaGpuCapRecording.store(false, std::memory_order_release);
++  psp2GpuProfCaptureStop(&g_capture);
++  auto* pending = new Pending{g_events, g_capture, ++g_captureIndex, g_unsupported};
++  g_events = nullptr;
++  const SceUID writer = sceKernelCreateThread("gpucap_writer", writer_main, 0x10000100 + 60, 0x8000, 0, 0, nullptr);
++  if (writer >= 0)
++    sceKernelStartThread(writer, sizeof pending, &pending);
++  else {
++    std::free(pending->events);
++    delete pending;
++  }
++}
++
++void observer(void*, const Psp2GpuProfGxmCall* call) {
++  sceKernelLockMutex(g_stateMutex, 1, nullptr);
++  const bool wasIncomplete = g_incomplete;
++  track(call);
++  if (g_attached) {
++    if (!wasIncomplete && g_incomplete) {
++      Psp2GpuProfCaptureEvent e{};
++      e.kind = PSP2_GPUPROF_EVENT_COVERAGE_GAP;
++      e.before_us = call->before_us;
++      e.after_us = call->after_us;
++      e.thread = call->thread;
++      psp2GpuProfCaptureRecord(&g_capture, &e, "GXM lifetime cache incomplete");
++    }
++    psp2GpuProfCaptureGxmCall(&g_capture, call);
++  }
++  sceKernelUnlockMutex(g_stateMutex, 1);
++  if (g_recording) {
++    if (call->kind == PSP2_GPUPROF_GXM_FLUSH || call->kind == PSP2_GPUPROF_GXM_DRAW_INSTANCED || call->kind == PSP2_GPUPROF_GXM_DRAW_PRECOMPUTED ||
++        (call->kind >= PSP2_GPUPROF_GXM_TRANSFER_COPY && call->kind <= PSP2_GPUPROF_GXM_TRANSFER_DOWNSCALE))
++      ++g_unsupported;
++  }
++  switch (call->kind) {
++  case PSP2_GPUPROF_GXM_BEGIN:
++    if (call->result || g_sceneOpen)
++      g_countersValid = false;
++    g_sceneOpen = true;
++    break;
++  case PSP2_GPUPROF_GXM_END:
++    if (call->result || !g_sceneOpen)
++      g_countersValid = false;
++    g_sceneOpen = false;
++    ++g_scene;
++    break;
++  case PSP2_GPUPROF_GXM_PRESENT: {
++    if (call->result || g_sceneOpen)
++      g_countersValid = false;
++    ++g_frame;
++    g_scene = 0;
++    if (g_recording) {
++      if (--g_framesLeft == 0)
++        stop_capture();
++      else
++        psp2GpuProfFrameName(&g_labels, sceKernelGetSystemTimeWide(), g_frame, "Gameplay");
++    } else if (g_countersValid && g_frame < 0xfff000u) {
++      const uint64_t now = sceKernelGetSystemTimeWide();
++      if (!g_nextCaptureUs)
++        g_nextCaptureUs = now + FirstCaptureUs;
++      if (now >= g_nextCaptureUs) {
++        g_nextCaptureUs = now + CaptureEveryUs;
++        start_capture(call);
++      }
++    }
++    break;
++  }
++  default:
++    break;
++  }
++}
++} // namespace
++
++// Before sceGxmInitialize.
++extern "C" void aurora_vita_gpucap_init() {
++  if (!aurora_vita_gpucap_enabled)
++    return;
++  g_info.size = sizeof g_info;
++  g_info.abi = PSP2_GPUPROF_ABI;
++  const int result = psp2GpuProfGetInfo(&g_info);
++  if (result < 0) {
++    std::fprintf(stderr, "vita-gpucap unavailable %08x (is psp2_gpuprof.skprx under *KERNEL?)\n", unsigned(result));
++    return;
++  }
++  g_pid = sceKernelGetProcessId();
++  g_mutex = sceKernelCreateMutex("gpucap", 0, 0, nullptr);
++  g_stateMutex = sceKernelCreateMutex("gpucap_state", 0, 0, nullptr);
++  g_available = true;
++  psp2GpuProfGxmSetObserver(observer, nullptr);
++  std::fprintf(stderr, "vita-gpucap ready driver=%08x first capture in %u s, then every %u s, %u frames each\n", unsigned(g_info.driver_fingerprint),
++               unsigned(FirstCaptureUs / 1000000), unsigned(CaptureEveryUs / 1000000), CaptureFrames);
++}
++
++// Render thread, after the program for the next draw is bound.
++extern "C" void aurora_vita_gpucap_draw(int phase, const char* shader, const void* patcher, const void* fragment) {
++  if (!g_recording)
++    return;
++  const uint64_t now = sceKernelGetSystemTimeWide();
++  const int pass = pass_of(phase);
++  if (pass != g_lastPass) {
++    if (g_lastPass >= 0)
++      psp2GpuProfScopePop(&g_labels, now);
++    psp2GpuProfScopePush(&g_labels, now, kPassNames[pass]);
++    g_lastPass = pass;
++    g_lastPhase = -1;
++  }
++  if (phase != g_lastPhase) {
++    psp2GpuProfDrawName(&g_labels, now, kPhaseNames[phase >= 0 && phase < 23 ? phase : 0]);
++    g_lastPhase = phase;
++  }
++  if (fragment && shader && shader[0]) {
++    for (unsigned i = 0; i < g_namedCount; ++i)
++      if (g_named[i] == fragment)
++        return;
++    if (g_namedCount < sizeof g_named / sizeof g_named[0])
++      g_named[g_namedCount++] = fragment;
++    psp2GpuProfShaderName(&g_labels, now, 2, uintptr_t(patcher), uintptr_t(fragment), shader);
++  }
++}

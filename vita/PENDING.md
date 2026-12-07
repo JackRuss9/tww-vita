@@ -300,3 +300,13 @@ dibujados, menos estado), pero nunca bajando resoluciones. LOW-RES SKY queda sol
   visor de PC del SDK: fuera de alcance.
 - 02.98-pgo: entrenamiento PGO nuevo (mar, islas, interiores, mazmorra con lava). Con sus
   `pgo-N.stream`, compilar la siguiente versión con el perfil nuevo.
+
+## Tras los logs de la 02.98 / 02.98-pgo
+
+- **Ralentización con el tiempo** con la escena quieta (mar, log de Razor: 18 → 9 fps en ~2 min;
+  la espera a la GPU al empezar fotograma sube de 0,2 a 46 ms). Vuelve a la normalidad al
+  cambiar de zona. Sin spill de texturas visible (memoria libre constante); 02.99 lo mide con
+  `vita-textures` y las capturas de GPU cada 30 s dirán qué pasada crece.
+- Cuelgue de la 02.98-pgo en la Cueva del Dragón: heap del juego agotado (96 MB) compilando un
+  shader; en la versión de entrenamiento el compilador no tenía bloque propio (40 MB libres).
+- Sala de lava sin entrenar en PGO (cuelgue).

@@ -1,0 +1,13 @@
+diff --git a/src/kernel.c b/src/kernel.c
+index eef7ab5..7fff9f7 100644
+--- a/src/kernel.c
++++ b/src/kernel.c
+@@ -13,7 +13,7 @@
+ 
+ int module_get_offset(SceUID pid, SceUID modid, int segment, size_t offset, uintptr_t *address);
+ /* Retail SceSysmemForDriver NID 9C78064C; the GPU diagnostic uses mode 3. */
+-int ksceKernelIsAccessibleRange(int mode, const void *address, SceSize size);
++/* declared by psp2kern/kernel/sysmem.h in this VitaSDK */
+ 
+ static struct gp_session session;
+ static SceUID guard = -1, proc_handler = -1;
