@@ -310,3 +310,12 @@ dibujados, menos estado), pero nunca bajando resoluciones. LOW-RES SKY queda sol
 - Cuelgue de la 02.98-pgo en la Cueva del Dragón: heap del juego agotado (96 MB) compilando un
   shader; en la versión de entrenamiento el compilador no tenía bloque propio (40 MB libres).
 - Sala de lava sin entrenar en PGO (cuelgue).
+
+## Tras los logs de la 02.99
+
+- Spill de texturas descartado como causa de la ralentización en el mar (0 KB en toda la
+  prueba A). La espera a la GPU sigue al tiempo (tormenta).
+- GPU HW PROFILE no dejó ni mensajes ni CSV: 03.00 registra `vita-gpucap` en el log para ver
+  si el plugin responde y si las capturas empiezan.
+- Teletransporte con sala (03.00): probar los destinos de mazmorra; si alguno no carga, ajustar
+  su sala/punto.

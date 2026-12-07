@@ -1,0 +1,62 @@
+diff --git a/game/src/d/d_kankyo.cpp b/game/src/d/d_kankyo.cpp
+--- a/game/src/d/d_kankyo.cpp
++++ b/game/src/d/d_kankyo.cpp
+@@ -2179,28 +2179,29 @@
+ struct VitaTeleport {
+     const char* stage;
+     s16 point;
++    s8 room; // 03.00: room -1 left the sea stage black (no room to load)
+ };
+-// Index = the menu's TELEPORT choice (vita_menu.cpp kTeleportNames). The room comes from the
+-// stage's player start (room -1); an unknown start falls back to the first one (d_stage.cpp).
++// Index = the menu's TELEPORT choice (vita_menu.cpp kTeleportNames). Stage, player start and
++// room; an unknown start falls back to the first one (d_stage.cpp).
+ static const VitaTeleport kVitaTeleports[] = {
+-    {NULL, 0},        // keep
+-    {"sea", 5},       // Windfall Island
+-    {"M_NewD2", 0},   // Dragon Roost Cavern
+-    {"M_DragB", 0},   // Gohma
+-    {"Omori", 0},     // Forest Haven
+-    {"kindan", 0},    // Forbidden Woods
+-    {"kinBOSS", 0},   // Kalle Demos
+-    {"Siren", 0},     // Tower of the Gods
+-    {"SirenB", 0},    // Gohdan
+-    {"MajyuE", 0},    // Forsaken Fortress
+-    {"Hyrule", 0},    // Hyrule Castle
+-    {"M_Dai", 0},     // Earth Temple
+-    {"M_DaiB", 0},    // Jalhalla
+-    {"kaze", 0},      // Wind Temple
+-    {"kazeB", 0},     // Molgera
+-    {"GanonA", 0},    // Ganon's Tower
+-    {"GanonK", 0},    // Puppet Ganon
+-    {"GTower", 0},    // Ganondorf
++    {NULL, 0, 0},     // keep
++    {"sea", 5, 11},   // Windfall Island (point 5, room dIsleRoom_WindfallIsland_e, as d_stage.cpp)
++    {"M_NewD2", 0, 0},   // Dragon Roost Cavern
++    {"M_DragB", 0, 0},   // Gohma
++    {"Omori", 0, 0},     // Forest Haven
++    {"kindan", 0, 0},    // Forbidden Woods
++    {"kinBOSS", 0, 0},   // Kalle Demos
++    {"Siren", 0, 0},     // Tower of the Gods
++    {"SirenB", 0, 0},    // Gohdan
++    {"MajyuE", 0, 0},    // Forsaken Fortress
++    {"Hyrule", 0, 0},    // Hyrule Castle
++    {"M_Dai", 0, 0},     // Earth Temple
++    {"M_DaiB", 0, 0},    // Jalhalla
++    {"kaze", 0, 0},      // Wind Temple
++    {"kazeB", 0, 0},     // Molgera
++    {"GanonA", 0, 0},    // Ganon's Tower
++    {"GanonK", 0, 0},    // Puppet Ganon
++    {"GTower", 0, 0},    // Ganondorf
+ };
+ 
+ // Returns true when the cheat decides the weather (the game's own weather is skipped).
+@@ -2236,7 +2237,7 @@
+         s_teleportSerial = tww_vita_cheat_teleport_serial;
+         const int dest = tww_vita_cheat_teleport;
+         if (dest > 0 && dest < (int)(sizeof(kVitaTeleports) / sizeof(kVitaTeleports[0])))
+-            dComIfGp_setNextStage(kVitaTeleports[dest].stage, kVitaTeleports[dest].point, -1);
++            dComIfGp_setNextStage(kVitaTeleports[dest].stage, kVitaTeleports[dest].point, kVitaTeleports[dest].room);
+     }
+ 
+     static int s_timeSerial = 0;
