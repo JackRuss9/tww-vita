@@ -1,0 +1,32 @@
+diff --git a/lib/gxm/vita_gpucap.cpp b/lib/gxm/vita_gpucap.cpp
+--- a/lib/gxm/vita_gpucap.cpp
++++ b/lib/gxm/vita_gpucap.cpp
+@@ -263,7 +263,10 @@
+   char path[64];
+   std::snprintf(path, sizeof path, "ux0:data/tww/gpucap-%u.csv", pending->index);
+   const uint64_t start = sceKernelGetSystemTimeWide();
+-  if (FILE* file = std::fopen(path, "w")) {
++  FILE* file = std::fopen(path, "w");
++  if (!file)
++    gpucap_log("vita-gpucap cannot open %s\n", path);
++  if (file) {
+     static char buffer[64 << 10];
+     std::setvbuf(file, buffer, _IOFBF, sizeof buffer);
+     psp2GpuProfCaptureWriteCsv(&pending->capture, file);
+@@ -335,10 +338,12 @@
+   psp2GpuProfCaptureStop(&g_capture);
+   auto* pending = new Pending{g_events, g_capture, ++g_captureIndex, g_unsupported};
+   g_events = nullptr;
+-  const SceUID writer = sceKernelCreateThread("gpucap_writer", writer_main, 0x10000100 + 60, 0x8000, 0, 0, nullptr);
+-  if (writer >= 0)
+-    sceKernelStartThread(writer, sizeof pending, &pending);
+-  else {
++  // 03.01: 0x10000100 + 60 is past the lowest user priority, so the thread was never created
++  // and every capture was dropped without a word.
++  const SceUID writer = sceKernelCreateThread("gpucap_writer", writer_main, 0x10000100 + 20, 0x10000, 0, 0, nullptr);
++  const int started = writer >= 0 ? sceKernelStartThread(writer, sizeof pending, &pending) : writer;
++  if (started < 0) {
++    gpucap_log("vita-gpucap writer failed %08x, capture %u dropped\n", unsigned(started), pending->index);
+     std::free(pending->events);
+     delete pending;
+   }
