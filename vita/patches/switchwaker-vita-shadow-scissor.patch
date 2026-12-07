@@ -1,0 +1,167 @@
+diff --git a/game/src/d/d_drawlist.cpp b/game/src/d/d_drawlist.cpp
+--- a/game/src/d/d_drawlist.cpp
++++ b/game/src/d/d_drawlist.cpp
+@@ -1205,6 +1205,65 @@
+     GXPixModeSync();
+ }
+ 
++#ifdef __vita__
++// 03.02 SHADOW SCISSOR: a real shadow only shows inside its volume (the volume passes mark the
++// destination alpha the receiver pass blends against), but the receivers are whole collision
++// triangles, often a room's floor. Their pass is limited to the volume's screen rectangle:
++// same image, far fewer pixels. Counters for the probe log.
++extern "C" int tww_vita_shadow_scissor;
++int tww_vita_shadow_scissor = 1;
++extern "C" unsigned tww_vita_shadow_scissor_draws, tww_vita_shadow_scissor_full, tww_vita_shadow_scissor_skipped;
++extern "C" unsigned long long tww_vita_shadow_scissor_area_ppm;
++unsigned tww_vita_shadow_scissor_draws, tww_vita_shadow_scissor_full, tww_vita_shadow_scissor_skipped;
++unsigned long long tww_vita_shadow_scissor_area_ppm;
++
++// Screen rectangle of the shadow volume (mv: volume model-view), clipped to the current
++// scissor. 0: no rectangle (a corner behind the eye), 1: rectangle, 2: empty (off screen).
++static int vita_shadow_rect(const Mtx mv, u32* left, u32* top, u32* width, u32* height) {
++    f32 proj[7], vp[6];
++    GXGetProjectionv(proj);
++    GXGetViewportv(vp);
++    f32 minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
++    for (int i = 0; i < 8; i++) {
++        Vec eye;
++        MTXMultVec(mv, &l_shadowVolPos[i], &eye);
++        f32 nx, ny;
++        if (proj[0] == 0.0f) {
++            const f32 w = -eye.z;
++            if (w < 1.0f)
++                return 0;
++            nx = (proj[1] * eye.x + proj[2] * eye.z) / w;
++            ny = (proj[3] * eye.y + proj[4] * eye.z) / w;
++        } else {
++            nx = proj[1] * eye.x + proj[2];
++            ny = proj[3] * eye.y + proj[4];
++        }
++        const f32 sx = vp[0] + (nx + 1.0f) * 0.5f * vp[2];
++        const f32 sy = vp[1] + (1.0f - ny) * 0.5f * vp[3];
++        if (sx < minX) minX = sx;
++        if (sx > maxX) maxX = sx;
++        if (sy < minY) minY = sy;
++        if (sy > maxY) maxY = sy;
++    }
++    u32 sl, st, sw, sh;
++    GXGetScissor(&sl, &st, &sw, &sh);
++    f32 l = minX - 2.0f, t = minY - 2.0f, r = maxX + 2.0f, b = maxY + 2.0f;
++    if (l < (f32)sl) l = (f32)sl;
++    if (t < (f32)st) t = (f32)st;
++    if (r > (f32)(sl + sw)) r = (f32)(sl + sw);
++    if (b > (f32)(st + sh)) b = (f32)(st + sh);
++    if (r <= l || b <= t)
++        return 2;
++    *left = (u32)l;
++    *top = (u32)t;
++    *width = (u32)(r - (f32)*left) + 1;
++    *height = (u32)(b - (f32)*top) + 1;
++    if (sw && sh)
++        tww_vita_shadow_scissor_area_ppm += (unsigned long long)(1000000.0f * ((f32)*width * (f32)*height) / ((f32)sw * (f32)sh));
++    return 1;
++}
++#endif
++
+ /* 8008398C-80083B8C       .text draw__18dDlst_shadowReal_cFv */
+ void dDlst_shadowReal_c::draw() {
+     if (mState != 1)
+@@ -1244,7 +1303,26 @@
+     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
+     GXSetCurrentMtx(GX_PNMTX0);
+     GXLoadTexMtxImm(mReceiverProjMtx, GX_TEXMTX0, GX_MTX3x4);
++#ifdef __vita__
++    {
++        u32 sl, st, sw, sh, l, t, w, h;
++        const int rect = tww_vita_shadow_scissor ? vita_shadow_rect(mtx, &l, &t, &w, &h) : 0;
++        if (rect == 1) {
++            GXGetScissor(&sl, &st, &sw, &sh);
++            GXSetScissor(l, t, w, h);
++            mShadowRealPoly.draw();
++            GXSetScissor(sl, st, sw, sh);
++            tww_vita_shadow_scissor_draws++;
++        } else if (rect == 2) {
++            tww_vita_shadow_scissor_skipped++;
++        } else {
++            mShadowRealPoly.draw();
++            tww_vita_shadow_scissor_full++;
++        }
++    }
++#else
+     mShadowRealPoly.draw();
++#endif
+     GXCallDisplayList(l_clearMat, 0x40);
+     GXClearVtxDesc();
+     GXSetVtxDesc(GX_VA_POS, GX_INDEX8);
+diff --git a/game/src/d/d_kankyo_rain.cpp b/game/src/d/d_kankyo_rain.cpp
+--- a/game/src/d/d_kankyo_rain.cpp
++++ b/game/src/d/d_kankyo_rain.cpp
+@@ -5577,6 +5577,34 @@
+ }
+ 
+ /* 8009AB88-8009B9C4       .text drawVrkumo__FPA4_fR8_GXColorPPUc */
++#ifdef __vita__
++// 03.02 census of the sky cloud sprites (the dominant GPU cost at sea in the 03.01 captures):
++// sprites drawn per pass, and their summed screen area in thousandths of the screen (overdraw).
++// SKY ALPHA SKIP drops colour-pass sprites whose 8-bit alpha is 0 (they blend to nothing).
++extern "C" int tww_vita_sky_alpha_skip;
++int tww_vita_sky_alpha_skip = 1;
++extern "C" unsigned tww_vita_vrkumo_frames, tww_vita_vrkumo_sprites[2], tww_vita_vrkumo_skipped;
++extern "C" unsigned long long tww_vita_vrkumo_area_milli[2];
++unsigned tww_vita_vrkumo_frames, tww_vita_vrkumo_sprites[2], tww_vita_vrkumo_skipped;
++unsigned long long tww_vita_vrkumo_area_milli[2];
++static void vita_vrkumo_count(int pass, cXyz* pos) {
++    cXyz p[4];
++    for (int i = 0; i < 4; i++)
++        mDoLib_project(&pos[i], &p[i]);
++    f32 area = 0.0f;
++    for (int i = 0; i < 4; i++) {
++        const cXyz& a = p[i];
++        const cXyz& b = p[(i + 1) & 3];
++        area += a.x * b.y - b.x * a.y;
++    }
++    if (area < 0.0f)
++        area = -area;
++    area *= 0.5f;
++    tww_vita_vrkumo_sprites[pass]++;
++    tww_vita_vrkumo_area_milli[pass] += (unsigned long long)(1000.0f * area / (640.0f * 480.0f));
++}
++#endif
++
+ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** pImg) {
+     dKankyo_sun_Packet* sun_packet = g_env_light.mpSunPacket;
+     dScnKy_env_light_c& envlight = dKy_getEnvlight();
+@@ -5780,6 +5808,12 @@
+                 if (vrkumo_packet->mInst[k].mAlpha <= 0.000001f) {
+                     continue;
+                 }
++#ifdef __vita__
++                if (tww_vita_sky_alpha_skip && pass == 1 && color.a == 0) {
++                    tww_vita_vrkumo_skipped++;
++                    continue;
++                }
++#endif
+ 
+                 GXLoadTexObj(&texobj, GX_TEXMAP0);
+                 GXSetTevColor(GX_TEVREG0, color);
+@@ -5906,6 +5940,9 @@
+                 pos[1] += camera->view.mLookat.mEye;
+                 pos[2] += camera->view.mLookat.mEye;
+                 pos[3] += camera->view.mLookat.mEye;
++#ifdef __vita__
++                vita_vrkumo_count(pass, pos);
++#endif
+ 
+                 GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+                 GXPosition3f32(pos[0].x, pos[0].y, pos[0].z);
+@@ -5932,6 +5969,9 @@
+ #if VERSION > VERSION_JPN
+     J3DShape::resetVcdVatCache();
+ #endif
++#ifdef __vita__
++    tww_vita_vrkumo_frames++;
++#endif
+ }
+ 
+ /* 8009B9C4-8009B9D8       .text dKyr_thunder_init__Fv */

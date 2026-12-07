@@ -80,6 +80,8 @@ extern "C" void tww_vita_pgo_dump(const char* why); // vita_pgo.cpp
 extern "C" int tww_vita_core_layout; // vita_cores.cpp
 extern "C" int tww_vita_core3;
 extern "C" int tww_vita_real_shadows; // d_drawlist.cpp (switchwaker-vita-real-shadows.patch)
+extern "C" int tww_vita_shadow_scissor; // 03.02 d_drawlist.cpp
+extern "C" int tww_vita_sky_alpha_skip; // 03.02 d_kankyo_rain.cpp
 extern "C" int tww_vita_shadow_offscreen; // d_drawlist.cpp (switchwaker-vita-shadow-offscreen.patch)
 extern "C" int tww_vita_shadow_half_rate; // d_drawlist.cpp (switchwaker-vita-shadow-half-rate.patch)
 extern "C" int tww_vita_demo_realtime; // d_demo.cpp (switchwaker-vita-demo-realtime.patch)
@@ -287,6 +289,8 @@ const Item kItems[] = {
     {"extra_staging", "EXTRA DRAW BUFFER", &g_extraStaging, kOnOff, 2, ON_OFF, 0},
     {"early_staging", "EARLY DRAW BUFFER RETURN", &g_earlyStaging, kOnOff, 2, ON_OFF, 0},
     {"real_shadows", "REAL SHADOWS", &tww_vita_real_shadows, kShadowModes, 3, SHADOWS, 1, -1, 0},
+    {"shadow_scissor", "SHADOW SCISSOR", &tww_vita_shadow_scissor, kOnOff, 2, ON_OFF, 1},
+    {"sky_alpha_skip", "SKY CLOUDS ALPHA SKIP", &tww_vita_sky_alpha_skip, kOnOff, 2, ON_OFF, 1},
 };
 constexpr int kCount = int(sizeof kItems / sizeof kItems[0]);
 
@@ -748,6 +752,7 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_gpucap_enabled = g_gpuHwProfile;
     aurora_vita_param_buffer_mb = g_paramBuffer;
     pc::writef(2, "vita-settings-0299 gpu_hw_profile=%d param_buffer_mb=%d\n", g_gpuHwProfile, g_paramBuffer);
+    pc::writef(2, "vita-settings-0302 shadow_scissor=%d sky_alpha_skip=%d tex_swap_join=%d\n", tww_vita_shadow_scissor, tww_vita_sky_alpha_skip, g_texSwapJoin);
     pc::writef(2, "vita-settings-0295 auto_mips=%d\n", g_autoMips);
     pc::writef(2, "vita-settings-0270 float_indirect=%d\n", g_floatIndirect);
     aurora_vita_set_fog(g_fog);

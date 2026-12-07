@@ -236,6 +236,11 @@ extern "C" const char* aurora_vita_gpu_profile_skip_name(int skip);
 extern "C" int aurora_vita_gpu_profile_skip();
 extern "C" int aurora_vita_gpu_profile_skip_count();
 extern "C" int tww_vita_gpu_profile;
+extern "C" int tww_vita_shadow_scissor, tww_vita_sky_alpha_skip;
+extern "C" unsigned tww_vita_shadow_scissor_draws, tww_vita_shadow_scissor_full, tww_vita_shadow_scissor_skipped;
+extern "C" unsigned long long tww_vita_shadow_scissor_area_ppm;
+extern "C" unsigned tww_vita_vrkumo_frames, tww_vita_vrkumo_sprites[2], tww_vita_vrkumo_skipped;
+extern "C" unsigned long long tww_vita_vrkumo_area_milli[2];
 extern "C" void aurora_vita_render_target_stats(unsigned* targets, unsigned* evictions, unsigned* failures, unsigned* own_blocks);
 extern "C" void aurora_vita_texture_residency(unsigned* arena_used_kb, unsigned* arena_kb, unsigned* main_spill_kb, unsigned* phycont_spill_kb, unsigned* textures, unsigned* retired_kb);
 extern "C" void aurora_vita_log_copies(void (*sink)(const char*));
@@ -526,6 +531,23 @@ extern "C" void pc_frame_end()
                 probe_log(boot_log, "vita-memory free_user_kb=%u free_cdram_kb=%u free_phycont_kb=%u targets=%u target_evictions=%u target_failures=%u target_own_blocks=%u\n",
                           unsigned(free_memory.size_user / 1024), unsigned(free_memory.size_cdram / 1024),
                           unsigned(free_memory.size_phycont / 1024), targets, evictions, failures, own_blocks);
+                // 03.02: real shadow receivers limited to their volume's rectangle, and the sky
+                // cloud sprites (count and summed screen area per frame, x1000 = screens).
+                {
+                    const unsigned n = tww_vita_shadow_scissor_draws;
+                    probe_log(boot_log, "vita-shadow-scissor on=%d scissored=%u full=%u offscreen=%u avg_rect_pct=%.1f\n", tww_vita_shadow_scissor, n,
+                              tww_vita_shadow_scissor_full, tww_vita_shadow_scissor_skipped,
+                              n ? double(tww_vita_shadow_scissor_area_ppm) / n / 10000.0 : 0.0);
+                    tww_vita_shadow_scissor_draws = tww_vita_shadow_scissor_full = tww_vita_shadow_scissor_skipped = 0;
+                    tww_vita_shadow_scissor_area_ppm = 0;
+                    const unsigned f = tww_vita_vrkumo_frames ? tww_vita_vrkumo_frames : 1;
+                    probe_log(boot_log, "vita-sky-clouds alpha_skip=%d frames=%u colour_sprites=%.1f colour_screens=%.2f depth_sprites=%.1f depth_screens=%.2f skipped=%.1f\n",
+                              tww_vita_sky_alpha_skip, tww_vita_vrkumo_frames, double(tww_vita_vrkumo_sprites[1]) / f,
+                              double(tww_vita_vrkumo_area_milli[1]) / f / 1000.0, double(tww_vita_vrkumo_sprites[0]) / f,
+                              double(tww_vita_vrkumo_area_milli[0]) / f / 1000.0, double(tww_vita_vrkumo_skipped) / f);
+                    tww_vita_vrkumo_frames = tww_vita_vrkumo_sprites[0] = tww_vita_vrkumo_sprites[1] = tww_vita_vrkumo_skipped = 0;
+                    tww_vita_vrkumo_area_milli[0] = tww_vita_vrkumo_area_milli[1] = 0;
+                }
                 // 02.99: where textures live (CDRAM arena or the slower spill arenas).
                 unsigned arena_used = 0, arena = 0, main_spill = 0, phycont_spill = 0, textures = 0, retired = 0;
                 aurora_vita_texture_residency(&arena_used, &arena, &main_spill, &phycont_spill, &textures, &retired);
