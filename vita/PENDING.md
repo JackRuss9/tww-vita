@@ -385,3 +385,12 @@ ordenar, no para ms exactos):
 - Orden de ataque: (1) dibujo nativo del lado del juego y del worker: cielo (7 ms de painter en
   exteriores), actores `opa`, fase `pre`; (2) sombras reales (CPU y GPU); (3) GPU del Templo
   del Viento (`pre` 21 ms de espera a la GPU).
+
+## 03.07 (pendiente de prueba)
+
+- STARS IN ONE DRAW: de noche en un exterior, ON/OFF (fps, `vita-cpu-packets`
+  dKankyo_star_Packet, worker), y que el cielo estrellado se vea igual.
+- Paquetes caros del hilo del juego por orden (03.06): estrellas 5,5 ms, mar `daSea_packet_c`
+  6,9 ms (mar abierto), hierba `dGrass_packet_c` 2,7-8,4 ms, polvo `dKankyo_housi_Packet`
+  3,1 ms, olas 1-1,5 ms, nubes 0,6-1,9 ms; actores (`J3DMatPacket`) 3-11 ms.
+

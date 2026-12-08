@@ -1,0 +1,121 @@
+diff --git a/game/src/d/d_kankyo_rain.cpp b/game/src/d/d_kankyo_rain.cpp
+--- a/game/src/d/d_kankyo_rain.cpp
++++ b/game/src/d/d_kankyo_rain.cpp
+@@ -5031,6 +5031,22 @@
+ }
+ 
+ /* 80098FF0-80099D38       .text dKyr_drawStar__FPA4_fPPUc */
++#ifdef __vita__
++// 03.07 STAR BATCH: the night sky's up to 1000 stars were two 3-vertex draws each (a 3-vertex
++// GX quad is one triangle), with the TEV colour set before each star: 2000 draws a frame, each
++// a GXBegin with its state flush on the game thread and a draw for the GX worker (~5.5 ms of the
++// game thread's painter in the study's night windows). Now the stars are collected and drawn as
++// one triangle list per colour (at most 4). Same triangles and colours; only the order between
++// stars of different colours changes, and stars are opaque (alpha 255) with no depth writes.
++extern "C" int tww_vita_star_batch;
++int tww_vita_star_batch = 1; // vita_menu.cpp STARS IN ONE DRAW
++extern "C" unsigned tww_vita_star_frames, tww_vita_star_count, tww_vita_star_draws;
++unsigned tww_vita_star_frames, tww_vita_star_count, tww_vita_star_draws;
++static const u32 kVitaStarMax = 1024;
++static Vec s_vitaStarVerts[kVitaStarMax * 6];
++static u8 s_vitaStarColor[kVitaStarMax];
++#endif
++
+ void dKyr_drawStar(Mtx drawMtx, u8** pImg) {
+     dScnKy_env_light_c* envlight = &dKy_getEnvlight();
+     dKankyo_star_Packet* star_packet = g_env_light.mpStarPacket;
+@@ -5169,6 +5185,11 @@
+     int sp48 = 0;
+     int sp44 = 0;
+     f32 var_f28 = 0.0f;
++#ifdef __vita__
++    const bool vitaBatch = tww_vita_star_batch && star_packet->mEffectNum <= (int)kVitaStarMax;
++    u32 vitaStars = 0;
++    tww_vita_star_frames++;
++#endif
+ 
+     for (int i = 0; i < star_packet->mEffectNum; i++) {
+         f32 star_size;
+@@ -5215,6 +5236,16 @@
+             {0xC8, 0xC8, 0xFF, 0xFF},
+         };
+ 
++#ifdef __vita__
++        u8 vitaColor = 0;
++        if (i == 6 || i == 8)
++            vitaColor = 1;
++        else if ((i & 0x3F) == 0)
++            vitaColor = (i >> 6) & 3;
++        color_reg0 = star_col[vitaColor];
++        if (!vitaBatch)
++            GXSetTevColor(GX_TEVREG0, color_reg0);
++#else
+         if (i == 6 || i == 8)
+             color_reg0 = star_col[1];
+         else if ((i & 0x3F) == 0)
+@@ -5222,6 +5253,7 @@
+         else
+             color_reg0 = star_col[0];
+         GXSetTevColor(GX_TEVREG0, color_reg0);
++#endif
+ 
+         cXyz center;
+         cXyz sp5C;
+@@ -5235,6 +5267,21 @@
+         f32 moon_threshold = 80.0f + (700.0f * (var_f30 * var_f30));
+ 
+         // if a star is too close to the moon then avoid drawing
++#ifdef __vita__
++        if (vitaBatch && moon_dist_to_star > moon_threshold) {
++            Vec* v = &s_vitaStarVerts[vitaStars * 6];
++            for (int k = 0; k < 3; k++) {
++                v[k].x = center.x + (star_size * (pos[k].x - spBC.x));
++                v[k].y = center.y + (star_size * (pos[k].y - spBC.y));
++                v[k].z = center.z + (star_size * (pos[k].z - spBC.z));
++                v[3 + k].x = center.x - (star_size * (pos[k].x - spBC.x));
++                v[3 + k].y = center.y - (star_size * (pos[k].y - spBC.y));
++                v[3 + k].z = center.z - (star_size * (pos[k].z - spBC.z));
++            }
++            s_vitaStarColor[vitaStars++] = vitaColor;
++            continue;
++        }
++#endif
+         if (moon_dist_to_star > moon_threshold) {
+             GXBegin(GX_QUADS, GX_VTXFMT0, 3);
+             GXPosition3f32(center.x + (star_size * (pos[0].x - spBC.x)), center.y + (star_size * (pos[0].y - spBC.y)), center.z + (star_size * (pos[0].z - spBC.z)));
+@@ -5249,6 +5296,35 @@
+             GXEnd();
+         }
+     }
++#ifdef __vita__
++    if (vitaBatch && vitaStars != 0) {
++        static const GXColor vita_star_col[] = {
++            {0xDC, 0xE6, 0xFF, 0xFF},
++            {0xFF, 0xC8, 0xC8, 0xFF},
++            {0xFF, 0xFF, 0xC8, 0xFF},
++            {0xC8, 0xC8, 0xFF, 0xFF},
++        };
++        for (u8 c = 0; c < 4; c++) {
++            u32 n = 0;
++            for (u32 k = 0; k < vitaStars; k++)
++                n += s_vitaStarColor[k] == c;
++            if (n == 0)
++                continue;
++            GXSetTevColor(GX_TEVREG0, vita_star_col[c]);
++            GXBegin(GX_TRIANGLES, GX_VTXFMT0, (u16)(n * 6));
++            for (u32 k = 0; k < vitaStars; k++) {
++                if (s_vitaStarColor[k] != c)
++                    continue;
++                const Vec* v = &s_vitaStarVerts[k * 6];
++                for (int m = 0; m < 6; m++)
++                    GXPosition3f32(v[m].x, v[m].y, v[m].z);
++            }
++            GXEnd();
++            tww_vita_star_draws++;
++        }
++        tww_vita_star_count += vitaStars;
++    }
++#endif
+ 
+ #if VERSION > VERSION_JPN
+     J3DShape::resetVcdVatCache();

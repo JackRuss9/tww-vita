@@ -8,9 +8,12 @@ and prints:
      (no shadows, 75 % resolution, GX queue 2, extra draw buffer) against BASE;
   2. every zone played outside the tour (stage/room), same numbers averaged over its windows.
 
-usage: study_report.py tww.log [--all]   (--all: also list every window)
+usage: study_report.py tww.log [--all] [--elf switchwaker-vita]
+  --all: also list every window
+  --elf: the build's ELF (out/elf-XX.YY/switchwaker-vita): names the game-thread draw packets
+         (vita-cpu-packets vtables) per stop, with the load offset from vita-code-addr
 """
-import collections, re, sys
+import bisect, collections, re, subprocess, sys
 
 KV = re.compile(r'(\w+)=(-?[\d.]+)')
 
@@ -57,6 +60,8 @@ def parse(path):
             cur['render_busy'] = int(d['busy']) / 10
         elif key == 'vita-gxm-wait-ms':
             cur['gpu_wait'] = float(d.get('staging', 0)) + float(d.get('finish', 0))
+        elif key == 'vita-cpu-packets-0.01ms':
+            cur['packets'] = {int(a, 16): int(us) / 100 for a, us, n in re.findall(r'([0-9a-f]{8})=(\d+)/(\d+)', line)}
         elif key == 'vita-gpu-per-frame-x10':
             cur['scenes'] = int(d['scenes']) / 10
         elif key == 'vita-worker-phase-0.1ms(us/draws/native/fallback)':
@@ -107,9 +112,34 @@ HEADER = ("| zone | fps | frame ms | game CPU | game waits | worker busy | worke
           "scenes | limit | worker phases (ms) |\n|" + "---|" * 12)
 
 
+def vtable_namer(elf, log):
+    """Returns addr -> class name for the vtables in vita-cpu-packets, or None."""
+    m = re.search(r'vita-code-addr tww_vita_study_tick=0x([0-9a-f]+)', open(log, errors='ignore').read())
+    if not m:
+        return None
+    nm = subprocess.run(['arm-vita-eabi-nm', elf], capture_output=True, text=True).stdout.splitlines()
+    tick = [int(l.split()[0], 16) for l in nm if l.endswith(' tww_vita_study_tick')]
+    if not tick:
+        return None
+    offset = (int(m.group(1), 16) & ~1) - (tick[0] & ~1)
+    vt = sorted((int(l.split()[0], 16), l.split()[2]) for l in nm if ' _ZTV' in l)
+    keys = [a for a, _ in vt]
+    cache = {}
+
+    def name(addr):
+        if addr not in cache:
+            i = bisect.bisect_right(keys, addr - offset) - 1
+            raw = vt[i][1] if i >= 0 else hex(addr)
+            out = subprocess.run(['c++filt', raw], capture_output=True, text=True).stdout.strip()
+            cache[addr] = out.replace('vtable for ', '') or raw
+        return cache[addr]
+    return name
+
+
 def main(argv):
     path = argv[0]
     windows = parse(path)
+    namer = vtable_namer(argv[argv.index('--elf') + 1], path) if '--elf' in argv else None
     tour = collections.defaultdict(lambda: collections.defaultdict(list))
     names = {}
     free = collections.defaultdict(list)
@@ -142,6 +172,16 @@ def main(argv):
                 ws = tour[stop].get(kind, [])
                 cells.append(f'{mean(ws, "fps"):.1f} ({mean(ws, "fps") - b:+.1f})' if ws else '-')
             print(f'| {names[stop]} | {b:.1f} | ' + ' | '.join(cells) + ' |')
+
+    if tour and namer:
+        print('\n## Study tour: game-thread draw packets (ms per frame, BASE)\n')
+        for stop in sorted(tour):
+            base = tour[stop].get('base', [])
+            c = collections.Counter()
+            for w in base:
+                for a, ms in w.get('packets', {}).items():
+                    c[namer(a)] += ms / len(base)
+            print(f'- {names[stop]}: ' + ', '.join(f'{k} {v:.1f}' for k, v in c.most_common(6)))
 
     if free:
         print('\n## Zones played (outside the tour)\n')
