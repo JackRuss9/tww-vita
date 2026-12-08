@@ -343,11 +343,15 @@ ordenar, no para ms exactos):
 - Mundo de la Cueva del Dragón (`8c5789a9`), post en la cueva, 2D en interiores: después.
 - La captura de Gohma no dio tiempos (revisar).
 
-## 03.04 (pendiente de prueba)
+## 03.04 (log del 8 dic)
 
-- LOW-RES CLOUDS: nubes del cielo a media resolución con mezcla exacta (premultiplicada). Por
-  comprobar: que se vean igual (bordes de nubes, horizonte, bordes de la pantalla 16:9, nivel
-  del mar, destello del sol) y cuánto baja el tiempo del cielo en la tormenta (capturas ON/OFF).
-  Si se nota, se apaga por defecto y se va a la alternativa: abaratar el shader o la textura de
-  las nubes a resolución completa.
-- Sombras: resultados de la 03.03 (FOOTPRINT vs OFF vs REAL SHADOWS OFF) aún sin llegar.
+- LOW-RES CLOUDS, mar con tormenta (~95-100 sprites de nubes): OFF 14,0-14,5 fps, espera a la
+  GPU ~21 ms por fotograma, cielo 24-30 ms de GPU por fotograma (capturas 7-8); ON 18,9-19,1 fps,
+  espera 3-4 ms, cielo ~5 ms (capturas 5-6, 11-12). Se queda ON. Falta que el usuario confirme
+  que se ve igual.
+- Cueva del Dragón (M_NewD2), sala 2: FOOTPRINT 13,0-14,1 fps (sombras ~5,6 ms de GPU), OFF
+  12,6-13,1 (~6,6 ms), REAL SHADOWS OFF 15,0-16,0. FOOTPRINT gana poco (~1 ms); se queda.
+  Sala 0: 28,5 fps en ambos modos, limitado por la CPU.
+- Ahora la CPU manda casi en todas partes: worker GX 33-34 ms por fotograma en el mar y
+  56-64 ms en la sala 2 de la cueva (el juego lo espera 20-27 ms). Siguiente: VPK de perfil de
+  CPU por muestreo (worker, hilo de render, juego) y dibujo nativo.
