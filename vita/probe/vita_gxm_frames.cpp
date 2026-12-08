@@ -47,6 +47,7 @@ extern "C" void aurora_vita_dirty_report(unsigned frames, const char* const* nam
 extern "C" unsigned aurora_vita_bp_skipped();
 extern "C" void aurora_vita_render_thread_stats(unsigned long long* waitUs, unsigned long long* busyUs, unsigned long long* waits);
 extern "C" void tww_vita_coverage_report(int fd, unsigned frames, void (*log)(int, const char *, ...));
+extern "C" void tww_vita_study_tick();
 extern "C" void aurora_vita_census_take(unsigned long long* us, unsigned long long* native, unsigned long long* fallback,
                                         unsigned long long* draws);
 extern "C" void tww_vita_cores_frame();
@@ -306,6 +307,7 @@ extern "C" void pc_frame_end()
         const unsigned int presented = aurora_vita_presented_frames();
         probe_log(boot_log, "vita-frames elapsed_ms=%lu submitted=%u presented=%u\n",
                   static_cast<unsigned long>((now - last_report) / 1000), submitted, presented - last_presented);
+        tww_vita_study_tick(); // 03.06 STUDY TOUR: labels the window that ended, moves on
         probe_log(boot_log, "vita-frame-average-ms admission=%lu game=%lu submit=%lu\n",
                   static_cast<unsigned long>(total_admission_us / submitted / 1000),
                   static_cast<unsigned long>(total_game_us / submitted / 1000),

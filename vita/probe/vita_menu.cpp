@@ -177,6 +177,8 @@ volatile int g_efbCopyPairs = 0;
 int g_preparedShapes = 0;
 volatile int g_preparedShapeCdram = 0;
 volatile int g_extraStaging = 0;
+volatile int g_studyTour = 0; // 03.06 STUDY TOUR (not kept between starts)
+extern "C" void tww_vita_study_tick();
 volatile int g_earlyStaging = 0;
 int g_appliedResolution = -1;
 
@@ -296,6 +298,7 @@ const Item kItems[] = {
     {"sky_alpha_skip", "SKY CLOUDS ALPHA SKIP", &tww_vita_sky_alpha_skip, kOnOff, 2, ON_OFF, 1},
     {"cloud_lowres", "LOW-RES CLOUDS", &tww_vita_cloud_lowres, kOnOff, 2, ON_OFF, 1},
     {"magma_batch", "LAVA BUBBLES IN ONE DRAW", &tww_vita_magma_batch, kOnOff, 2, ON_OFF, 1},
+    {"study_tour", "STUDY TOUR (AUTO, ~20 MIN)", &g_studyTour, kOnOff, 2, ON_OFF, 0},
 };
 constexpr int kCount = int(sizeof kItems / sizeof kItems[0]);
 
@@ -712,6 +715,7 @@ extern "C" void tww_vita_settings_load()
             line = next;
         }
     }
+    g_studyTour = 0;
     save();
     load_cheats();
     pc::writef(2, "vita-cheats all_songs=%d weather=%d freeze_time=%d\n", int(tww_vita_cheat_songs),
@@ -760,6 +764,9 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_param_buffer_mb = g_paramBuffer;
     pc::writef(2, "vita-settings-0299 gpu_hw_profile=%d param_buffer_mb=%d\n", g_gpuHwProfile, g_paramBuffer);
     pc::writef(2, "vita-settings-0305 shadow_scissor=%d sky_alpha_skip=%d cloud_lowres=%d magma_batch=%d tex_swap_join=%d\n", tww_vita_shadow_scissor, tww_vita_sky_alpha_skip, tww_vita_cloud_lowres, tww_vita_magma_batch, g_texSwapJoin);
+    // 03.06: the run-time address of one function, to find the load offset of caller addresses
+    // (vita-gx-lists, wait-stack) in the ELF.
+    pc::writef(2, "vita-code-addr tww_vita_study_tick=%p\n", reinterpret_cast<void*>(&tww_vita_study_tick));
     pc::writef(2, "vita-settings-0295 auto_mips=%d\n", g_autoMips);
     pc::writef(2, "vita-settings-0270 float_indirect=%d\n", g_floatIndirect);
     aurora_vita_set_fog(g_fog);
@@ -962,4 +969,112 @@ extern "C" bool tww_vita_menu_pad(uint32_t buttons)
     if (pressed & SCE_CTRL_LEFT)
         step(g_menu->items[selected], -1);
     return true;
+}
+
+// 03.06 STUDY TOUR: a fixed walk through the game for a complete performance study. The tour
+// moves at the 10-second log windows (vita_gxm_frames.cpp calls tww_vita_study_tick right after
+// vita-frames): at each stop it teleports, lets one window load and one settle, then measures two
+// BASE windows and one window each with REAL SHADOWS OFF, RESOLUTION 75 %, GX QUEUE 2 and EXTRA
+// DRAW BUFFER (one change at a time, so each shows what that part costs there). Every window is
+// labelled in the log (vita-study) for vita/tools/study_report.py.
+extern "C" volatile int tww_vita_study_serial, tww_vita_study_point, tww_vita_study_room;
+extern "C" const char* volatile tww_vita_study_stage;
+namespace {
+struct StudyStop { const char* name; const char* stage; int point; int room; };
+const StudyStop kStudyStops[] = {
+    {"outset", "sea", 0, 44},
+    {"windfall", "sea", 5, 11},
+    {"dragon_roost_isle", "sea", 0, 13},
+    {"forest_haven_isle", "sea", 0, 41},
+    {"tower_gods_sea", "sea", 0, 26},
+    {"forsaken_fort_sea", "sea", 0, 1},
+    {"forest_haven", "Omori", 0, 0},
+    {"dragon_roost_cave", "M_NewD2", 0, 0},
+    {"forbidden_woods", "kindan", 0, 0},
+    {"tower_gods", "Siren", 0, 0},
+    {"forsaken_fortress", "MajyuE", 0, 0},
+    {"hyrule_castle", "Hyrule", 0, 0},
+    {"earth_temple", "M_Dai", 0, 0},
+    {"wind_temple", "kaze", 0, 0},
+    {"ganons_tower", "GanonA", 0, 0},
+};
+constexpr int kStudyStopCount = int(sizeof kStudyStops / sizeof kStudyStops[0]);
+const char* const kStudyWindows[] = {"load", "settle", "base", "base", "no_shadows", "res75", "queue2", "extra_buffer"};
+constexpr int kStudyWindowCount = int(sizeof kStudyWindows / sizeof kStudyWindows[0]);
+int s_studyStop = -1, s_studyWindow = 0;
+int s_savedShadows, s_savedResolution, s_savedQueue, s_savedExtra;
+
+void study_restore()
+{
+    tww_vita_real_shadows = s_savedShadows;
+    g_resolution = s_savedResolution;
+    g_gxQueue = s_savedQueue;
+    aurora_vita_set_gx_queue(g_gxQueue);
+    g_extraStaging = s_savedExtra;
+    aurora_vita_set_extra_staging(g_extraStaging);
+}
+
+void study_apply(const char* window)
+{
+    study_restore();
+    if (!std::strcmp(window, "no_shadows"))
+        tww_vita_real_shadows = 0;
+    else if (!std::strcmp(window, "res75"))
+        g_resolution = 75;
+    else if (!std::strcmp(window, "queue2")) {
+        g_gxQueue = 2;
+        aurora_vita_set_gx_queue(2);
+    } else if (!std::strcmp(window, "extra_buffer")) {
+        g_extraStaging = 1;
+        aurora_vita_set_extra_staging(1);
+    }
+}
+} // namespace
+
+extern "C" void tww_vita_study_tick()
+{
+    if (s_studyStop < 0) {
+        if (!g_studyTour)
+            return;
+        s_savedShadows = tww_vita_real_shadows;
+        s_savedResolution = g_resolution;
+        s_savedQueue = g_gxQueue;
+        s_savedExtra = g_extraStaging;
+        s_studyStop = 0;
+        s_studyWindow = -1;
+        pc::writef(2, "vita-study-start stops=%d windows_per_stop=%d shadows=%d resolution=%d queue=%d extra=%d\n", kStudyStopCount,
+                   kStudyWindowCount, s_savedShadows, s_savedResolution, s_savedQueue, s_savedExtra);
+    } else {
+        // The window that just ended.
+        const StudyStop& stop = kStudyStops[s_studyStop];
+        pc::writef(2, "vita-study stop=%d name=%s window=%s\n", s_studyStop, stop.name, kStudyWindows[s_studyWindow]);
+    }
+    if (!g_studyTour) {
+        study_restore();
+        s_studyStop = -1;
+        pc::writef(2, "vita-study-end stopped\n");
+        return;
+    }
+    if (++s_studyWindow >= kStudyWindowCount) {
+        s_studyWindow = 0;
+        if (++s_studyStop >= kStudyStopCount) {
+            study_restore();
+            s_studyStop = -1;
+            g_studyTour = 0;
+            pc::writef(2, "vita-study-end complete\n");
+            return;
+        }
+    }
+    const StudyStop& stop = kStudyStops[s_studyStop];
+    if (s_studyWindow == 0) {
+        study_restore();
+        tww_vita_study_stage = stop.stage;
+        tww_vita_study_point = stop.point;
+        tww_vita_study_room = stop.room;
+        ++tww_vita_study_serial;
+        pc::writef(2, "vita-study-teleport stop=%d name=%s stage=%s point=%d room=%d\n", s_studyStop, stop.name, stop.stage,
+                   stop.point, stop.room);
+    } else {
+        study_apply(kStudyWindows[s_studyWindow]);
+    }
 }

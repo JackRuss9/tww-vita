@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Performance study report from tww.log (03.06).
+
+Splits the log into its 10-second windows (each starts at a vita-frames line), labels each with
+the zone (last tev-location) and, during the STUDY TOUR, with its stop and window (vita-study),
+and prints:
+  1. the tour: per stop, the BASE numbers, what limits the frame, and the fps of each variant
+     (no shadows, 75 % resolution, GX queue 2, extra draw buffer) against BASE;
+  2. every zone played outside the tour (stage/room), same numbers averaged over its windows.
+
+usage: study_report.py tww.log [--all]   (--all: also list every window)
+"""
+import collections, re, sys
+
+KV = re.compile(r'(\w+)=(-?[\d.]+)')
+
+
+def parse(path):
+    windows, cur, zone = [], None, ('?', -1)
+    for line in open(path, errors='ignore'):
+        line = line.rstrip('\n')
+        m = re.match(r'tev-location stage=(\S*) room=(-?\d+)', line)
+        if m:
+            zone = (m.group(1) or '?', int(m.group(2)))
+            if cur is not None:
+                cur.setdefault('zones', set()).add(zone)
+            continue
+        if line.startswith('vita-frames '):
+            d = dict(KV.findall(line))
+            cur = {'zone': zone, 'zones': {zone}, 'fps': int(d['presented']) / (int(d['elapsed_ms']) / 1000.0)}
+            windows.append(cur)
+            continue
+        if cur is None:
+            continue
+        m = re.match(r'vita-study stop=(\d+) name=(\S+) window=(\S+)', line)
+        if m:
+            # Labels the window that just ended: the one before this vita-frames block.
+            if len(windows) >= 1:
+                windows[-1]['study'] = (int(m.group(1)), m.group(2), m.group(3))
+            continue
+        key = line.split(' ', 1)[0]
+        d = dict(KV.findall(line))
+        if key == 'vita-phase-0.1ms':
+            cur['frame'] = int(d['game']) / 10
+            cur['draws'] = int(d['draws'])
+        elif key == 'vita-thread-cpu-0.1ms':
+            cur['game_cpu'] = int(d['game_run']) / 10
+            cur['worker_cpu'] = int(d['worker_run']) / 10
+        elif key == 'vita-gx-thread-0.1ms':
+            cur['worker_busy'] = int(d['worker']) / 10
+            cur['game_wait'] = int(d['game_wait']) / 10
+        elif key == 'vita-render-thread-0.1ms':
+            cur['render_busy'] = int(d['busy']) / 10
+        elif key == 'vita-gxm-wait-ms':
+            cur['gpu_wait'] = float(d.get('staging', 0)) + float(d.get('finish', 0))
+        elif key == 'vita-gpu-per-frame-x10':
+            cur['scenes'] = int(d['scenes']) / 10
+        elif key == 'vita-worker-phase-0.1ms(us/draws/native/fallback)':
+            phases = {}
+            for name, us, draws, native, fb in re.findall(r'(\w+)=(\d+)/(\d+)/(\d+)/(\d+)', line):
+                phases[name] = int(us) / 10
+            cur['phases'] = phases
+    return windows
+
+
+def verdict(w):
+    frame = w.get('frame') or (1000.0 / w['fps'] if w['fps'] else 0)
+    if not frame:
+        return '?'
+    parts = []
+    if w.get('gpu_wait', 0) >= 0.15 * frame:
+        parts.append('GPU')
+    if w.get('worker_busy', 0) >= 0.85 * frame:
+        parts.append('worker GX')
+    if w.get('render_busy', 0) >= 0.85 * frame:
+        parts.append('render')
+    if w.get('game_cpu', 0) >= 0.8 * frame:
+        parts.append('game CPU')
+    return '+'.join(parts) or 'mixed'
+
+
+def mean(ws, key):
+    vals = [w[key] for w in ws if key in w]
+    return sum(vals) / len(vals) if vals else float('nan')
+
+
+def top_phases(ws, n=4):
+    c = collections.Counter()
+    for w in ws:
+        for k, v in w.get('phases', {}).items():
+            c[k] += v / len(ws)
+    return ', '.join(f'{k} {v:.0f}' for k, v in c.most_common(n))
+
+
+def row(name, ws):
+    f = lambda k, fmt='{:.0f}': ('-' if mean(ws, k) != mean(ws, k) else fmt.format(mean(ws, k)))
+    v = collections.Counter(verdict(w) for w in ws).most_common(1)[0][0]
+    return (f"| {name} | {f('fps', '{:.1f}')} | {f('frame')} | {f('game_cpu')} | {f('game_wait')} | {f('worker_busy')} | "
+            f"{f('worker_cpu')} | {f('render_busy')} | {f('gpu_wait')} | {f('scenes', '{:.1f}')} | {v} | {top_phases(ws)} |")
+
+
+HEADER = ("| zone | fps | frame ms | game CPU | game waits | worker busy | worker CPU | render busy | GPU waits | "
+          "scenes | limit | worker phases (ms) |\n|" + "---|" * 12)
+
+
+def main(argv):
+    path = argv[0]
+    windows = parse(path)
+    tour = collections.defaultdict(lambda: collections.defaultdict(list))
+    names = {}
+    free = collections.defaultdict(list)
+    for w in windows:
+        if 'study' in w:
+            stop, name, kind = w['study']
+            names[stop] = name
+            if len(w['zones']) == 1:
+                tour[stop][kind].append(w)
+        elif len(w['zones']) == 1 and w['zone'][0] not in ('?', 'Name', 'sea_T'):
+            free[w['zone']].append(w)
+
+    if tour:
+        print('## Study tour: BASE\n')
+        print(HEADER)
+        for stop in sorted(tour):
+            base = tour[stop].get('base', [])
+            if base:
+                zone = base[0]['zone']
+                print(row(f'{names[stop]} ({zone[0]} r{zone[1]})', base))
+        print('\n## Study tour: fps of each change against BASE\n')
+        print('| zone | base | no shadows | res 75 % | GX queue 2 | extra draw buffer |\n|---|---|---|---|---|---|')
+        for stop in sorted(tour):
+            base = tour[stop].get('base', [])
+            if not base:
+                continue
+            b = mean(base, 'fps')
+            cells = []
+            for kind in ('no_shadows', 'res75', 'queue2', 'extra_buffer'):
+                ws = tour[stop].get(kind, [])
+                cells.append(f'{mean(ws, "fps"):.1f} ({mean(ws, "fps") - b:+.1f})' if ws else '-')
+            print(f'| {names[stop]} | {b:.1f} | ' + ' | '.join(cells) + ' |')
+
+    if free:
+        print('\n## Zones played (outside the tour)\n')
+        print(HEADER)
+        for zone in sorted(free, key=lambda z: -len(free[z])):
+            print(row(f'{zone[0]} r{zone[1]} ({len(free[zone])}x10 s)', free[zone]))
+
+    if '--all' in argv:
+        print('\n## Every window\n')
+        for i, w in enumerate(windows):
+            print(i, w.get('study', ''), w['zone'], f"fps={w['fps']:.1f}", verdict(w))
+
+
+if __name__ == '__main__':
+    main(sys.argv[1:])

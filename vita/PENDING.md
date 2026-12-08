@@ -366,3 +366,10 @@ ordenar, no para ms exactos):
 - Siguiente: desglosar qué espera el worker al empezar el fotograma (hilo de render, valla de
   la GPU, buffers de staging, escenas parciales: 7-8 escenas por fotograma en la cueva) y, si es
   la GPU o el número de fotogramas en vuelo, atacar eso antes de seguir quitando dibujos.
+
+## 03.06 (pendiente de prueba): estudio completo
+
+- STUDY TOUR por 15 sitios con A/B automático (sombras, resolución 75 %, GX QUEUE 2, EXTRA DRAW
+  BUFFER) + `study_report.py`. Con el resultado: decidir por orden de impacto en todo el juego
+  (GPU vs worker GX vs hilo de render vs juego) qué atacar primero.
+

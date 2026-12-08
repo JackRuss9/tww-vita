@@ -1,0 +1,29 @@
+diff --git a/game/src/d/d_kankyo.cpp b/game/src/d/d_kankyo.cpp
+--- a/game/src/d/d_kankyo.cpp
++++ b/game/src/d/d_kankyo.cpp
+@@ -2176,6 +2176,10 @@
+ extern "C" volatile int tww_vita_cheat_health, tww_vita_cheat_ammo, tww_vita_cheat_clock_speed,
+     tww_vita_cheat_teleport, tww_vita_cheat_teleport_serial;
+ 
++extern "C" volatile int tww_vita_study_serial, tww_vita_study_point, tww_vita_study_room;
++extern "C" const char* volatile tww_vita_study_stage;
++volatile int tww_vita_study_serial, tww_vita_study_point, tww_vita_study_room;
++const char* volatile tww_vita_study_stage;
+ struct VitaTeleport {
+     const char* stage;
+     s16 point;
+@@ -2240,6 +2244,14 @@
+             dComIfGp_setNextStage(kVitaTeleports[dest].stage, kVitaTeleports[dest].point, kVitaTeleports[dest].room);
+     }
+ 
++    // 03.06 STUDY TOUR (vita_menu.cpp): any stage, start point and room, sent by the tour.
++    static int s_studySerial = 0;
++    if (tww_vita_study_serial != s_studySerial && tww_vita_study_stage != NULL && dComIfGp_getPlayer(0) != NULL &&
++        !dComIfGp_event_runCheck()) {
++        s_studySerial = tww_vita_study_serial;
++        dComIfGp_setNextStage(tww_vita_study_stage, (s16)tww_vita_study_point, (s8)tww_vita_study_room);
++    }
++
+     static int s_timeSerial = 0;
+     static bool s_frozen = false;
+     static f32 s_frozenTime = 0.0f;
