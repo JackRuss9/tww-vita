@@ -16,18 +16,22 @@ KV = re.compile(r'(\w+)=(-?[\d.]+)')
 
 
 def parse(path):
+    # A vita-frames line ends a window: the lines after it describe the 10 s that just ended,
+    # while tev-location lines are written when the zone changes (during the next window).
     windows, cur, zone = [], None, ('?', -1)
+    start_zone, seen = zone, set()
     for line in open(path, errors='ignore'):
         line = line.rstrip('\n')
         m = re.match(r'tev-location stage=(\S*) room=(-?\d+)', line)
         if m:
             zone = (m.group(1) or '?', int(m.group(2)))
-            if cur is not None:
-                cur.setdefault('zones', set()).add(zone)
+            seen.add(zone)
             continue
         if line.startswith('vita-frames '):
             d = dict(KV.findall(line))
-            cur = {'zone': zone, 'zones': {zone}, 'fps': int(d['presented']) / (int(d['elapsed_ms']) / 1000.0)}
+            cur = {'zone': zone, 'zones': seen | {start_zone},
+                   'fps': int(d['presented']) / (int(d['elapsed_ms']) / 1000.0)}
+            start_zone, seen = zone, set()
             windows.append(cur)
             continue
         if cur is None:

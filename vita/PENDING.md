@@ -367,9 +367,21 @@ ordenar, no para ms exactos):
   la GPU, buffers de staging, escenas parciales: 7-8 escenas por fotograma en la cueva) y, si es
   la GPU o el número de fotogramas en vuelo, atacar eso antes de seguir quitando dibujos.
 
-## 03.06 (pendiente de prueba): estudio completo
+## 03.06: resultado del estudio completo (log del 8 dic, 15 sitios)
 
-- STUDY TOUR por 15 sitios con A/B automático (sombras, resolución 75 %, GX QUEUE 2, EXTRA DRAW
-  BUFFER) + `study_report.py`. Con el resultado: decidir por orden de impacto en todo el juego
-  (GPU vs worker GX vs hilo de render vs juego) qué atacar primero.
-
+- fps BASE: Isla Taura 20,9; Ciudad Taura 23,2; Isla del Dragón 15,1; Bosque Prohibido (isla)
+  15,8; Torre de los Dioses (mar) 22,8; Fortaleza Maldita (mar) 17,2; Bosque Kolog 13,3; Cueva
+  del Dragón 20,9; Bosque Prohibido 18,8; Torre de los Dioses 16,3; Fortaleza Maldita 15,2;
+  Castillo de Hyrule 17,6; Templo de la Tierra 28,6; Templo del Viento 17,4; Torre de Ganon 28,9.
+- Manda la CPU casi en todas partes, y el coste es el dibujo: en el hilo del juego el pintado
+  (painter) gasta 24-47 ms por fotograma frente a 10-25 ms de lógica; el worker GX, 27-70 ms.
+  Painter por fase: pre 8-9 ms (Hyrule 25: espera al worker), cielo ~7 ms en exteriores, opa
+  (actores) 8-12 ms, 2D ~3 ms, partículas 2-3 ms, filtros/maskoff ~3 ms en el Bosque Kolog.
+- GPU solo limita en Templo del Viento (resolución 75 %: +9,4 fps), Fortaleza Maldita (+3,7),
+  Castillo de Hyrule (+2,8) y Torre de los Dioses (+2,1).
+- Sombras reales: +1-3 fps al quitarlas en Hyrule, Templo del Viento, Torre de los Dioses,
+  Bosque Prohibido, Isla Taura, Bosque Kolog.
+- GX QUEUE 2 y EXTRA DRAW BUFFER: sin ganancia en ningún sitio (descartados).
+- Orden de ataque: (1) dibujo nativo del lado del juego y del worker: cielo (7 ms de painter en
+  exteriores), actores `opa`, fase `pre`; (2) sombras reales (CPU y GPU); (3) GPU del Templo
+  del Viento (`pre` 21 ms de espera a la GPU).
