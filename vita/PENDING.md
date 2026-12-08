@@ -342,3 +342,12 @@ ordenar, no para ms exactos):
   OFF.
 - Mundo de la Cueva del Dragón (`8c5789a9`), post en la cueva, 2D en interiores: después.
 - La captura de Gohma no dio tiempos (revisar).
+
+## 03.04 (pendiente de prueba)
+
+- LOW-RES CLOUDS: nubes del cielo a media resolución con mezcla exacta (premultiplicada). Por
+  comprobar: que se vean igual (bordes de nubes, horizonte, bordes de la pantalla 16:9, nivel
+  del mar, destello del sol) y cuánto baja el tiempo del cielo en la tormenta (capturas ON/OFF).
+  Si se nota, se apaga por defecto y se va a la alternativa: abaratar el shader o la textura de
+  las nubes a resolución completa.
+- Sombras: resultados de la 03.03 (FOOTPRINT vs OFF vs REAL SHADOWS OFF) aún sin llegar.

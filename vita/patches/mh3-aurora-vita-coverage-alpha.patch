@@ -1,0 +1,95 @@
+diff --git a/include/dolphin/gx/GXAurora.h b/include/dolphin/gx/GXAurora.h
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -147,6 +147,9 @@
+ 
+ void GXApplyBPReg(u8 reg, u32 value);
+ 
++/** Vita: alpha blended as coverage (ONE, INV_SRC_ALPHA) for GX_BM_BLEND draws (GXPixel.cpp). */
++void GXVitaSetCoverageAlpha(bool enabled);
++
+ #if __cplusplus
+ }
+ #endif
+diff --git a/lib/dolphin/gx/GXPixel.cpp b/lib/dolphin/gx/GXPixel.cpp
+--- a/lib/dolphin/gx/GXPixel.cpp
++++ b/lib/dolphin/gx/GXPixel.cpp
+@@ -221,6 +221,16 @@
+   __gx->bpSent = 1;
+ }
+ 
++// 03.04 Vita extension: while set, a GX_BM_BLEND draw that updates alpha accumulates coverage in
++// the target's alpha (alpha = src.a + dst.a * (1 - src.a)) instead of using the colour factors on
++// it, so an offscreen pass cleared to 0 holds premultiplied colour and coverage. Bit 9 of cmode1,
++// unused by the hardware.
++void GXVitaSetCoverageAlpha(bool enabled) {
++  SET_REG_FIELD(0, __gx->cmode1, 1, 9, enabled ? 1 : 0);
++  GX_WRITE_RAS_REG(__gx->cmode1);
++  __gx->bpSent = 1;
++}
++
+ void GXSetFieldMask(GXBool odd_mask, GXBool even_mask) {
+   u32 reg;
+ 
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -1222,6 +1222,9 @@
+     u8 alpha = bp_get(value, 8, 0);
+     bool enabled = bp_get(value, 1, 8) != 0;
+     g_gxState.dstAlpha = enabled ? alpha : UINT32_MAX;
++    // 03.04 GXVitaSetCoverageAlpha (bit 9): set_blend_state's coverage alpha.
++    if (bp_get(value, 1, 9) != 0)
++      g_gxState.dstAlpha = DstAlphaCoverage;
+     g_gxState.pixelFmt = decode_pixel_fmt(g_gxState.bpRegCache[0x43], value);
+     mark_pipeline_state_dirty();
+     break;
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -1887,7 +1887,10 @@
+ 
+   BlendComponent alpha;
+ 
+-  if (dstAlpha != UINT32_MAX) {
++  if (dstAlpha == DstAlphaCoverage) {
++    // 03.04 GXVitaSetCoverageAlpha: premultiplied "over" coverage in the target's alpha.
++    alpha = mode == GX_BM_BLEND ? BlendComponent{GL_FUNC_ADD, GL_ONE, GL_ONE_MINUS_SRC_ALPHA} : color;
++  } else if (dstAlpha != UINT32_MAX) {
+     alpha = {GL_FUNC_ADD, GL_CONSTANT_ALPHA, GL_ZERO};
+   } else if (mode == GX_BM_BLEND) {
+     alpha = {GL_FUNC_ADD, to_blend_factor(srcFac, false, true), to_blend_factor(dstFac, true, true)};
+diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -326,6 +326,9 @@
+   return ++epoch;
+ }
+ 
++// 03.04: GXState::dstAlpha while GXVitaSetCoverageAlpha is on (no constant alpha then).
++constexpr u32 DstAlphaCoverage = 0x100;
++
+ struct GXState {
+   struct CopyTextureRef {
+     gfx::TextureHandle handle;
+@@ -365,7 +368,7 @@
+   GXZTexOp zTextureOp = GX_ZT_DISABLE;
+   u8 zTextureFmt = 0;
+   u32 zTextureBias = 0;
+-  u32 dstAlpha; // u8; UINT32_MAX = disabled
++  u32 dstAlpha; // u8; UINT32_MAX = disabled; DstAlphaCoverage = GXVitaSetCoverageAlpha
+   AlphaCompare alphaCompare;
+   std::array<Vec4<float>, MaxTevRegs> colorRegs;
+   std::array<Vec4<float>, GX_MAX_KCOLOR> kcolors;
+diff --git a/lib/gx/pipeline.cpp b/lib/gx/pipeline.cpp
+--- a/lib/gx/pipeline.cpp
++++ b/lib/gx/pipeline.cpp
+@@ -264,7 +264,7 @@
+     state.boundTextureBindGroup = group;
+   }
+ 
+-  if (data.dstAlpha != UINT32_MAX) {
++  if (data.dstAlpha <= 255) {
+     gl::set_blend_color(0.f, 0.f, 0.f, static_cast<float>(data.dstAlpha) / 255.f);
+   }
+ 

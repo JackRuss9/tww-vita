@@ -241,6 +241,8 @@ extern "C" unsigned tww_vita_shadow_scissor_draws, tww_vita_shadow_scissor_full,
 extern "C" unsigned long long tww_vita_shadow_scissor_area_ppm;
 extern "C" unsigned tww_vita_vrkumo_frames, tww_vita_vrkumo_sprites[2], tww_vita_vrkumo_skipped;
 extern "C" unsigned long long tww_vita_vrkumo_area_milli[2];
+extern "C" int tww_vita_cloud_lowres;
+extern "C" unsigned tww_vita_cloud_lowres_frames, tww_vita_cloud_lowres_skipped;
 extern "C" void aurora_vita_render_target_stats(unsigned* targets, unsigned* evictions, unsigned* failures, unsigned* own_blocks);
 extern "C" void aurora_vita_texture_residency(unsigned* arena_used_kb, unsigned* arena_kb, unsigned* main_spill_kb, unsigned* phycont_spill_kb, unsigned* textures, unsigned* retired_kb);
 extern "C" void aurora_vita_log_copies(void (*sink)(const char*));
@@ -545,6 +547,9 @@ extern "C" void pc_frame_end()
                               tww_vita_sky_alpha_skip, tww_vita_vrkumo_frames, double(tww_vita_vrkumo_sprites[1]) / f,
                               double(tww_vita_vrkumo_area_milli[1]) / f / 1000.0, double(tww_vita_vrkumo_sprites[0]) / f,
                               double(tww_vita_vrkumo_area_milli[0]) / f / 1000.0, double(tww_vita_vrkumo_skipped) / f);
+                    probe_log(boot_log, "vita-cloud-lowres enabled=%d lowres_frames=%u fullres_frames=%u\n", tww_vita_cloud_lowres,
+                              tww_vita_cloud_lowres_frames, tww_vita_cloud_lowres_skipped);
+                    tww_vita_cloud_lowres_frames = tww_vita_cloud_lowres_skipped = 0;
                     tww_vita_vrkumo_frames = tww_vita_vrkumo_sprites[0] = tww_vita_vrkumo_sprites[1] = tww_vita_vrkumo_skipped = 0;
                     tww_vita_vrkumo_area_milli[0] = tww_vita_vrkumo_area_milli[1] = 0;
                 }
