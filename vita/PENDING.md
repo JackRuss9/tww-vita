@@ -356,10 +356,13 @@ ordenar, no para ms exactos):
   56-64 ms en la sala 2 de la cueva (el juego lo espera 20-27 ms). Siguiente: VPK de perfil de
   CPU por muestreo (worker, hilo de render, juego) y dibujo nativo.
 
-## 03.05 (pendiente de prueba)
+## 03.05 (log del 8 dic)
 
-- MAGMA BATCH en la sala 2 de la Cueva del Dragón (y salas con lava): ON/OFF, fps y worker GX
-  (`vita-thread-cpu`, `vita-worker`), `vita-magma`, que la lava se vea igual.
-- Después: el resto de `vita-gx-lists` en la cueva (listas de shape packets y VCD/VAT de J3D,
-  materiales) -> materiales nativos (3a').
-
+- MAGMA BATCH funciona (224 burbujas -> 1 dibujo por suelo, sin cambio visible) pero no cambia
+  los fps en la sala 2 de la cueva (13,4 -> 13,6). Dibujos de `opa` 515 -> 69, worker en `opa`
+  14,3 -> 9,5 ms, hilo de render 55 -> 42 ms por fotograma, CPU del worker 62 -> 54 ms. Pero
+  el worker sigue ocupado ~71 ms por fotograma: la fase `pre` (inicio de fotograma,
+  `begin_frame`) sube de 13 a 18 ms y hay esperas de staging a la GPU de 7-11 ms. Se queda ON.
+- Siguiente: desglosar qué espera el worker al empezar el fotograma (hilo de render, valla de
+  la GPU, buffers de staging, escenas parciales: 7-8 escenas por fotograma en la cueva) y, si es
+  la GPU o el número de fotogramas en vuelo, atacar eso antes de seguir quitando dibujos.
