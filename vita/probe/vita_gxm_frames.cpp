@@ -243,6 +243,8 @@ extern "C" unsigned tww_vita_vrkumo_frames, tww_vita_vrkumo_sprites[2], tww_vita
 extern "C" unsigned long long tww_vita_vrkumo_area_milli[2];
 extern "C" int tww_vita_cloud_lowres;
 extern "C" unsigned tww_vita_cloud_lowres_frames, tww_vita_cloud_lowres_skipped;
+extern "C" int tww_vita_magma_batch;
+extern "C" unsigned tww_vita_magma_frames, tww_vita_magma_batched, tww_vita_magma_single;
 extern "C" void aurora_vita_render_target_stats(unsigned* targets, unsigned* evictions, unsigned* failures, unsigned* own_blocks);
 extern "C" void aurora_vita_texture_residency(unsigned* arena_used_kb, unsigned* arena_kb, unsigned* main_spill_kb, unsigned* phycont_spill_kb, unsigned* textures, unsigned* retired_kb);
 extern "C" void aurora_vita_log_copies(void (*sink)(const char*));
@@ -550,6 +552,12 @@ extern "C" void pc_frame_end()
                     probe_log(boot_log, "vita-cloud-lowres enabled=%d lowres_frames=%u fullres_frames=%u\n", tww_vita_cloud_lowres,
                               tww_vita_cloud_lowres_frames, tww_vita_cloud_lowres_skipped);
                     tww_vita_cloud_lowres_frames = tww_vita_cloud_lowres_skipped = 0;
+                    if (tww_vita_magma_frames) {
+                        probe_log(boot_log, "vita-magma enabled=%d frames=%u batched_per_frame=%.1f single_per_frame=%.1f\n", tww_vita_magma_batch,
+                                  tww_vita_magma_frames, double(tww_vita_magma_batched) / tww_vita_magma_frames,
+                                  double(tww_vita_magma_single) / tww_vita_magma_frames);
+                        tww_vita_magma_frames = tww_vita_magma_batched = tww_vita_magma_single = 0;
+                    }
                     tww_vita_vrkumo_frames = tww_vita_vrkumo_sprites[0] = tww_vita_vrkumo_sprites[1] = tww_vita_vrkumo_skipped = 0;
                     tww_vita_vrkumo_area_milli[0] = tww_vita_vrkumo_area_milli[1] = 0;
                 }

@@ -1,0 +1,193 @@
+diff --git a/game/include/d/d_magma.h b/game/include/d/d_magma.h
+--- a/game/include/d/d_magma.h
++++ b/game/include/d/d_magma.h
+@@ -15,6 +15,11 @@
+ 
+     void draw();
+     BOOL rangeCheck(cXyz&, f32*);
++#ifdef __vita__
++    // 03.05 MAGMA BATCH (d_magma.cpp): the matrices of one bubble, to draw them all at once.
++    MtxP getPosMtx() { return mPosMtx; }
++    MtxP getTexProjMtx() { return mTexProjMtx; }
++#endif
+ 
+ protected:
+     /* 0x04 */ cXyz mPos;
+diff --git a/game/src/d/d_magma.cpp b/game/src/d/d_magma.cpp
+--- a/game/src/d/d_magma.cpp
++++ b/game/src/d/d_magma.cpp
+@@ -24,6 +24,150 @@
+ #include "assets/l_YballDL.h"
+ #include "assets/l_YballMatDL.h"
+ 
++#ifdef __vita__
++// 03.05 MAGMA BATCH: the lava bubbles of the Dragon Roost Cavern (up to ~220 a frame) were one
++// GX draw each: their own position and texture matrices around the same 0x60-byte list. The
++// worker processed each as a separate draw (state, pipeline, uniforms), and the cavern's lava
++// rooms were the slowest place measured (worker GX ~60 ms a frame in the 03.04 log).
++// Each bubble's position matrix is the view times its texture (world) matrix (update()), so
++// its vertices can be put in world space on the CPU: then the position matrix is the view
++// matrix and the texture matrix the identity, the same for every bubble, and the floor's
++// bubbles become one draw with 16-bit indices into the world-space vertices. Exact: the same
++// positions and texture coordinates. A floor whose matrices don't match that (checked each
++// frame) is drawn as before.
++extern "C" int tww_vita_magma_batch;
++int tww_vita_magma_batch = 1; // vita_menu.cpp MAGMA BATCH
++extern "C" unsigned tww_vita_magma_frames, tww_vita_magma_batched, tww_vita_magma_single;
++unsigned tww_vita_magma_frames, tww_vita_magma_batched, tww_vita_magma_single;
++static const u32 kVitaMagmaBallVerts = 0x21; // l_YballPos
++static const u32 kVitaMagmaSlotVerts = 12288;
++static const u32 kVitaMagmaSlots = 4; // the GX worker reads the array after the game thread moves on
++static Vec s_vitaMagmaVerts[kVitaMagmaSlots][kVitaMagmaSlotVerts] ATTRIBUTE_ALIGN(32);
++static u32 s_vitaMagmaSlot, s_vitaMagmaUsed;
++struct VitaMagmaList { u32 balls; u32 bytes; u8* data; };
++static VitaMagmaList s_vitaMagmaLists[8];
++
++// The bubble list with 16-bit indices, repeated for `balls` bubbles (bubble i's indices offset by
++// i * 0x21). Built once per count; NULL if the list isn't the expected 8-bit indexed primitives.
++static const VitaMagmaList* vita_magma_list(u32 balls) {
++    VitaMagmaList* free = NULL;
++    for (int i = 0; i < 8; i++) {
++        if (s_vitaMagmaLists[i].balls == balls)
++            return s_vitaMagmaLists[i].data != NULL ? &s_vitaMagmaLists[i] : NULL;
++        if (free == NULL && s_vitaMagmaLists[i].balls == 0)
++            free = &s_vitaMagmaLists[i];
++    }
++    if (free == NULL)
++        return NULL;
++    free->balls = balls;
++    const u8* src = l_YballDL;
++    const u32 srcBytes = 0x60;
++    u32 perBall = 0;
++    for (u32 p = 0; p < srcBytes;) {
++        const u8 op = src[p];
++        if (op == 0) { p++; continue; }
++        const u8 prim = op & 0xF8;
++        if (prim != GX_QUADS && prim != GX_TRIANGLES && prim != GX_TRIANGLESTRIP && prim != GX_TRIANGLEFAN)
++            return NULL;
++        if (p + 3 > srcBytes)
++            return NULL;
++        const u32 n = (src[p + 1] << 8) | src[p + 2];
++        if (p + 3 + n > srcBytes)
++            return NULL;
++        for (u32 k = 0; k < n; k++)
++            if (src[p + 3 + k] >= kVitaMagmaBallVerts)
++                return NULL;
++        perBall += 3 + 2 * n;
++        p += 3 + n;
++    }
++    const u32 bytes = (perBall * balls + 31) & ~31u;
++    u8* dst = (u8*)JKRAlloc(bytes, 32);
++    if (dst == NULL)
++        return NULL;
++    u32 o = 0;
++    for (u32 b = 0; b < balls; b++) {
++        for (u32 p = 0; p < srcBytes;) {
++            const u8 op = src[p];
++            if (op == 0) { p++; continue; }
++            const u32 n = (src[p + 1] << 8) | src[p + 2];
++            dst[o++] = op;
++            dst[o++] = src[p + 1];
++            dst[o++] = src[p + 2];
++            for (u32 k = 0; k < n; k++) {
++                const u32 idx = b * kVitaMagmaBallVerts + src[p + 3 + k];
++                dst[o++] = (u8)(idx >> 8);
++                dst[o++] = (u8)idx;
++            }
++            p += 3 + n;
++        }
++    }
++    while (o < bytes)
++        dst[o++] = 0; // GX_NOP
++    DCStoreRange(dst, bytes);
++    free->bytes = bytes;
++    free->data = dst;
++    return free;
++}
++
++static bool vita_magma_matches(MtxP posMtx, MtxP texMtx, MtxP view) {
++    Mtx m;
++    mDoMtx_concat(view, texMtx, m);
++    for (int r = 0; r < 3; r++)
++        for (int c = 0; c < 4; c++) {
++            const f32 d = m[r][c] - posMtx[r][c];
++            const f32 tol = c == 3 ? 0.05f : 0.0005f;
++            if (d > tol || d < -tol)
++                return false;
++        }
++    return true;
++}
++
++// All of a floor's bubbles in one draw; false (nothing drawn) to draw them one by one.
++static bool vita_magma_draw_balls(dMagma_ball_c** balls, int num) {
++    if (!tww_vita_magma_batch || num <= 1)
++        return false;
++    if ((u32)num * kVitaMagmaBallVerts > kVitaMagmaSlotVerts - s_vitaMagmaUsed)
++        return false;
++    MtxP view = j3dSys.getViewMtx();
++    for (int i = 0; i < num; i++)
++        if (!vita_magma_matches(balls[i]->getPosMtx(), balls[i]->getTexProjMtx(), view))
++            return false;
++    const VitaMagmaList* list = vita_magma_list((u32)num);
++    if (list == NULL)
++        return false;
++    Vec* out = &s_vitaMagmaVerts[s_vitaMagmaSlot][s_vitaMagmaUsed];
++    for (int i = 0; i < num; i++) {
++        MtxP m = balls[i]->getTexProjMtx();
++        for (u32 k = 0; k < kVitaMagmaBallVerts; k++, out++) {
++            const Vec& v = l_YballPos[k];
++            out->x = m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z + m[0][3];
++            out->y = m[1][0] * v.x + m[1][1] * v.y + m[1][2] * v.z + m[1][3];
++            out->z = m[2][0] * v.x + m[2][1] * v.y + m[2][2] * v.z + m[2][3];
++        }
++    }
++    Vec* base = &s_vitaMagmaVerts[s_vitaMagmaSlot][s_vitaMagmaUsed];
++    const u32 count = (u32)num * kVitaMagmaBallVerts;
++    s_vitaMagmaUsed += count;
++
++    // As dMagma_ball_c::draw, with the identity as the texture matrix and the view as the
++    // position matrix.
++    GXLoadTexMtxImm(cMtx_getIdentity(), GX_TEXMTX2, GX_MTX3x4);
++    GXSetTexCoordGen2(GX_TEXCOORD0, GX_TG_MTX3x4, GX_TG_POS, GX_TEXMTX2, GX_FALSE, GX_PTTEXMTX0);
++    GXSetTexCoordScaleManually(GX_TEXCOORD0, GX_TRUE, GXGetTexObjWidth(dMagma_packet_c::getKuroTexObj()), GXGetTexObjHeight(dMagma_packet_c::getKuroTexObj()));
++    GXSetTexCoordBias(GX_TEXCOORD0, GX_FALSE, GX_FALSE);
++    GXSetTexCoordGen2(GX_TEXCOORD1, GX_TG_MTX3x4, GX_TG_POS, GX_TEXMTX2, GX_FALSE, GX_PTTEXMTX1);
++    GXSetTexCoordScaleManually(GX_TEXCOORD1, GX_TRUE, GXGetTexObjWidth(dMagma_packet_c::getColTexObj()), GXGetTexObjHeight(dMagma_packet_c::getColTexObj()));
++    GXSetTexCoordBias(GX_TEXCOORD1, GX_FALSE, GX_FALSE);
++    GXLoadPosMtxImm(view, GX_PNMTX0);
++    GXSETARRAY(GX_VA_POS, base, count * sizeof(Vec), sizeof(Vec), true);
++    GXSetVtxDesc(GX_VA_POS, GX_INDEX16);
++    GXCallDisplayList(list->data, list->bytes);
++    GXSetVtxDesc(GX_VA_POS, GX_INDEX8);
++    tww_vita_magma_batched += num;
++    return true;
++}
++#endif
++
+ /* 800755A4-800756B8       .text draw__13dMagma_ball_cFv */
+ void dMagma_ball_c::draw() {
+     GXLoadTexMtxImm(mTexProjMtx, GX_TEXMTX2, GX_MTX3x4);
+@@ -141,6 +285,11 @@
+     GXCallDisplayList(l_YballMatDL, 0x40);
+     GXLoadTexMtxImm(mPostMtx0, (u32)GX_PTTEXMTX1, GX_MTX3x4);
+ 
++#ifdef __vita__
++    if (vita_magma_draw_balls(mpBalls, mBallNum))
++        return;
++    tww_vita_magma_single += mBallNum;
++#endif
+     dMagma_ball_c** ball = mpBalls;
+     for (int i = 0; i < mBallNum; ball++, i++)
+         (*ball)->draw();
+@@ -285,6 +434,11 @@
+ 
+ /* 800763CC-800764EC       .text draw__15dMagma_packet_cFv */
+ void dMagma_packet_c::draw() {
++#ifdef __vita__
++    s_vitaMagmaSlot = (s_vitaMagmaSlot + 1) % kVitaMagmaSlots;
++    s_vitaMagmaUsed = 0;
++    tww_vita_magma_frames++;
++#endif
+     j3dSys.reinitGX();
+ #if VERSION >= VERSION_USA
+     GXSetNumIndStages(0);

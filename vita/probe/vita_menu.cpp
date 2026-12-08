@@ -83,6 +83,7 @@ extern "C" int tww_vita_real_shadows; // d_drawlist.cpp (switchwaker-vita-real-s
 extern "C" int tww_vita_shadow_scissor; // 03.02 d_drawlist.cpp
 extern "C" int tww_vita_sky_alpha_skip; // 03.02 d_kankyo_rain.cpp
 extern "C" int tww_vita_cloud_lowres; // 03.04 d_kankyo_rain.cpp LOW-RES CLOUDS
+extern "C" int tww_vita_magma_batch; // 03.05 d_magma.cpp MAGMA BATCH
 extern "C" int tww_vita_shadow_offscreen; // d_drawlist.cpp (switchwaker-vita-shadow-offscreen.patch)
 extern "C" int tww_vita_shadow_half_rate; // d_drawlist.cpp (switchwaker-vita-shadow-half-rate.patch)
 extern "C" int tww_vita_demo_realtime; // d_demo.cpp (switchwaker-vita-demo-realtime.patch)
@@ -294,6 +295,7 @@ const Item kItems[] = {
     {"shadow_scissor2", "SHADOW SCISSOR", &tww_vita_shadow_scissor, kScissorModes, 3, SCISSOR, 2},
     {"sky_alpha_skip", "SKY CLOUDS ALPHA SKIP", &tww_vita_sky_alpha_skip, kOnOff, 2, ON_OFF, 1},
     {"cloud_lowres", "LOW-RES CLOUDS", &tww_vita_cloud_lowres, kOnOff, 2, ON_OFF, 1},
+    {"magma_batch", "LAVA BUBBLES IN ONE DRAW", &tww_vita_magma_batch, kOnOff, 2, ON_OFF, 1},
 };
 constexpr int kCount = int(sizeof kItems / sizeof kItems[0]);
 
@@ -757,7 +759,7 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_gpucap_enabled = g_gpuHwProfile;
     aurora_vita_param_buffer_mb = g_paramBuffer;
     pc::writef(2, "vita-settings-0299 gpu_hw_profile=%d param_buffer_mb=%d\n", g_gpuHwProfile, g_paramBuffer);
-    pc::writef(2, "vita-settings-0304 shadow_scissor=%d sky_alpha_skip=%d cloud_lowres=%d tex_swap_join=%d\n", tww_vita_shadow_scissor, tww_vita_sky_alpha_skip, tww_vita_cloud_lowres, g_texSwapJoin);
+    pc::writef(2, "vita-settings-0305 shadow_scissor=%d sky_alpha_skip=%d cloud_lowres=%d magma_batch=%d tex_swap_join=%d\n", tww_vita_shadow_scissor, tww_vita_sky_alpha_skip, tww_vita_cloud_lowres, tww_vita_magma_batch, g_texSwapJoin);
     pc::writef(2, "vita-settings-0295 auto_mips=%d\n", g_autoMips);
     pc::writef(2, "vita-settings-0270 float_indirect=%d\n", g_floatIndirect);
     aurora_vita_set_fog(g_fog);

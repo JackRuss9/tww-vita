@@ -355,3 +355,11 @@ ordenar, no para ms exactos):
 - Ahora la CPU manda casi en todas partes: worker GX 33-34 ms por fotograma en el mar y
   56-64 ms en la sala 2 de la cueva (el juego lo espera 20-27 ms). Siguiente: VPK de perfil de
   CPU por muestreo (worker, hilo de render, juego) y dibujo nativo.
+
+## 03.05 (pendiente de prueba)
+
+- MAGMA BATCH en la sala 2 de la Cueva del Dragón (y salas con lava): ON/OFF, fps y worker GX
+  (`vita-thread-cpu`, `vita-worker`), `vita-magma`, que la lava se vea igual.
+- Después: el resto de `vita-gx-lists` en la cueva (listas de shape packets y VCD/VAT de J3D,
+  materiales) -> materiales nativos (3a').
+
