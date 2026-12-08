@@ -1,0 +1,210 @@
+diff --git a/game/src/d/d_drawlist.cpp b/game/src/d/d_drawlist.cpp
+--- a/game/src/d/d_drawlist.cpp
++++ b/game/src/d/d_drawlist.cpp
+@@ -1211,22 +1211,25 @@
+ // triangles, often a room's floor. Their pass is limited to the volume's screen rectangle:
+ // same image, far fewer pixels. Counters for the probe log.
+ extern "C" int tww_vita_shadow_scissor;
+-int tww_vita_shadow_scissor = 1;
++int tww_vita_shadow_scissor = 2; // 03.03: 2 footprint, 1 receivers only (03.02), 0 off
+ extern "C" unsigned tww_vita_shadow_scissor_draws, tww_vita_shadow_scissor_full, tww_vita_shadow_scissor_skipped;
++static Vec s_vitaFootprint[1024];
+ extern "C" unsigned long long tww_vita_shadow_scissor_area_ppm;
+ unsigned tww_vita_shadow_scissor_draws, tww_vita_shadow_scissor_full, tww_vita_shadow_scissor_skipped;
+ unsigned long long tww_vita_shadow_scissor_area_ppm;
+ 
+ // Screen rectangle of the shadow volume (mv: volume model-view), clipped to the current
+ // scissor. 0: no rectangle (a corner behind the eye), 1: rectangle, 2: empty (off screen).
+-static int vita_shadow_rect(const Mtx mv, u32* left, u32* top, u32* width, u32* height) {
++// Screen rectangle of points given in the space mv maps to eye space, clipped to the current
++// scissor. 0: no rectangle (a point behind the eye), 1: rectangle, 2: empty (off screen).
++static int vita_points_rect(const Mtx mv, const Vec* pts, int count, u32* left, u32* top, u32* width, u32* height) {
+     f32 proj[7], vp[6];
+     GXGetProjectionv(proj);
+     GXGetViewportv(vp);
+     f32 minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
+-    for (int i = 0; i < 8; i++) {
++    for (int i = 0; i < count; i++) {
+         Vec eye;
+-        MTXMultVec(mv, &l_shadowVolPos[i], &eye);
++        MTXMultVec(mv, &pts[i], &eye);
+         f32 nx, ny;
+         if (proj[0] == 0.0f) {
+             const f32 w = -eye.z;
+@@ -1245,6 +1248,8 @@
+         if (sy < minY) minY = sy;
+         if (sy > maxY) maxY = sy;
+     }
++    if (count == 0)
++        return 2;
+     u32 sl, st, sw, sh;
+     GXGetScissor(&sl, &st, &sw, &sh);
+     f32 l = minX - 2.0f, t = minY - 2.0f, r = maxX + 2.0f, b = maxY + 2.0f;
+@@ -1258,10 +1263,71 @@
+     *top = (u32)t;
+     *width = (u32)(r - (f32)*left) + 1;
+     *height = (u32)(b - (f32)*top) + 1;
++    if (*left + *width > sl + sw) *width = sl + sw - *left;
++    if (*top + *height > st + sh) *height = st + sh - *top;
+     if (sw && sh)
+         tww_vita_shadow_scissor_area_ppm += (unsigned long long)(1000000.0f * ((f32)*width * (f32)*height) / ((f32)sw * (f32)sh));
+     return 1;
+ }
++
++// 03.03 SHADOW SCISSOR = FOOTPRINT: the part of the receivers inside the volume (each receiver
++// triangle clipped to the volume box in its own space), as points in volume space. The volume
++// passes only matter there: outside it nothing receives the shadow.
++static int vita_shadow_footprint(const Mtx volumeToEye, const dDlst_shadowTri_c* tris, int count, Vec* out, int capacity) {
++    Mtx eyeToVolume, worldToVolume;
++    if (!MTXInverse(volumeToEye, eyeToVolume))
++        return -1;
++    MTXConcat(eyeToVolume, j3dSys.getViewMtx(), worldToVolume);
++    Vec lo = l_shadowVolPos[0], hi = l_shadowVolPos[0];
++    for (int i = 1; i < 8; i++) {
++        const Vec& v = l_shadowVolPos[i];
++        if (v.x < lo.x) lo.x = v.x;
++        if (v.y < lo.y) lo.y = v.y;
++        if (v.z < lo.z) lo.z = v.z;
++        if (v.x > hi.x) hi.x = v.x;
++        if (v.y > hi.y) hi.y = v.y;
++        if (v.z > hi.z) hi.z = v.z;
++    }
++    int used = 0;
++    for (int t = 0; t < count; t++) {
++        Vec poly[16], next[16];
++        int n = 3;
++        for (int k = 0; k < 3; k++)
++            MTXMultVec(worldToVolume, &tris[t].mPos[k], &poly[k]);
++        for (int plane = 0; plane < 6 && n; plane++) {
++            const int axis = plane >> 1;
++            const bool upper = plane & 1;
++            const f32 bound = axis == 0 ? (upper ? hi.x : lo.x) : axis == 1 ? (upper ? hi.y : lo.y) : (upper ? hi.z : lo.z);
++            int m = 0;
++            for (int k = 0; k < n; k++) {
++                const Vec& a = poly[k];
++                const Vec& b = poly[(k + 1) % n];
++                const f32 av = axis == 0 ? a.x : axis == 1 ? a.y : a.z;
++                const f32 bv = axis == 0 ? b.x : axis == 1 ? b.y : b.z;
++                const f32 da = upper ? bound - av : av - bound;
++                const f32 db = upper ? bound - bv : bv - bound;
++                if (da >= 0.0f && m < 16)
++                    next[m++] = a;
++                if ((da >= 0.0f) != (db >= 0.0f) && m < 16) {
++                    const f32 f = da / (da - db);
++                    next[m].x = a.x + f * (b.x - a.x);
++                    next[m].y = a.y + f * (b.y - a.y);
++                    next[m].z = a.z + f * (b.z - a.z);
++                    m++;
++                }
++            }
++            n = m;
++            for (int k = 0; k < n; k++)
++                poly[k] = next[k];
++        }
++        for (int k = 0; k < n; k++) {
++            if (used >= capacity)
++                return -1;
++            out[used++] = poly[k];
++        }
++    }
++    return used;
++}
+ #endif
+ 
+ /* 8008398C-80083B8C       .text draw__18dDlst_shadowReal_cFv */
+@@ -1289,11 +1355,38 @@
+     mDoMtx_concat(j3dSys.getViewMtx(), mDoMtx_stack_c::get(), mtx);
+     GXLoadPosMtxImm(mtx, GX_PNMTX1);
+     GXSetCurrentMtx(GX_PNMTX1);
++#ifdef __vita__
++    // 03.03: 1 = receivers in the volume's rectangle (03.02); 2 = volume marking passes and
++    // receivers in the footprint's rectangle (the clear pass keeps the volume's rectangle, so
++    // the destination alpha ends as before everywhere).
++    u32 vitaSl = 0, vitaSt = 0, vitaSw = 0, vitaSh = 0, vitaL = 0, vitaT = 0, vitaW = 0, vitaH = 0;
++    int vitaRect = 0;
++    if (tww_vita_shadow_scissor == 2) {
++        const int points = vita_shadow_footprint(mtx, mShadowRealPoly.getTri(), mShadowRealPoly.mCount, s_vitaFootprint, 1024);
++        vitaRect = points < 0 ? 0 : vita_points_rect(mtx, s_vitaFootprint, points, &vitaL, &vitaT, &vitaW, &vitaH);
++    } else if (tww_vita_shadow_scissor == 1) {
++        vitaRect = vita_points_rect(mtx, l_shadowVolPos, 8, &vitaL, &vitaT, &vitaW, &vitaH);
++    }
++    if (vitaRect == 1) {
++        GXGetScissor(&vitaSl, &vitaSt, &vitaSw, &vitaSh);
++        if (tww_vita_shadow_scissor == 2)
++            GXSetScissor(vitaL, vitaT, vitaW, vitaH);
++        tww_vita_shadow_scissor_draws++;
++    } else if (vitaRect == 2) {
++        tww_vita_shadow_scissor_skipped++;
++    } else {
++        tww_vita_shadow_scissor_full++;
++    }
++    if (vitaRect != 2 || tww_vita_shadow_scissor != 2) {
++#endif
+     GXCallDisplayList(l_shadowVolDL, 0x40);
+     GXCallDisplayList(l_frontZMat, 0x20);
+     GXCallDisplayList(l_shadowVolDL, 0x40);
+     GXCallDisplayList(l_frontNoZSubMat, 0x20);
+     GXCallDisplayList(l_shadowVolDL, 0x40);
++#ifdef __vita__
++    }
++#endif
+     GXCallDisplayList(l_shadowProjMat, 0x40);
+ 
+     GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
+@@ -1304,22 +1397,14 @@
+     GXSetCurrentMtx(GX_PNMTX0);
+     GXLoadTexMtxImm(mReceiverProjMtx, GX_TEXMTX0, GX_MTX3x4);
+ #ifdef __vita__
+-    {
+-        u32 sl, st, sw, sh, l, t, w, h;
+-        const int rect = tww_vita_shadow_scissor ? vita_shadow_rect(mtx, &l, &t, &w, &h) : 0;
+-        if (rect == 1) {
+-            GXGetScissor(&sl, &st, &sw, &sh);
+-            GXSetScissor(l, t, w, h);
+-            mShadowRealPoly.draw();
+-            GXSetScissor(sl, st, sw, sh);
+-            tww_vita_shadow_scissor_draws++;
+-        } else if (rect == 2) {
+-            tww_vita_shadow_scissor_skipped++;
+-        } else {
+-            mShadowRealPoly.draw();
+-            tww_vita_shadow_scissor_full++;
+-        }
++    if (vitaRect == 1) {
++        GXSetScissor(vitaL, vitaT, vitaW, vitaH);
++        mShadowRealPoly.draw();
++        GXSetScissor(vitaSl, vitaSt, vitaSw, vitaSh);
++    } else if (vitaRect == 0) {
++        mShadowRealPoly.draw();
+     }
++    // The clear pass below runs with the scissor restored: it resets the volume as before.
+ #else
+     mShadowRealPoly.draw();
+ #endif
+diff --git a/game/src/d/d_kankyo_rain.cpp b/game/src/d/d_kankyo_rain.cpp
+--- a/game/src/d/d_kankyo_rain.cpp
++++ b/game/src/d/d_kankyo_rain.cpp
+@@ -5589,8 +5589,14 @@
+ unsigned long long tww_vita_vrkumo_area_milli[2];
+ static void vita_vrkumo_count(int pass, cXyz* pos) {
+     cXyz p[4];
+-    for (int i = 0; i < 4; i++)
++    tww_vita_vrkumo_sprites[pass]++;
++    for (int i = 0; i < 4; i++) {
+         mDoLib_project(&pos[i], &p[i]);
++        // 03.03: a corner near or behind the eye projects far away; those sprites are counted
++        // but left out of the area (03.02 summed absurd areas).
++        if (!(p[i].x > -4000.0f && p[i].x < 4640.0f && p[i].y > -4000.0f && p[i].y < 4480.0f))
++            return;
++    }
+     f32 area = 0.0f;
+     for (int i = 0; i < 4; i++) {
+         const cXyz& a = p[i];
+@@ -5600,7 +5606,6 @@
+     if (area < 0.0f)
+         area = -area;
+     area *= 0.5f;
+-    tww_vita_vrkumo_sprites[pass]++;
+     tww_vita_vrkumo_area_milli[pass] += (unsigned long long)(1000.0f * area / (640.0f * 480.0f));
+ }
+ #endif

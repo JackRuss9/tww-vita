@@ -193,7 +193,7 @@ struct AutoRes {
     uint64_t blockedUntil = 0;
 } g_auto;
 
-enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS, WINDFALL_GXM, WEATHER, HOUR, FLOAT_IND, SPEED, PLACE, PROFILE, MEGABYTES };
+enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS, WINDFALL_GXM, WEATHER, HOUR, FLOAT_IND, SPEED, PLACE, PROFILE, MEGABYTES, SCISSOR };
 struct Item {
     const char* key;
     const char* label;
@@ -214,6 +214,7 @@ const int kOnOff[] = {1, 0};
 const int kFloatInd[] = {2, 1, 0};
 const int kProfileSets[] = {0, 1, 2}; // 02.97 GPU PROFILE AUTO: OFF, ALL, CLOUDS
 const int kParamBuffers[] = {16, 24, 32}; // 02.98 GXM parameter buffer (MB)
+const int kScissorModes[] = {2, 1, 0}; // 03.03 SHADOW SCISSOR: FOOTPRINT, RECEIVERS, OFF
 const int kShadowModes[] = {1, 2, 0};
 const int kGxThread[] = {0, 1, 2};
 const int kNativeGxm[] = {0, 1, 2, 3};
@@ -289,7 +290,7 @@ const Item kItems[] = {
     {"extra_staging", "EXTRA DRAW BUFFER", &g_extraStaging, kOnOff, 2, ON_OFF, 0},
     {"early_staging", "EARLY DRAW BUFFER RETURN", &g_earlyStaging, kOnOff, 2, ON_OFF, 0},
     {"real_shadows", "REAL SHADOWS", &tww_vita_real_shadows, kShadowModes, 3, SHADOWS, 1, -1, 0},
-    {"shadow_scissor", "SHADOW SCISSOR", &tww_vita_shadow_scissor, kOnOff, 2, ON_OFF, 1},
+    {"shadow_scissor2", "SHADOW SCISSOR", &tww_vita_shadow_scissor, kScissorModes, 3, SCISSOR, 2},
     {"sky_alpha_skip", "SKY CLOUDS ALPHA SKIP", &tww_vita_sky_alpha_skip, kOnOff, 2, ON_OFF, 1},
 };
 constexpr int kCount = int(sizeof kItems / sizeof kItems[0]);
@@ -629,6 +630,8 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
         }
         else if (it.shown == FLOAT_IND)
             std::snprintf(v, sizeof v, "%s", *it.value == 2 ? "ALL" : *it.value ? "ONE STAGE" : "OFF");
+        else if (it.shown == SCISSOR)
+            std::snprintf(v, sizeof v, "%s", *it.value == 2 ? "FOOTPRINT" : *it.value ? "RECEIVERS" : "OFF");
         else if (it.shown == MEGABYTES)
             std::snprintf(v, sizeof v, "%d MB", *it.value);
         else if (it.shown == PROFILE)
