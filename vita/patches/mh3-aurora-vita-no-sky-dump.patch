@@ -1,0 +1,37 @@
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -2723,17 +2723,24 @@
+                                           fragmentMain);
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+   // 02.90: the sky's programs (phase 1) go to the log whole, to design fixed sky shaders.
+-  if (fifo::g_vitaDirtyPhase == 1) {
+-    static int skyDumped = 0;
+-    if (skyDumped < 16) {
+-      ++skyDumped;
+-      // 02.91: to a file; the log cut the sources before main().
+-      if (FILE* f = std::fopen("ux0:data/tww/vita-sky-shaders.txt", skyDumped == 1 ? "w" : "a")) {
+-        std::fprintf(f, "===== sky shader %d hash=%llx =====\n--- vertex ---\n%s\n--- fragment ---\n%s\n", skyDumped,
+-                     static_cast<unsigned long long>(hash), vertexSource.c_str(), fragmentSource.c_str());
++  // 03.07: the sky dump is off (the sources are known; vita-sky-shaders.txt is no longer written).
++  // Instead, only the programs named here (the costly ones of the Gohma capture: the boss, two
++  // full-screen 2D passes and the lava particles) go to ux0:data/tww/vita-shader-dump.txt, once.
++  {
++    static const uint32_t kVitaDumpHashes[] = {0xa03dd6c4u, 0xb792bfd5u, 0xdde45cc9u, 0x3cc7ce30u, 0x8a6f3a79u};
++    static uint32_t dumped = 0;
++    const uint32_t h32 = static_cast<uint32_t>(hash);
++    for (size_t i = 0; i < sizeof kVitaDumpHashes / sizeof kVitaDumpHashes[0]; ++i) {
++      if (h32 != kVitaDumpHashes[i] || (dumped & (1u << i)))
++        continue;
++      dumped |= 1u << i;
++      if (FILE* f = std::fopen("ux0:data/tww/vita-shader-dump.txt", "a")) {
++        std::fprintf(f, "===== shader hash=%llx phase=%d =====\n--- vertex ---\n%s\n--- fragment ---\n%s\n",
++                     static_cast<unsigned long long>(hash), int(fifo::g_vitaDirtyPhase), vertexSource.c_str(),
++                     fragmentSource.c_str());
+         std::fclose(f);
+       }
+-      Log.warn("vita-sky-source {} hash={:x} written to ux0:data/tww/vita-sky-shaders.txt", skyDumped, hash);
++      Log.warn("vita-shader-dump hash={:x} written to ux0:data/tww/vita-shader-dump.txt", hash);
+     }
+   }
+   // 02.73: the first float-indirect programs (fire of the Ganondorf story) go to the log whole,

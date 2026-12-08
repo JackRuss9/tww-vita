@@ -393,4 +393,7 @@ ordenar, no para ms exactos):
 - Paquetes caros del hilo del juego por orden (03.06): estrellas 5,5 ms, mar `daSea_packet_c`
   6,9 ms (mar abierto), hierba `dGrass_packet_c` 2,7-8,4 ms, polvo `dKankyo_housi_Packet`
   3,1 ms, olas 1-1,5 ms, nubes 0,6-1,9 ms; actores (`J3DMatPacket`) 3-11 ms.
+- Jefes (log 03.06): Gohma 13 fps por GPU (jefe ~10 ms, 2D a pantalla completa ~15 ms,
+  partículas de lava); con `vita-shader-dump.txt` (03.07) ver qué son las dos pasadas 2D y
+  abaratarlas. Kalle Demos 21,5 (worker), Gohdan 22,5 (GPU + worker).
 
