@@ -85,6 +85,7 @@ extern "C" int tww_vita_sky_alpha_skip; // 03.02 d_kankyo_rain.cpp
 extern "C" int tww_vita_cloud_lowres; // 03.04 d_kankyo_rain.cpp LOW-RES CLOUDS
 extern "C" int tww_vita_magma_batch; // 03.05 d_magma.cpp MAGMA BATCH
 extern "C" int tww_vita_star_batch; // 03.07 d_kankyo_rain.cpp STAR BATCH
+extern "C" int tww_vita_j2d_flat; // 03.11 J2DPicture.cpp 2D FLAT MATRIX
 extern "C" int tww_vita_shadow_offscreen; // d_drawlist.cpp (switchwaker-vita-shadow-offscreen.patch)
 extern "C" int tww_vita_shadow_half_rate; // d_drawlist.cpp (switchwaker-vita-shadow-half-rate.patch)
 extern "C" int tww_vita_demo_realtime; // d_demo.cpp (switchwaker-vita-demo-realtime.patch)
@@ -300,6 +301,7 @@ const Item kItems[] = {
     {"cloud_lowres", "LOW-RES CLOUDS", &tww_vita_cloud_lowres, kOnOff, 2, ON_OFF, 1},
     {"magma_batch", "LAVA BUBBLES IN ONE DRAW", &tww_vita_magma_batch, kOnOff, 2, ON_OFF, 1},
     {"star_batch", "STARS IN ONE DRAW", &tww_vita_star_batch, kOnOff, 2, ON_OFF, 1},
+    {"j2d_flat", "2D FLAT MATRIX", &tww_vita_j2d_flat, kOnOff, 2, ON_OFF, 1},
     {"study_tour", "STUDY TOUR (AUTO, ~20 MIN)", &g_studyTour, kOnOff, 2, ON_OFF, 0},
 };
 constexpr int kCount = int(sizeof kItems / sizeof kItems[0]);
@@ -765,7 +767,7 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_gpucap_enabled = g_gpuHwProfile;
     aurora_vita_param_buffer_mb = g_paramBuffer;
     pc::writef(2, "vita-settings-0299 gpu_hw_profile=%d param_buffer_mb=%d\n", g_gpuHwProfile, g_paramBuffer);
-    pc::writef(2, "vita-settings-0307 shadow_scissor=%d sky_alpha_skip=%d cloud_lowres=%d magma_batch=%d star_batch=%d tex_swap_join=%d\n", tww_vita_shadow_scissor, tww_vita_sky_alpha_skip, tww_vita_cloud_lowres, tww_vita_magma_batch, tww_vita_star_batch, g_texSwapJoin);
+    pc::writef(2, "vita-settings-0311 shadow_scissor=%d sky_alpha_skip=%d cloud_lowres=%d magma_batch=%d star_batch=%d j2d_flat=%d tex_swap_join=%d\n", tww_vita_shadow_scissor, tww_vita_sky_alpha_skip, tww_vita_cloud_lowres, tww_vita_magma_batch, tww_vita_star_batch, tww_vita_j2d_flat, g_texSwapJoin);
     // 03.06: the run-time address of one function, to find the load offset of caller addresses
     // (vita-gx-lists, wait-stack) in the ELF.
     pc::writef(2, "vita-code-addr tww_vita_study_tick=%p\n", reinterpret_cast<void*>(&tww_vita_study_tick));
@@ -988,7 +990,8 @@ const StudyStop kStudyStops[] = {
     {"windfall", "sea", 5, 11},
     {"dragon_roost_isle", "sea", 0, 13},
     {"forest_haven_isle", "sea", 0, 41},
-    {"tower_gods_sea", "sea", 0, 26},
+    // 03.11: no "tower_gods_sea" (sea 0 26): Link lands in the water there, and in the 03.10 tour
+    // no teleport worked afterwards.
     {"forsaken_fort_sea", "sea", 0, 1},
     {"forest_haven", "Omori", 0, 0},
     {"dragon_roost_cave", "M_NewD2", 0, 0},

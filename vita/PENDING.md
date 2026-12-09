@@ -416,3 +416,11 @@ ordenar, no para ms exactos):
   truco de inventario completo (pedido, para más tarde).
 - Dibujo nativo: empezar por (a) estado de material J3D precompilado.
 
+## 03.11 (pendiente de prueba)
+
+- 2D FLAT MATRIX: ON/OFF con el HUD en pantalla (fps, `vita-worker-phase` 2d, `vita-dirty 2d`),
+  y que el HUD se vea igual (posiciones, giros, escalas, menús).
+- Estudio 03.10: CPU PROFILE apenas cuesta (0-1,6 fps). Por fase del worker, en todos los
+  sitios: Link `opa_p` 8-10 ms, 2D 7-12 ms; actores `opa` 14-17 ms en islas; `pre` 12-18 ms
+  donde manda la GPU (mar de la Torre de los Dioses, Templo del Viento: resolución 75 % +4,5/+7,9).
+

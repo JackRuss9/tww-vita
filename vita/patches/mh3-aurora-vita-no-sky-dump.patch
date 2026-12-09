@@ -1,7 +1,7 @@
 diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
 --- a/lib/gx/shader.cpp
 +++ b/lib/gx/shader.cpp
-@@ -2723,17 +2723,24 @@
+@@ -2723,17 +2723,26 @@
                                            fragmentMain);
  #ifdef TWW_GXM_RUNTIME_SHADERS
    // 02.90: the sky's programs (phase 1) go to the log whole, to design fixed sky shaders.
@@ -16,7 +16,9 @@ diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
 +  // 03.07: the sky dump is off (the sources are known; vita-sky-shaders.txt is no longer written).
 +  // Instead, only the programs named here (the costly ones of the Gohma capture: the boss, two
 +  // full-screen 2D passes and the lava particles) go to ux0:data/tww/vita-shader-dump.txt, once.
-+  {
++  // 03.11: off as well (the Gohma programs are known: JPA particles); nothing is written.
++  constexpr bool kVitaDumpShaders = false;
++  if (kVitaDumpShaders) {
 +    static const uint32_t kVitaDumpHashes[] = {0xa03dd6c4u, 0xb792bfd5u, 0xdde45cc9u, 0x3cc7ce30u, 0x8a6f3a79u};
 +    static uint32_t dumped = 0;
 +    const uint32_t h32 = static_cast<uint32_t>(hash);

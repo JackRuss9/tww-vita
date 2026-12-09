@@ -1,0 +1,73 @@
+diff --git a/game/src/JSystem/J2DGraph/J2DPicture.cpp b/game/src/JSystem/J2DGraph/J2DPicture.cpp
+--- a/game/src/JSystem/J2DGraph/J2DPicture.cpp
++++ b/game/src/JSystem/J2DGraph/J2DPicture.cpp
+@@ -450,6 +450,28 @@
+     GXSetVtxDesc(GX_VA_TEX0, GX_NONE);
+ }
+ 
++#ifdef __vita__
++// 03.11 2D FLAT MATRIX: each picture of the HUD loaded its own position matrix before its quad,
++// and on the GX worker a matrix load ends the running draw: ~110 2D draws a frame, ~8 ms of the
++// worker in every scene of the 03.06/03.10 studies (vita-dirty 2d: the matrix the commonest
++// reason). The quad's 4 corners are now transformed on the CPU and drawn under the identity
++// matrix, the same for every picture, so neighbouring pictures can join (their colours and
++// textures already can). Same positions.
++extern "C" int tww_vita_j2d_flat;
++int tww_vita_j2d_flat = 1; // vita_menu.cpp 2D FLAT MATRIX
++extern "C" unsigned tww_vita_j2d_flat_quads;
++unsigned tww_vita_j2d_flat_quads;
++static void vita_j2d_xform(const Mtx m, f32 x, f32 y, f32* out) {
++    out[0] = m[0][0] * x + m[0][1] * y + m[0][3];
++    out[1] = m[1][0] * x + m[1][1] * y + m[1][3];
++    out[2] = m[2][0] * x + m[2][1] * y + m[2][3];
++}
++static void vita_j2d_load_identity() {
++    static Mtx s_identity = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
++    GXLoadPosMtxImm(s_identity, GX_PNMTX0);
++}
++#endif
++
+ /* 802D4874-802D4B3C       .text drawTexCoord__10J2DPictureFffffffffffffPA3_A4_f */
+ void J2DPicture::drawTexCoord(f32 x, f32 y, f32 width, f32 height, f32 s0, f32 t0, f32 s1, f32 t1, f32 s2, f32 t2, f32 s3, f32 t3, Mtx* mtx) {
+     for (u8 i = 0; i < mNumTexture; i++) {
+@@ -465,6 +487,40 @@
+     setTevMode();
+     Mtx stack_108;
+     MTXConcat(*mtx, mDrawMtx, stack_108);
++#ifdef __vita__
++    if (tww_vita_j2d_flat) {
++        f32 p[4][3];
++        vita_j2d_xform(stack_108, x, y, p[0]);
++        vita_j2d_xform(stack_108, x2, y, p[1]);
++        vita_j2d_xform(stack_108, x2, y2, p[2]);
++        vita_j2d_xform(stack_108, x, y2, p[3]);
++        vita_j2d_load_identity();
++        GXClearVtxDesc();
++        GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
++        GXSetVtxDesc(GX_VA_CLR0, GX_DIRECT);
++        GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
++        GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
++        GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
++        GXBegin(GX_QUADS, GX_VTXFMT0, 4);
++        GXPosition3f32(p[0][0], p[0][1], p[0][2]);
++        GXColor1u32(colors[0]);
++        GXTexCoord2f32(s0, t0);
++        GXPosition3f32(p[1][0], p[1][1], p[1][2]);
++        GXColor1u32(colors[1]);
++        GXTexCoord2f32(s1, t1);
++        GXPosition3f32(p[2][0], p[2][1], p[2][2]);
++        GXColor1u32(colors[3]);
++        GXTexCoord2f32(s3, t3);
++        GXPosition3f32(p[3][0], p[3][1], p[3][2]);
++        GXColor1u32(colors[2]);
++        GXTexCoord2f32(s2, t2);
++        GXEnd();
++        GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_U16, 0xf);
++        GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_S16, 0);
++        tww_vita_j2d_flat_quads++;
++        return;
++    }
++#endif
+     GXLoadPosMtxImm(stack_108, GX_PNMTX0);
+     GXClearVtxDesc();
+     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
