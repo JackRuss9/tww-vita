@@ -397,3 +397,9 @@ ordenar, no para ms exactos):
   partículas de lava); con `vita-shader-dump.txt` (03.07) ver qué son las dos pasadas 2D y
   abaratarlas. Kalle Demos 21,5 (worker), Gohdan 22,5 (GPU + worker).
 
+## 03.08 (pendiente de prueba)
+
+- Puppet Ganon por teletransporte: que ya no se cierre (buscar `vita-player-demo-btp-missing`).
+- Estrellas (03.07) aún sin probar.
+- Gohma: el coste GPU son partículas grandes (a03dd6c4, b792bfd5, 3cc7ce30), no efectos 2D.
+

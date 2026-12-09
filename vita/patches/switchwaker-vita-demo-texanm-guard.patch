@@ -1,0 +1,63 @@
+diff --git a/game/src/d/actor/d_a_player_main.cpp b/game/src/d/actor/d_a_player_main.cpp
+--- a/game/src/d/actor/d_a_player_main.cpp
++++ b/game/src/d/actor/d_a_player_main.cpp
+@@ -671,7 +671,19 @@
+ J3DAnmTexPattern* daPy_lk_c::loadTextureAnimeResource(u32 btpIdx, BOOL isDemo) {
+     J3DAnmTexPattern* btp;
+     if (isDemo) {
++#ifdef __vita__
++        // 03.08: a cutscene asking for a texture animation its archive doesn't have (seen when
++        // teleporting to Puppet Ganon) left the buffer unread and crashed in
++        // searchUpdateMaterialID; without it, the current animation is kept.
++        if (dComIfGp_getLkDemoAnmArchive() == NULL ||
++            JKRReadIdResource(m_tex_anm_heap.m_buffer, 0x1000, btpIdx, dComIfGp_getLkDemoAnmArchive()) == 0 ||
++            memcmp((const u8*)m_tex_anm_heap.m_buffer + 4, "btp1", 4) != 0) {
++            OSReport("vita-player-demo-btp-missing id=%u\n", (unsigned)btpIdx);
++            return NULL;
++        }
++#else
+         JKRReadIdResource(m_tex_anm_heap.m_buffer, 0x1000, btpIdx, dComIfGp_getLkDemoAnmArchive());
++#endif
+     } else {
+         JKRReadIdxResource(m_tex_anm_heap.m_buffer, 0x1000, btpIdx, dComIfGp_getAnmArchive());
+     }
+@@ -931,12 +943,22 @@
+     if (m_tex_anm_heap.field_0x4 != btpIdx || m_tex_anm_heap.field_0x6 != r31) {
+         m_tex_anm_heap.field_0x4 = btpIdx;
+         m_tex_anm_heap.field_0x6 = r31;
++#ifdef __vita__
++        if (J3DAnmTexPattern* btp = loadTextureAnimeResource(btpIdx, TRUE))
++            setTextureAnimeResource(btp, r30);
++#else
+         setTextureAnimeResource(loadTextureAnimeResource(btpIdx, TRUE), r30);
++#endif
+     }
+     if (m_tex_scroll_heap.field_0x4 != btkIdx || m_tex_scroll_heap.field_0x6 != r31) {
+         m_tex_scroll_heap.field_0x4 = btkIdx;
+         m_tex_scroll_heap.field_0x6 = r31;
++#ifdef __vita__
++        if (J3DAnmTextureSRTKey* btk = loadTextureScrollResource(btkIdx, TRUE))
++            setTextureScrollResource(btk, r30);
++#else
+         setTextureScrollResource(loadTextureScrollResource(btkIdx, TRUE), r30);
++#endif
+     }
+ }
+ 
+@@ -985,7 +1007,16 @@
+ J3DAnmTextureSRTKey* daPy_lk_c::loadTextureScrollResource(u32 btkIdx, BOOL isDemo) {
+     J3DAnmTextureSRTKey* btk;
+     if (isDemo) {
++#ifdef __vita__
++        if (dComIfGp_getLkDemoAnmArchive() == NULL ||
++            JKRReadIdResource(m_tex_scroll_heap.m_buffer, 0x800, btkIdx, dComIfGp_getLkDemoAnmArchive()) == 0 ||
++            memcmp((const u8*)m_tex_scroll_heap.m_buffer + 4, "btk1", 4) != 0) {
++            OSReport("vita-player-demo-btk-missing id=%u\n", (unsigned)btkIdx);
++            return NULL;
++        }
++#else
+         JKRReadIdResource(m_tex_scroll_heap.m_buffer, 0x800, btkIdx, dComIfGp_getLkDemoAnmArchive());
++#endif
+     } else {
+         JKRReadIdxResource(m_tex_scroll_heap.m_buffer, 0x800, btkIdx, dComIfGp_getAnmArchive());
+     }
