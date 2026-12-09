@@ -3248,3 +3248,22 @@ Estrellas (03.07) probadas: 993 estrellas en 4 dibujos; la fase `sky` del hilo d
 de ~6,6 a ~5,6 ms y no cambia el aspecto, pero los fps no cambian (~22,5): en ese sitio el límite
 es el worker GX, no el hilo del juego. Se queda ON.
 
+## 03.10 — Medir sin el coste del perfilado, y plan de dibujo nativo
+
+- Log de la 03.09 (Ganondorf, `GTower`): mismo cierre que Puppet Ganon (`new` de
+  J3DAnmTextureSRTKey nulo en `dProcTool`), y la comprobación previa de la 03.09 no lo evita
+  (la reserva de prueba sí cabe). Aparcado: se mira más adelante junto con un truco de
+  inventario completo.
+- Hallazgo: con CPU PROFILE, el worker GX mide cada comando con un temporizador de ~0,75 µs
+  (`vita-worker-real timer_ns`). En el estudio de la 03.06 el worker sumaba ~51 ms por
+  fotograma medidos con temporizador frente a ~30 ms por muestreo (`vita-worker-real`): el propio
+  perfilado le cuesta 15-20 ms por fotograma, así que los fps del estudio están por debajo de los
+  reales.
+- STUDY TOUR: GX QUEUE 2 y EXTRA DRAW BUFFER (sin ganancia en ningún sitio) se sustituyen por un
+  tramo con CPU PROFILE OFF (`no_profile`): fps reales por sitio. `study_report.py` muestra solo
+  las columnas que haya en el log.
+- Plan de dibujo nativo (tras medir): (a) estado de material J3D precompilado: hoy cada dibujo
+  decodifica ~70 escrituras BP/XF/CP (13.600 BP por fotograma, ~7 ms reales del worker más el
+  registro de cada dibujo); (b) personajes deformables y dibujos que hoy no se fusionan;
+  (c) 2D/HUD (~7 ms del worker); (d) partículas JPA.
+

@@ -161,14 +161,18 @@ def main(argv):
                 zone = base[0]['zone']
                 print(row(f'{names[stop]} ({zone[0]} r{zone[1]})', base))
         print('\n## Study tour: fps of each change against BASE\n')
-        print('| zone | base | no shadows | res 75 % | GX queue 2 | extra draw buffer |\n|---|---|---|---|---|---|')
+        kinds = ('no_profile', 'no_shadows', 'res75', 'queue2', 'extra_buffer')
+        kinds = tuple(k for k in kinds if any(k in tour[s] for s in tour))
+        labels = {'no_profile': 'no CPU profile', 'no_shadows': 'no shadows', 'res75': 'res 75 %',
+                  'queue2': 'GX queue 2', 'extra_buffer': 'extra draw buffer'}
+        print('| zone | base | ' + ' | '.join(labels[k] for k in kinds) + ' |\n|' + '---|' * (len(kinds) + 2))
         for stop in sorted(tour):
             base = tour[stop].get('base', [])
             if not base:
                 continue
             b = mean(base, 'fps')
             cells = []
-            for kind in ('no_shadows', 'res75', 'queue2', 'extra_buffer'):
+            for kind in kinds:
                 ws = tour[stop].get(kind, [])
                 cells.append(f'{mean(ws, "fps"):.1f} ({mean(ws, "fps") - b:+.1f})' if ws else '-')
             print(f'| {names[stop]} | {b:.1f} | ' + ' | '.join(cells) + ' |')

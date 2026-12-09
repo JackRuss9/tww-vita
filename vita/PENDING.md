@@ -409,3 +409,10 @@ ordenar, no para ms exactos):
 - Estrellas: ahorran ~1 ms del hilo del juego sin subir fps (manda el worker GX). Lección: para
   subir fps hay que bajar el tiempo del worker (o del juego solo donde él sea el límite).
 
+## 03.10 (pendiente de prueba)
+
+- STUDY TOUR con el tramo `no_profile`: fps reales sin CPU PROFILE en los 15 sitios.
+- Ganondorf/Puppet Ganon: cierre en `dProcTool` al cargar el btk de la escena (aparcado), y
+  truco de inventario completo (pedido, para más tarde).
+- Dibujo nativo: empezar por (a) estado de material J3D precompilado.
+

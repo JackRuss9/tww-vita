@@ -976,8 +976,8 @@ extern "C" bool tww_vita_menu_pad(uint32_t buttons)
 // 03.06 STUDY TOUR: a fixed walk through the game for a complete performance study. The tour
 // moves at the 10-second log windows (vita_gxm_frames.cpp calls tww_vita_study_tick right after
 // vita-frames): at each stop it teleports, lets one window load and one settle, then measures two
-// BASE windows and one window each with REAL SHADOWS OFF, RESOLUTION 75 %, GX QUEUE 2 and EXTRA
-// DRAW BUFFER (one change at a time, so each shows what that part costs there). Every window is
+// BASE windows and one window each with CPU PROFILE OFF (03.10), REAL SHADOWS OFF and RESOLUTION
+// 75 % (one change at a time, so each shows what that part costs there). Every window is
 // labelled in the log (vita-study) for vita/tools/study_report.py.
 extern "C" volatile int tww_vita_study_serial, tww_vita_study_point, tww_vita_study_room;
 extern "C" const char* volatile tww_vita_study_stage;
@@ -1001,10 +1001,12 @@ const StudyStop kStudyStops[] = {
     {"ganons_tower", "GanonA", 0, 0},
 };
 constexpr int kStudyStopCount = int(sizeof kStudyStops / sizeof kStudyStops[0]);
-const char* const kStudyWindows[] = {"load", "settle", "base", "base", "no_shadows", "res75", "queue2", "extra_buffer"};
+// 03.10: GX QUEUE 2 and EXTRA DRAW BUFFER (no gain anywhere in 03.06) replaced by NO PROFILE: the
+// fps without CPU PROFILE, whose timers cost the GX worker ~15-20 ms a frame.
+const char* const kStudyWindows[] = {"load", "settle", "base", "base", "no_profile", "no_shadows", "res75"};
 constexpr int kStudyWindowCount = int(sizeof kStudyWindows / sizeof kStudyWindows[0]);
 int s_studyStop = -1, s_studyWindow = 0;
-int s_savedShadows, s_savedResolution, s_savedQueue, s_savedExtra;
+int s_savedShadows, s_savedResolution, s_savedQueue, s_savedExtra, s_savedProfile;
 
 void study_restore()
 {
@@ -1014,6 +1016,7 @@ void study_restore()
     aurora_vita_set_gx_queue(g_gxQueue);
     g_extraStaging = s_savedExtra;
     aurora_vita_set_extra_staging(g_extraStaging);
+    tww_vita_cpu_profile = s_savedProfile;
 }
 
 void study_apply(const char* window)
@@ -1021,6 +1024,8 @@ void study_apply(const char* window)
     study_restore();
     if (!std::strcmp(window, "no_shadows"))
         tww_vita_real_shadows = 0;
+    else if (!std::strcmp(window, "no_profile"))
+        tww_vita_cpu_profile = 0;
     else if (!std::strcmp(window, "res75"))
         g_resolution = 75;
     else if (!std::strcmp(window, "queue2")) {
@@ -1042,6 +1047,7 @@ extern "C" void tww_vita_study_tick()
         s_savedResolution = g_resolution;
         s_savedQueue = g_gxQueue;
         s_savedExtra = g_extraStaging;
+        s_savedProfile = tww_vita_cpu_profile;
         s_studyStop = 0;
         s_studyWindow = -1;
         pc::writef(2, "vita-study-start stops=%d windows_per_stop=%d shadows=%d resolution=%d queue=%d extra=%d\n", kStudyStopCount,
