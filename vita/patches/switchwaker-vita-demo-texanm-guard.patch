@@ -1,7 +1,7 @@
 diff --git a/game/src/d/actor/d_a_player_main.cpp b/game/src/d/actor/d_a_player_main.cpp
 --- a/game/src/d/actor/d_a_player_main.cpp
 +++ b/game/src/d/actor/d_a_player_main.cpp
-@@ -671,7 +671,19 @@
+@@ -671,7 +671,29 @@
  J3DAnmTexPattern* daPy_lk_c::loadTextureAnimeResource(u32 btpIdx, BOOL isDemo) {
      J3DAnmTexPattern* btp;
      if (isDemo) {
@@ -15,13 +15,23 @@ diff --git a/game/src/d/actor/d_a_player_main.cpp b/game/src/d/actor/d_a_player_
 +            OSReport("vita-player-demo-btp-missing id=%u\n", (unsigned)btpIdx);
 +            return NULL;
 +        }
++        // 03.09: the second Puppet Ganon crash was the btk's object allocation failing in the
++        // trimmed anime heap (NULL written in J3DAnmKeyLoader_v15::load); check room first.
++        m_tex_anm_heap.mpAnimeHeap->freeAll();
++        if (m_tex_anm_heap.mpAnimeHeap->getFreeSize() < (s32)sizeof(J3DAnmTexPattern) ||
++            JKRHeap::alloc(sizeof(J3DAnmTexPattern), 4, m_tex_anm_heap.mpAnimeHeap) == NULL ||
++            (m_tex_anm_heap.mpAnimeHeap->freeAll(), false)) {
++            OSReport("vita-player-demo-btp-heap id=%u free=%u need=%u\n", (unsigned)btpIdx,
++                     (unsigned)m_tex_anm_heap.mpAnimeHeap->getFreeSize(), (unsigned)sizeof(J3DAnmTexPattern));
++            return NULL;
++        }
 +#else
          JKRReadIdResource(m_tex_anm_heap.m_buffer, 0x1000, btpIdx, dComIfGp_getLkDemoAnmArchive());
 +#endif
      } else {
          JKRReadIdxResource(m_tex_anm_heap.m_buffer, 0x1000, btpIdx, dComIfGp_getAnmArchive());
      }
-@@ -931,12 +943,22 @@
+@@ -931,12 +953,22 @@
      if (m_tex_anm_heap.field_0x4 != btpIdx || m_tex_anm_heap.field_0x6 != r31) {
          m_tex_anm_heap.field_0x4 = btpIdx;
          m_tex_anm_heap.field_0x6 = r31;
@@ -44,7 +54,7 @@ diff --git a/game/src/d/actor/d_a_player_main.cpp b/game/src/d/actor/d_a_player_
      }
  }
  
-@@ -985,7 +1007,16 @@
+@@ -985,7 +1017,24 @@
  J3DAnmTextureSRTKey* daPy_lk_c::loadTextureScrollResource(u32 btkIdx, BOOL isDemo) {
      J3DAnmTextureSRTKey* btk;
      if (isDemo) {
@@ -53,6 +63,14 @@ diff --git a/game/src/d/actor/d_a_player_main.cpp b/game/src/d/actor/d_a_player_
 +            JKRReadIdResource(m_tex_scroll_heap.m_buffer, 0x800, btkIdx, dComIfGp_getLkDemoAnmArchive()) == 0 ||
 +            memcmp((const u8*)m_tex_scroll_heap.m_buffer + 4, "btk1", 4) != 0) {
 +            OSReport("vita-player-demo-btk-missing id=%u\n", (unsigned)btkIdx);
++            return NULL;
++        }
++        m_tex_scroll_heap.mpAnimeHeap->freeAll();
++        if (m_tex_scroll_heap.mpAnimeHeap->getFreeSize() < (s32)sizeof(J3DAnmTextureSRTKey) ||
++            JKRHeap::alloc(sizeof(J3DAnmTextureSRTKey), 4, m_tex_scroll_heap.mpAnimeHeap) == NULL ||
++            (m_tex_scroll_heap.mpAnimeHeap->freeAll(), false)) {
++            OSReport("vita-player-demo-btk-heap id=%u free=%u need=%u\n", (unsigned)btkIdx,
++                     (unsigned)m_tex_scroll_heap.mpAnimeHeap->getFreeSize(), (unsigned)sizeof(J3DAnmTextureSRTKey));
 +            return NULL;
 +        }
 +#else

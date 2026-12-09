@@ -3234,3 +3234,17 @@ grandes (~35 %) más el propio jefe (~17-24 %).
 
 Parche: `switchwaker-vita-demo-texanm-guard.patch`.
 
+## 03.09 — Segundo arreglo para Puppet Ganon
+
+Con la 03.08 el cierre cambió de sitio: data abort escribiendo en 0x14 dentro de
+`J3DAnmKeyLoader_v15::load` (bloque `TTK1`), llamado desde `daPy_lk_c::dProcTool`: el btk de la
+escena sí existe, pero `new J3DAnmTextureSRTKey` devolvió NULL en el montón de animación
+recortado. Ahora, antes de cargar en modo escena, se vacía el montón, se comprueba el espacio
+libre y se prueba la reserva; si no cabe, se mantiene la animación actual y se escribe
+`vita-player-demo-btp-heap` / `vita-player-demo-btk-heap id free need` (parche
+`switchwaker-vita-demo-texanm-guard.patch`, actualizado).
+
+Estrellas (03.07) probadas: 993 estrellas en 4 dibujos; la fase `sky` del hilo del juego baja
+de ~6,6 a ~5,6 ms y no cambia el aspecto, pero los fps no cambian (~22,5): en ese sitio el límite
+es el worker GX, no el hilo del juego. Se queda ON.
+

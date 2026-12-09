@@ -403,3 +403,9 @@ ordenar, no para ms exactos):
 - Estrellas (03.07) aún sin probar.
 - Gohma: el coste GPU son partículas grandes (a03dd6c4, b792bfd5, 3cc7ce30), no efectos 2D.
 
+## 03.09 (pendiente de prueba)
+
+- Puppet Ganon por teletransporte: buscar `vita-player-demo-bt*-heap` / `-missing` en el log.
+- Estrellas: ahorran ~1 ms del hilo del juego sin subir fps (manda el worker GX). Lección: para
+  subir fps hay que bajar el tiempo del worker (o del juego solo donde él sea el límite).
+
