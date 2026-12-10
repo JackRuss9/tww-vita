@@ -435,3 +435,11 @@ ordenar, no para ms exactos):
   el número de dibujos. Siguiente: dibujador 2D nativo (comando propio del worker -> orden de
   dibujo nativo en el hilo de render, con programa fijo, vértices ya en espacio de recorte y la
   textura cargada), y lo mismo después para Link.
+
+## 03.13 (pendiente de prueba)
+
+- 2D NATIVE (HUD): ON/OFF con el HUD en pantalla y en menús (mapa, inventario, tienda). Ver que
+  se ve igual (posiciones, transparencias, bordes, giros del icono del viento) y comparar
+  `vita-worker-phase` 2d, `vita-j2d-native draws`/`joined` y fps.
+- Si va bien: siguiente paso Link nativo (mismo esquema: vértices preparados, programa fijo con
+  su material), luego actores.

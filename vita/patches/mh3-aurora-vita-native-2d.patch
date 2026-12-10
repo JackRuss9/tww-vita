@@ -1,0 +1,360 @@
+diff --git a/include/dolphin/gx/GXAurora.h b/include/dolphin/gx/GXAurora.h
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -150,6 +150,20 @@
+ /** Vita: alpha blended as coverage (ONE, INV_SRC_ALPHA) for GX_BM_BLEND draws (GXPixel.cpp). */
+ void GXVitaSetCoverageAlpha(bool enabled);
+ 
++/* tww-vita 03.13 NATIVE 2D: one textured quad (TEXMAP0 * vertex colour, current blend/z/cull state)
++ * drawn by the worker without a GX pipeline: corners already in view space (the position matrix is
++ * not applied), a GX_QUADS order, colour 0xRRGGBBAA. Returns 0 (nothing written) inside a display
++ * list; the caller then draws it the GX way. */
++#define GX_LOAD_AURORA_NATIVE_QUAD 0x0039
++typedef struct GXVitaNativeVtx {
++  f32 x, y, z, s, t;
++  u32 color;
++} GXVitaNativeVtx;
++int GXVitaNativeQuad(const GXVitaNativeVtx* v);
++/* Worker counters since the last call: quads, draw commands, quads joined to the previous draw,
++ * quads drawn while an alpha test was set (native 2D has none), quads without a texture. */
++void GXVitaNative2DStats(u32* out5);
++
+ #if __cplusplus
+ }
+ #endif
+diff --git a/lib/dolphin/gx/GXVert.cpp b/lib/dolphin/gx/GXVert.cpp
+--- a/lib/dolphin/gx/GXVert.cpp
++++ b/lib/dolphin/gx/GXVert.cpp
+@@ -628,6 +628,23 @@
+   }
+ }
+ 
++// 03.13 NATIVE 2D (GXAurora.h). The worker reads the vertices as raw bytes.
++int GXVitaNativeQuad(const GXVitaNativeVtx* v) {
++  if (sInBegin || aurora::gx::fifo::in_display_list())
++    return 0;
++  if (__gx->dirtyState != 0)
++    __GXSetDirtyState();
++  if (*reinterpret_cast<u32*>(&__gx->vNum) != 0)
++    __GXSendFlushPrim();
++  GX_WRITE_AURORA(GX_LOAD_AURORA_NATIVE_QUAD);
++  aurora::gx::fifo::write_data(v, 4 * sizeof(GXVitaNativeVtx));
++  if (aurora::gx::fifo::threaded())
++    aurora::gx::fifo::publish_batched();
++  else
++    aurora::gx::fifo::drain();
++  return 1;
++}
++
+ void GXPosition3f32(f32 x, f32 y, f32 z) {
+   write_numeric_attr(GX_VA_POS, std::array{scalar_f32(x), scalar_f32(y), scalar_f32(z)});
+ }
+Only in a/lib: gfx
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -14,6 +14,7 @@
+ #include "../gfx/texture_replacement.hpp"
+ #include "dolphin/gx/GXAurora.h"
+ #include "gx.hpp"
++#include <aurora/native_geometry.h>
+ #include "gx_fmt.hpp"
+ #include "pipeline.hpp"
+ #include "fifo.hpp"
+@@ -3063,7 +3064,7 @@
+     if (lastDraw != nullptr && prim != GX_LINES && prim != GX_LINESTRIP && prim != GX_POINTS &&
+         !lastDraw->expandedPrimitive && lastDraw->instanceCount == 1 &&
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+-        !lastDraw->preparedVertices &&
++        !lastDraw->preparedVertices && !lastDraw->native2dVertices &&
+ #endif
+         uint64_t(lastDraw->vtxCount) +
+             vtxCount <= 65536u) LIKELY {
+@@ -4742,6 +4743,143 @@
+   return str;
+ }
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++// 03.13 NATIVE 2D (GXAurora.h GXVitaNativeQuad). A HUD quad costs the GX path a pipeline lookup,
++// a uniform block, its vertex arrays and a recorded GX draw (~50 us on this thread); here it is its
++// texture binding and 4 clip-space vertices, and runs of quads with the same texture and state join
++// one draw of the fixed textured program (gxm draw_native_geometry).
++std::array<gl::RasterState, 256> g_vitaN2dRasters{};
++std::atomic<u32> g_vitaN2dRasterCount{0};
++static std::atomic<u32> s_n2dQuads{}, s_n2dDraws{}, s_n2dJoined{}, s_n2dAlphaTest{}, s_n2dNoTex{};
++
++extern "C" void GXVitaNative2DStats(u32* out) {
++  out[0] = s_n2dQuads.exchange(0, std::memory_order_relaxed);
++  out[1] = s_n2dDraws.exchange(0, std::memory_order_relaxed);
++  out[2] = s_n2dJoined.exchange(0, std::memory_order_relaxed);
++  out[3] = s_n2dAlphaTest.exchange(0, std::memory_order_relaxed);
++  out[4] = s_n2dNoTex.exchange(0, std::memory_order_relaxed);
++}
++
++static bool same_raster(const gl::RasterState& a, const gl::RasterState& b) noexcept {
++  return a.blend == b.blend && a.colorEquation == b.colorEquation && a.alphaEquation == b.alphaEquation &&
++         a.srcColor == b.srcColor && a.dstColor == b.dstColor && a.srcAlpha == b.srcAlpha && a.dstAlpha == b.dstAlpha &&
++         a.depthTest == b.depthTest && a.depthWrite == b.depthWrite && a.depthFunc == b.depthFunc && a.cull == b.cull &&
++         a.cullFace == b.cullFace && a.colorMask == b.colorMask;
++}
++
++static int n2d_raster_index(const gl::RasterState& raster) noexcept {
++  static int last = -1;
++  const u32 count = g_vitaN2dRasterCount.load(std::memory_order_relaxed);
++  if (last >= 0 && same_raster(g_vitaN2dRasters[last], raster))
++    return last;
++  for (u32 i = 0; i < count; ++i)
++    if (same_raster(g_vitaN2dRasters[i], raster))
++      return last = int(i);
++  if (count >= g_vitaN2dRasters.size())
++    return -1;
++  g_vitaN2dRasters[count] = raster;
++  g_vitaN2dRasterCount.store(count + 1, std::memory_order_release);
++  return last = int(count);
++}
++
++static void vita_native_quad(const u8* bytes) {
++  GXVitaNativeVtx in[4];
++  std::memcpy(in, bytes, sizeof(in));
++  s_n2dQuads.fetch_add(1, std::memory_order_relaxed);
++
++  static const ShaderInfo info = [] {
++    ShaderInfo i{};
++    i.sampledTextures.set(0);
++    return i;
++  }();
++  resolve_sampled_textures(info);
++  if (!g_gxState.textures[0]) {
++    s_n2dNoTex.fetch_add(1, std::memory_order_relaxed);
++    return;
++  }
++  if (g_gxState.alphaCompare)
++    s_n2dAlphaTest.fetch_add(1, std::memory_order_relaxed);
++  const GXBindGroups groups = build_bind_groups(info);
++  u32 dstAlpha = UINT32_MAX;
++  const int rasterIndex = n2d_raster_index(vita_current_raster(dstAlpha));
++  if (rasterIndex < 0)
++    return;
++
++  // GX output position: proj (with the depth correction effective_projection folds in), the
++  // 7/12 pixel-centre offset, then aur_position.
++  const auto& vp = g_gxState.renderViewport;
++  const bool flip = (vp.znear <= vp.zfar) == UseReversedZ;
++  Mat4x4<float> proj = g_gxState.proj;
++  for (size_t i = 0; i < 4; ++i)
++    proj.m2.m[i] = flip ? -proj.m2.m[i] : (proj.m2.m[i] + proj.m3.m[i]);
++  const float cx = -1.f / (6.f * std::max(std::fabs(vp.width), 1.f));
++  const float cy = 1.f / (6.f * std::max(std::fabs(vp.height), 1.f));
++
++  constexpr size_t VertexBytes = 4 * sizeof(AuroraNativeVertex);
++  constexpr size_t IndexBytes = 6 * sizeof(u16);
++  gfx::ensure_staging_space({VertexBytes, 0, IndexBytes, 0});
++  auto [vbuf, vrange] = gfx::map_verts(VertexBytes);
++  auto [ibuf, irange] = gfx::map_indices(IndexBytes);
++  auto* out = reinterpret_cast<AuroraNativeVertex*>(vbuf.data());
++  const auto dot = [](const Vec4<float>& r, const GXVitaNativeVtx& v) {
++    return r.m[0] * v.x + r.m[1] * v.y + r.m[2] * v.z + r.m[3];
++  };
++  for (int k = 0; k < 4; ++k) {
++    const auto& v = in[k];
++    const float w = dot(proj.m3, v);
++    const float x = dot(proj.m0, v) + w * cx;
++    const float y = dot(proj.m1, v) + w * cy;
++    const float z = dot(proj.m2, v);
++    out[k].position[0] = x;
++    out[k].position[1] = -y;
++    out[k].position[2] = 2.f * z - w;
++    out[k].position[3] = w;
++    out[k].uv[0] = v.s;
++    out[k].uv[1] = v.t;
++    out[k].color[0] = u8(v.color >> 24);
++    out[k].color[1] = u8(v.color >> 16);
++    out[k].color[2] = u8(v.color >> 8);
++    out[k].color[3] = u8(v.color);
++  }
++
++  const uint64_t epoch = gfx::staging_epoch();
++  auto* last = gfx::get_last_draw_command<DrawData>();
++  const bool join = last != nullptr && last->native2dVertices != nullptr && last->native2dEpoch == epoch &&
++                    last->native2dRaster == u8(rasterIndex) && last->dstAlpha == dstAlpha &&
++                    last->bindGroups.textureBindGroup == groups.textureBindGroup &&
++                    static_cast<const u8*>(last->native2dVertices) + last->vtxCount * sizeof(AuroraNativeVertex) ==
++                        vbuf.data() &&
++                    static_cast<const u8*>(last->native2dIndices) + last->indexCount * sizeof(u16) == ibuf.data() &&
++                    last->vtxCount + 4 <= 65536u;
++  const u16 base = join ? u16(last->vtxCount) : 0;
++  const u16 idx[6]{u16(base), u16(base + 1), u16(base + 2), u16(base), u16(base + 2), u16(base + 3)};
++  std::memcpy(ibuf.data(), idx, sizeof(idx));
++
++  if (join) {
++    last->vtxCount += 4;
++    last->indexCount += 6;
++    s_n2dJoined.fetch_add(1, std::memory_order_relaxed);
++  } else {
++    DrawData draw{};
++    draw.vertRange = vrange;
++    draw.idxRange = irange;
++    draw.vtxCount = 4;
++    draw.indexCount = 6;
++    draw.instanceCount = 1;
++    draw.bindGroups = groups;
++    draw.dstAlpha = dstAlpha;
++    draw.native2dVertices = vbuf.data();
++    draw.native2dIndices = ibuf.data();
++    draw.native2dEpoch = epoch;
++    draw.native2dRaster = u8(rasterIndex);
++    gfx::push_draw_command(draw);
++    s_n2dDraws.fetch_add(1, std::memory_order_relaxed);
++  }
++  // The next GX draw must not merge into this one, and resolves its own state.
++  VITA_STATE_DIRTY();
++}
++#endif
++
+ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
+   if (pos + 2 > size) {
+     return false;
+@@ -4920,6 +5058,12 @@
+     pos += 8;
+   } else if (subCmd == GX_LOAD_AURORA_INVALIDATE_TEX_ALL) {
+     invalidate_static_texture_cache();
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  } else if (subCmd == GX_LOAD_AURORA_NATIVE_QUAD) {
++    CHECK(pos + 4 * sizeof(GXVitaNativeVtx) <= size, "GX_LOAD_AURORA_NATIVE_QUAD read overrun");
++    vita_native_quad(data + pos);
++    pos += 4 * sizeof(GXVitaNativeVtx);
++#endif
+   } else if (subCmd == GX_LOAD_AURORA_RUN_TASK) {
+     fifo::run_next_task();
+   } else if (subCmd == GX_LOAD_AURORA_DEBUG_GROUP_PUSH) {
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -1954,6 +1954,36 @@
+   });
+ }
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++// 03.13 NATIVE 2D: the fixed-function state a GX draw would get from build_pipeline, taken from
++// the current GX state, for draws that bypass the pipeline (one fixed program, no uniforms).
++gl::RasterState vita_current_raster(u32& dstAlpha) noexcept {
++  gl::RasterState state;
++  const bool alphaUpdate = effective_alpha_update(g_gxState.pixelFmt, g_gxState.alphaUpdate);
++  dstAlpha = effective_dst_alpha(g_gxState.pixelFmt, g_gxState.alphaUpdate, g_gxState.dstAlpha);
++  state.depthTest = g_gxState.depthCompare || g_gxState.depthUpdate;
++  state.depthFunc = g_gxState.depthCompare ? to_compare_function(g_gxState.depthFunc) : GL_ALWAYS;
++  state.depthWrite = g_gxState.depthUpdate;
++  set_blend_state(state, g_gxState.blendMode, g_gxState.blendFacSrc, g_gxState.blendFacDst, g_gxState.blendOp,
++                  g_gxState.pixelFmt, dstAlpha);
++  state.colorMask = {g_gxState.colorUpdate, g_gxState.colorUpdate, g_gxState.colorUpdate, alphaUpdate};
++  switch (g_gxState.cullMode) {
++  case GX_CULL_FRONT:
++  case GX_CULL_ALL:
++    state.cull = true;
++    state.cullFace = GL_FRONT;
++    break;
++  case GX_CULL_BACK:
++    state.cull = true;
++    state.cullFace = GL_BACK;
++    break;
++  default:
++    break;
++  }
++  return state;
++}
++#endif
++
+ u8 comp_type_size(GXAttr attr, GXCompType type) noexcept {
+   switch (attr) {
+   case GX_VA_PNMTXIDX:
+diff --git a/lib/gx/gx.hpp b/lib/gx/gx.hpp
+--- a/lib/gx/gx.hpp
++++ b/lib/gx/gx.hpp
+@@ -892,6 +892,9 @@
+ #endif
+                                ) noexcept;
+ void notify_copy_texture_created() noexcept;
++#ifdef TWW_GXM_RUNTIME_SHADERS
++gl::RasterState vita_current_raster(u32& dstAlpha) noexcept;
++#endif
+ 
+ u8 comp_type_size(GXAttr attr, GXCompType type) noexcept;
+ u8 comp_cnt_count(GXAttr attr, GXCompCnt cnt) noexcept;
+diff --git a/lib/gx/pipeline.cpp b/lib/gx/pipeline.cpp
+--- a/lib/gx/pipeline.cpp
++++ b/lib/gx/pipeline.cpp
+@@ -11,6 +11,7 @@
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ #include <aurora/native_frame_gate.hpp>
++#include <aurora/native_geometry.h>
+ #endif
+ #ifdef TWW_GXM_TEV_SURVEY
+ #include <psp2/kernel/threadmgr.h>
+@@ -197,8 +198,51 @@
+ }
+ #endif
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++namespace fifo { // command_processor.cpp
++extern std::array<gl::RasterState, 256> g_vitaN2dRasters;
++extern std::atomic<u32> g_vitaN2dRasterCount;
++} // namespace fifo
++using fifo::g_vitaN2dRasters;
++using fifo::g_vitaN2dRasterCount;
++
++// 03.13 NATIVE 2D: the quads go to the fixed textured program with the raster the worker took
++// from the GX state; the next GX draw rebinds its pipeline, textures and raster.
++static void render_native2d(const DrawData& data, DrawEncodeState& state) {
++  if (!aurora::native_frame_drawing_allowed() || data.native2dRaster >= g_vitaN2dRasterCount.load(std::memory_order_acquire))
++    return;
++  const auto* group = data.bindGroups.resolvedTextureBindGroup;
++  if (group == nullptr || !group->textures[0].ref)
++    return;
++  if (!group->samplersResolved) {
++    for (u32 i = 0; i < gfx::MaxBoundTextures; ++i)
++      group->glSamplers[i] = gl::sampler(group->textures[i].sampler);
++    group->samplersResolved = true;
++  }
++  gl::bind_texture(0, group->textures[0].ref->texture->gl(), group->glSamplers[0]);
++  gl::apply_raster_state(g_vitaN2dRasters[data.native2dRaster]);
++  if (data.dstAlpha <= 255)
++    gl::set_blend_color(0.f, 0.f, 0.f, static_cast<float>(data.dstAlpha) / 255.f);
++  AuroraNativeGeometry geometry{};
++  geometry.vertices = static_cast<AuroraNativeVertex*>(const_cast<void*>(data.native2dVertices));
++  geometry.indices = static_cast<uint16_t*>(const_cast<void*>(data.native2dIndices));
++  geometry.vertex_count = data.vtxCount;
++  geometry.index_count = data.indexCount;
++  gl::draw_native_geometry(geometry, true);
++  state.currentPipeline = UINTPTR_MAX;
++  state.boundFixed = 0;
++  state.boundTextureBindGroup = nullptr;
++}
++#endif
++
+ void render(const DrawData& data, DrawEncodeState& state, bool requireReadyPipeline,
+             const gfx::Range* uniformRangeOverride) {
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  if (data.native2dVertices) {
++    render_native2d(data, state);
++    return;
++  }
++#endif
+ #ifdef TWW_GXM_TEV_SURVEY
+   const bool survey = state.survey && data.indexCount && data.instanceCount &&
+                       aurora::native_frame_drawing_allowed();
+diff --git a/lib/gx/pipeline.hpp b/lib/gx/pipeline.hpp
+--- a/lib/gx/pipeline.hpp
++++ b/lib/gx/pipeline.hpp
+@@ -27,6 +27,11 @@
+   const void* nativeRoomVertices = nullptr;
+   bool nativeRoomObject = false;
+   bool nativeWorldGeometry = false;
++  // 03.13 NATIVE 2D: clip-space AuroraNativeVertex quads drawn with the fixed textured program.
++  const void* native2dVertices = nullptr;
++  const void* native2dIndices = nullptr;
++  uint64_t native2dEpoch = 0;
++  uint8_t native2dRaster = 0;
+ #endif
+ };
+ 

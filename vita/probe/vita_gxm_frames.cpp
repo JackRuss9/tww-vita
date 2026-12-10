@@ -252,6 +252,9 @@ extern "C" int tww_vita_j2d_flat;
 extern "C" unsigned tww_vita_j2d_flat_quads;
 extern "C" int tww_vita_j2d_shared_tev;
 extern "C" unsigned tww_vita_j2d_shared_quads;
+extern "C" int tww_vita_j2d_native;
+extern "C" unsigned tww_vita_j2d_native_quads;
+extern "C" void GXVitaNative2DStats(unsigned* out5);
 extern "C" void aurora_vita_render_target_stats(unsigned* targets, unsigned* evictions, unsigned* failures, unsigned* own_blocks);
 extern "C" void aurora_vita_texture_residency(unsigned* arena_used_kb, unsigned* arena_kb, unsigned* main_spill_kb, unsigned* phycont_spill_kb, unsigned* textures, unsigned* retired_kb);
 extern "C" void aurora_vita_log_copies(void (*sink)(const char*));
@@ -564,6 +567,14 @@ extern "C" void pc_frame_end()
                               double(tww_vita_j2d_flat_quads) / (submitted ? submitted : 1), tww_vita_j2d_shared_tev,
                               double(tww_vita_j2d_shared_quads) / (submitted ? submitted : 1));
                     tww_vita_j2d_flat_quads = tww_vita_j2d_shared_quads = 0;
+                    {
+                        unsigned n2d[5];
+                        GXVitaNative2DStats(n2d);
+                        const double fr = submitted ? double(submitted) : 1.0;
+                        probe_log(boot_log, "vita-j2d-native enabled=%d game_quads_per_frame=%.1f worker_quads=%.1f draws=%.1f joined=%.1f alpha_test=%.1f no_tex=%.1f\n",
+                                  tww_vita_j2d_native, tww_vita_j2d_native_quads / fr, n2d[0] / fr, n2d[1] / fr, n2d[2] / fr, n2d[3] / fr, n2d[4] / fr);
+                        tww_vita_j2d_native_quads = 0;
+                    }
                     if (tww_vita_star_frames) {
                         probe_log(boot_log, "vita-stars enabled=%d frames=%u batched_stars_per_frame=%.1f draws_per_frame=%.2f\n", tww_vita_star_batch,
                                   tww_vita_star_frames, double(tww_vita_star_count) / tww_vita_star_frames,
