@@ -1,0 +1,26 @@
+diff --git a/game/src/JSystem/J3DGraphBase/J3DPacket.cpp b/game/src/JSystem/J3DGraphBase/J3DPacket.cpp
+--- a/game/src/JSystem/J3DGraphBase/J3DPacket.cpp
++++ b/game/src/JSystem/J3DGraphBase/J3DPacket.cpp
+@@ -236,13 +236,20 @@
+         mpMaterial->load();
+         J3DShapePacket* packet = getShapePacket();
+         J3DShape* shape = packet->getShape();
++        // 03.21: material load (0) and the shape's VCD/VAT set-up (5) apart.
++        unsigned long long t1 = tww_vita_prof_now();
+         shape->loadPreDrawSetting();
+         unsigned long long t2 = tww_vita_prof_now();
+-        tww_vita_prof_slot(0, t2 - t);
++        tww_vita_prof_slot(0, t1 - t);
++        tww_vita_prof_slot(5, t2 - t1);
+         tww_vita_prof_slot(3, 1);
+         while (packet != NULL) {
+-            if (packet->getDisplayListObj() != NULL)
++            if (packet->getDisplayListObj() != NULL) {
++                // 03.21: the shape packet's own list (6).
++                t = tww_vita_prof_now();
+                 packet->getDisplayListObj()->callDL();
++                tww_vita_prof_slot(6, tww_vita_prof_now() - t);
++            }
+             if (!packet->checkFlag(J3DShpFlag_Hidden) && packet->getShape() != NULL) {
+                 t = tww_vita_prof_now();
+                 packet->prepareDraw();

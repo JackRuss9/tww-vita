@@ -510,3 +510,13 @@ ordenar, no para ms exactos):
   `opa_p`/`opa`/`opa_bg`/`xlu_bg` y `vita-phase game` (hilo del juego).
 - 03.21: cerrar el punto 1 (programa y uniformes por material; dibujo nativo por forma).
 
+## 03.21 (por probar)
+
+- 03.20: sin fallos visuales; sin ganancia; caché llena en el mar (listas animadas); ~200-290
+  listas/fotograma fuera por texturas o vértices.
+- NATIVE ANIMATED PATCHES y el resto ON/OFF: animaciones de color y de textura (agua, ojos y boca,
+  brillos, fuego, banderas), texturas que cambian, iconos de objetos en 3D.
+- Log: `vita-all-native` (patched alto, state_rejected bajo), `vita-link-native` (cached y
+  cache_kb que ya no llegan a 4095, blocked bajo), `vita-cpu-j3d` (mat_load/predraw/packet_dl).
+- Siguiente: puntos 3 (partículas), 4 (entorno), 5 (sombras y pasadas).
+

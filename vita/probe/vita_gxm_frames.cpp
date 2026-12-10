@@ -622,13 +622,13 @@ extern "C" void pc_frame_end()
                                   tww_vita_j2d_native_text, tww_vita_j2d_native_text_quads / fr, tww_vita_j2d_native_window_quads / fr);
                         tww_vita_j2d_native_text_quads = tww_vita_j2d_native_window_quads = 0;
                         {
-                            uint32_t nm[10];
+                            uint32_t nm[12];
                             aurora_vita_native_material_stats(nm);
                             probe_log(boot_log, "vita-link-native enabled=%d models=%u link_calls_per_frame=%.1f tokens_all=%.1f fallbacks=%.1f blocked=%.1f bp_per_frame=%.1f cached=%u cache_kb=%u rejected_op=%x\n",
                                       tww_vita_link_native, tww_vita_link_native_model_count, tww_vita_link_native_calls / fr,
                                       nm[0] / fr, nm[1] / fr, nm[2] / fr, nm[3] / fr, unsigned(nm[4]), unsigned(nm[5] / 1024), unsigned(nm[6]));
-                            probe_log(boot_log, "vita-all-native enabled=%d other_calls_per_frame=%.1f stage_resets=%u state_lists=%.1f state_rejected=%.1f\n",
-                                      tww_vita_all_native, tww_vita_all_native_calls / fr, unsigned(nm[7]), nm[8] / fr, nm[9] / fr);
+                            probe_log(boot_log, "vita-all-native enabled=%d other_calls_per_frame=%.1f stage_resets=%u state_lists=%.1f state_rejected=%.1f patched=%.1f patch_bytes=%.0f\n",
+                                      tww_vita_all_native, tww_vita_all_native_calls / fr, unsigned(nm[7]), nm[8] / fr, nm[9] / fr, nm[10] / fr, nm[11] / fr);
                             tww_vita_link_native_calls = tww_vita_all_native_calls = 0;
                         }
                         unsigned mbf[5];

@@ -486,9 +486,9 @@ void tww_vita_prof_report(int fd, unsigned int frames,
     log(fd, "%s\n", line);
     for (int i = 0; i < g_scnCount; ++i)
         g_scn[i].us = 0;
-    log(fd, "vita-cpu-j3d-0.1ms mat_load=%lu shape_mtx=%lu shape_dl=%lu mat_packets=%lu shape_packets=%lu\n",
-        per(g_slots[0]), per(g_slots[1]), per(g_slots[2]), static_cast<unsigned long>(g_slots[3] / frames),
-        static_cast<unsigned long>(g_slots[4] / frames));
+    log(fd, "vita-cpu-j3d-0.1ms mat_load=%lu predraw=%lu packet_dl=%lu shape_mtx=%lu shape_dl=%lu mat_packets=%lu shape_packets=%lu\n",
+        per(g_slots[0]), per(g_slots[5]), per(g_slots[6]), per(g_slots[1]), per(g_slots[2]),
+        static_cast<unsigned long>(g_slots[3] / frames), static_cast<unsigned long>(g_slots[4] / frames));
     std::memset(g_slots, 0, sizeof g_slots);
     {
         // The 12 costliest top-level packet kinds (vtable addresses; the ELF names them).
