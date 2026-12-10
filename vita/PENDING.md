@@ -599,3 +599,9 @@ ordenar, no para ms exactos):
   de dos planos, efectos de espada). `gx_by_reason` dirá lo que queda (niebla 4, varias etapas 1).
 - Siguiente: punto 4 (entorno: mar, olas, cielo; después hierba, árboles, flores).
 
+
+## 03.31 (por probar)
+
+- En mar abierto: BULK VERTICES (SEA) y FAST VERTICES ON/OFF. El mar y las olas deben verse igual;
+  `vita-vertices` debe dar `bulk_blocks_per_frame` ~64 y bajar el tiempo del hilo de juego.
+- Siguiente: resto del punto 4 (hierba, árboles, flores) y punto 5 (filtro de Molgera, sombras).

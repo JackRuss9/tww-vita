@@ -1,0 +1,131 @@
+diff --git a/include/dolphin/gx/GXAurora.h b/include/dolphin/gx/GXAurora.h
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -172,6 +172,10 @@
+ int GXVitaNativeQuad(const GXVitaNativeQuadData* q);
+ // 03.22: q = 4 vertices of (x, y, z, s, t). 0: draw it with GX as usual.
+ int GXVitaNativeParticle(const f32* q);
++// 03.31 BULK VERTICES: whole GX draw commands (big-endian bytes) in one write. layout:
++#define GX_VITA_BULK_POS_IDX16_TEX_F32 1u // position index16, tex0 direct F32 st
++#define GX_VITA_BULK_POS_F32_TEX_F32 2u   // position direct F32 xyz, tex0 direct F32 st
++int GXVitaBulkDraw(u32 vtxFmt, u32 layout, const void* bytes, u32 size);
+ void GXVitaNativeParticleStats(u32* out14); // 03.30: 14 entries
+ /* Worker counters since the last call: quads, draw commands, quads joined to the previous draw,
+  * quads drawn while an alpha test was set (native 2D has none), quads without a texture. */
+diff --git a/lib/dolphin/gx/GXVert.cpp b/lib/dolphin/gx/GXVert.cpp
+--- a/lib/dolphin/gx/GXVert.cpp
++++ b/lib/dolphin/gx/GXVert.cpp
+@@ -646,6 +646,39 @@
+   return 1;
+ }
+ 
++// tww-vita 03.31 BULK VERTICES (GXAurora.h): one or more whole GX draw commands (primitive byte,
++// 16-bit count, vertices; big-endian) built by the caller, written in one go. Only when the
++// vertex format the commands name has exactly the layout the caller built them for; 0: the
++// caller draws them with GXBegin as before.
++int aurora_vita_bulk_vertices = 1; // vita_menu.cpp BULK VERTICES
++u32 aurora_vita_bulk_draws = 0, aurora_vita_bulk_bytes = 0;
++int GXVitaBulkDraw(u32 vtxFmt, u32 layout, const void* bytes, u32 size) {
++  if (!aurora_vita_bulk_vertices || sInBegin || aurora::gx::fifo::in_display_list() || !aurora::gx::fifo::threaded())
++    return 0;
++  if (__gx->dirtyState != 0)
++    __GXSetDirtyState();
++  if (*reinterpret_cast<u32*>(&__gx->vNum) != 0)
++    __GXSendFlushPrim();
++  ensure_vtx_cache(static_cast<GXVtxFmt>(vtxFmt));
++  const auto& pos = attr_cache(GX_VA_POS);
++  const auto& tex = attr_cache(GX_VA_TEX0);
++  bool match = sVtxCache.first == GX_VA_POS && pos.next == GX_VA_TEX0 && tex.type == GX_DIRECT &&
++               tex.fmt.type == GX_F32 && tex.expected == 2 && tex.next == GX_VA_NULL;
++  if (layout == GX_VITA_BULK_POS_IDX16_TEX_F32)
++    match = match && pos.type == GX_INDEX16;
++  else if (layout == GX_VITA_BULK_POS_F32_TEX_F32)
++    match = match && pos.type == GX_DIRECT && pos.fmt.type == GX_F32 && pos.expected == 3;
++  else
++    match = false;
++  if (!match)
++    return 0;
++  aurora::gx::fifo::write_data(bytes, size);
++  aurora::gx::fifo::publish_batched();
++  ++aurora_vita_bulk_draws;
++  aurora_vita_bulk_bytes += size;
++  return 1;
++}
++
+ // 03.22 NATIVE PARTICLES (GXAurora.h): only when vertex format 0 is exactly a direct F32 xyz
+ // position and a direct F32 st texture coordinate, so the bytes below are the ones
+ // GXBegin/GXPosition3f32/GXTexCoord2f32/GXEnd would write; the worker draws them natively or
+@@ -684,7 +717,34 @@
+   return 1;
+ }
+ 
++// tww-vita 03.31 FAST VERTICES: inside GXBegin, when the attribute being written is a direct
++// F32 position / texture coordinate or a 16-bit position index, the bytes go out in one write
++// (what write_numeric_attr would emit) instead of a component at a time.
++int aurora_vita_fast_vertices = 1; // vita_menu.cpp FAST VERTICES
++u32 aurora_vita_fast_vertex_writes = 0;
++static inline void fast_advance(const AttrCacheEntry& entry) {
++  sWriteAttr = entry.next;
++  sWriteAttrComps = 0;
++  if (sWriteAttr == GX_VA_NULL)
++    reset_attr_writer();
++}
++static inline u32 be_f32(f32 v) {
++  u32 bits;
++  std::memcpy(&bits, &v, 4);
++  return __builtin_bswap32(bits);
++}
++
+ void GXPosition3f32(f32 x, f32 y, f32 z) {
++  if (aurora_vita_fast_vertices && sInBegin && sWriteAttr == GX_VA_POS && sWriteAttrComps == 0) {
++    const AttrCacheEntry& entry = sVtxCache.attrs[GX_VA_POS];
++    if (entry.type == GX_DIRECT && entry.fmt.type == GX_F32 && entry.expected == 3) {
++      const u32 data[3] = {be_f32(x), be_f32(y), be_f32(z)};
++      aurora::gx::fifo::write_data(data, sizeof(data));
++      fast_advance(entry);
++      ++aurora_vita_fast_vertex_writes;
++      return;
++    }
++  }
+   write_numeric_attr(GX_VA_POS, std::array{scalar_f32(x), scalar_f32(y), scalar_f32(z)});
+ }
+ 
+@@ -724,7 +784,19 @@
+   write_numeric_attr(GX_VA_POS, std::array{scalar_s32(x), scalar_s32(y)});
+ }
+ 
+-void GXPosition1x16(u16 idx) { write_index_attr(GX_VA_POS, idx, true); }
++void GXPosition1x16(u16 idx) {
++  if (aurora_vita_fast_vertices && sInBegin && sWriteAttr == GX_VA_POS && sWriteAttrComps == 0) {
++    const AttrCacheEntry& entry = sVtxCache.attrs[GX_VA_POS];
++    if (entry.type == GX_INDEX16) {
++      const u16 data = __builtin_bswap16(idx);
++      aurora::gx::fifo::write_data(&data, sizeof(data));
++      fast_advance(entry);
++      ++aurora_vita_fast_vertex_writes;
++      return;
++    }
++  }
++  write_index_attr(GX_VA_POS, idx, true);
++}
+ 
+ void GXPosition1x8(u8 idx) { write_index_attr(GX_VA_POS, idx, false); }
+ 
+@@ -781,6 +853,17 @@
+ void GXColor1x8(u8 index) { write_index_attr(GX_VA_CLR0, index, false); }
+ 
+ void GXTexCoord2f32(f32 s, f32 t) {
++  if (aurora_vita_fast_vertices && sInBegin && sWriteAttr >= GX_VA_TEX0 && sWriteAttr <= GX_VA_TEX7 &&
++      sWriteAttrComps == 0) {
++    const AttrCacheEntry& entry = sVtxCache.attrs[sWriteAttr];
++    if (entry.type == GX_DIRECT && entry.fmt.type == GX_F32 && entry.expected == 2) {
++      const u32 data[2] = {be_f32(s), be_f32(t)};
++      aurora::gx::fifo::write_data(data, sizeof(data));
++      fast_advance(entry);
++      ++aurora_vita_fast_vertex_writes;
++      return;
++    }
++  }
+   write_tex_attr(std::array{scalar_f32(s), scalar_f32(t)});
+ }
+ 

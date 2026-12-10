@@ -1,0 +1,85 @@
+diff --git a/game/src/d/actor/d_a_sea.cpp b/game/src/d/actor/d_a_sea.cpp
+--- a/game/src/d/actor/d_a_sea.cpp
++++ b/game/src/d/actor/d_a_sea.cpp
+@@ -5,6 +5,7 @@
+ 
+ #include "d/dolzel.h" // IWYU pragma: keep
+ #include "d/actor/d_a_sea.h"
++#include <string.h>
+ #if TARGET_PC
+ #include "pc/game_hooks.h"
+ #endif
+@@ -649,6 +650,23 @@
+ }
+ 
+ /* 8015C75C-8015D80C       .text draw__14daSea_packet_cFv */
++#ifdef __vita__
++extern "C" int GXVitaBulkDraw(GXVtxFmt vtxFmt, u32 layout, const void* bytes, u32 size);
++#define GX_VITA_BULK_POS_IDX16_TEX_F32 1u
++static inline void vitaSeaPutU16(u8*& out, u16 v) {
++    *out++ = (u8)(v >> 8);
++    *out++ = (u8)v;
++}
++static inline void vitaSeaPutF32(u8*& out, f32 f) {
++    u32 v;
++    memcpy(&v, &f, 4);
++    *out++ = (u8)(v >> 24);
++    *out++ = (u8)(v >> 16);
++    *out++ = (u8)(v >> 8);
++    *out++ = (u8)v;
++}
++#endif
++
+ void daSea_packet_c::draw() {
+     if (ChkCullStop()) return;
+ 
+@@ -881,6 +899,39 @@
+ 
+     f32 prevTexZ;
+     f32 texZ = frac * (*pVtx).z;
++#ifdef __vita__
++    // 03.31 BULK VERTICES: the 64 strips of the grid as the GX bytes GXBegin/GXPosition1x16/
++    // GXTexCoord2f32 would write, in one block (aurora GXVitaBulkDraw checks the layout).
++    {
++        static u8 vitaSeaBytes[(GRID_CELLS - 1) * (3 + GRID_CELLS * 2 * 10)];
++        u8* out = vitaSeaBytes;
++        const cXyz* row = m_draw_vtx;
++        f32 rowTexZ = frac * (*row).z;
++        u16 i1 = 0, i2 = GRID_CELLS;
++        for (int rz = 0; rz < GRID_CELLS - 1; rz++) {
++            const f32 rowPrevTexZ = rowTexZ;
++            rowTexZ = frac * ((*row).z + GRID_SIZE);
++            *out++ = GX_TRIANGLESTRIP | GX_VTXFMT0;
++            *out++ = (u8)((GRID_CELLS * 2) >> 8);
++            *out++ = (u8)(GRID_CELLS * 2);
++            for (int rx = 0; rx < GRID_CELLS; rx++, row++, i1++, i2++) {
++                const f32 texX = frac * (*row).x;
++                vitaSeaPutU16(out, i2);
++                vitaSeaPutF32(out, texX);
++                vitaSeaPutF32(out, rowTexZ);
++                vitaSeaPutU16(out, i1);
++                vitaSeaPutF32(out, texX);
++                vitaSeaPutF32(out, rowPrevTexZ);
++            }
++        }
++        if (GXVitaBulkDraw(GX_VTXFMT0, GX_VITA_BULK_POS_IDX16_TEX_F32, vitaSeaBytes, (u32)(out - vitaSeaBytes))) {
++            pVtx = m_draw_vtx + (GRID_CELLS - 1) * GRID_CELLS;
++            texZ = rowTexZ;
++            z = GRID_CELLS - 1;
++            goto vitaSeaGridDone;
++        }
++    }
++#endif
+     for (z = 0; z < GRID_CELLS - 1; z++) {
+         prevTexZ = texZ;
+         texZ = frac * ((*pVtx).z + GRID_SIZE);
+@@ -901,6 +952,9 @@
+ 
+         GXEnd();
+     }
++#ifdef __vita__
++vitaSeaGridDone:
++#endif
+ 
+     GXClearVtxDesc();
+     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
