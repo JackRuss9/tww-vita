@@ -1,0 +1,16 @@
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -856,7 +856,11 @@
+   // get another chance). A first try that ends in a fatal error or a crash leaves "1": the
+   // next start tries the other way once (O0, light loop unrolled); a second leaves "2" and
+   // the program is skipped from then on.
+-  const int attempts = attempts_of(shaderId);
++  // 03.27: failed.txt keys programs by id, not by source. Aurora's own utility programs (ids
++  // below 0x100: native 2D, particles...) change source under the same id, so an old failure
++  // (03.25's Cg keyword) must not skip the corrected one; their failure is fatal anyway.
++  const bool utilityProgram = hash < 0x100;
++  const int attempts = utilityProgram ? 0 : attempts_of(shaderId);
+   const bool safeVertex = stage == RuntimeShaderStage::Vertex;
+   if (attempts >= (safeVertex ? VertexAttempts : 2))
+     AURORA_THROW(std::runtime_error("skipped: every version broke the shader compiler (see failed.txt)"));

@@ -560,3 +560,7 @@ ordenar, no para ms exactos):
 
 - 03.25 no arrancaba (palabra reservada de Cg en el programa nativo). Probar lo mismo que la 03.25.
 
+## 03.27 (por probar)
+
+- 03.26 seguía cerrándose (fallo anotado de la 03.25). Probar lo mismo que la 03.25.
+
