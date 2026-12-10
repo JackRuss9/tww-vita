@@ -538,3 +538,12 @@ ordenar, no para ms exactos):
 - NATIVE PARTICLES ON/OFF otra vez: ahora sí deberían dibujarse en nativo (native > 0).
 - Si el patcher sigue creciendo sin techo: liberar los programas que no se usan (pendiente).
 
+## 03.24 (por probar)
+
+- 03.23: crash en GanonA sala 1 (montón lleno por el compilador de shaders) -> tope corregido.
+- Truco FULL INVENTORY: Puppet Ganon y Ganondorf (cuelgue aparcado desde antes). Teletransporte
+  PUPPET GANON / GANONDORF.
+- Rendimiento a revisar con logs: Gohma (el que más cosas tiene en pantalla) y la intro de Molgera
+  (lenta).
+- Si aparecen shaders que no compilan ("fatal internal error") con el tope nuevo, avisar.
+

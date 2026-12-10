@@ -120,6 +120,7 @@ volatile int tww_vita_cheat_ammo = 0;          // magic, arrows and bombs refill
 volatile int tww_vita_cheat_clock_speed = 1;   // 1, 10 or 60 times the game's clock
 volatile int tww_vita_cheat_teleport = 0;      // destination (d_kankyo.cpp kVitaTeleports); action
 volatile int tww_vita_cheat_teleport_serial = 0;
+volatile int tww_vita_cheat_inventory = 0;      // 03.24: every item and upgrade, once when turned on
 }
 
 namespace {
@@ -344,6 +345,7 @@ const Item kCheats[] = {
     {"clock_speed", "CLOCK SPEED", &tww_vita_cheat_clock_speed, kSpeeds, 3, SPEED, 1},
     {"health", "INFINITE HEALTH", &tww_vita_cheat_health, kOnOff, 2, ON_OFF, 0},
     {"ammo", "INFINITE MAGIC AND AMMO", &tww_vita_cheat_ammo, kOnOff, 2, ON_OFF, 0},
+    {"inventory", "FULL INVENTORY (ALL UPGRADES)", &tww_vita_cheat_inventory, kOnOff, 2, ON_OFF, 0},
     {"teleport", "TELEPORT (CROSS/SQUARE: GO)", &tww_vita_cheat_teleport, kPlaces, kPlaceCount, PLACE, 0},
 };
 constexpr int kCheatCount = int(sizeof kCheats / sizeof kCheats[0]);
@@ -741,8 +743,8 @@ extern "C" void tww_vita_settings_load()
     g_studyTour = 0;
     save();
     load_cheats();
-    pc::writef(2, "vita-cheats all_songs=%d weather=%d freeze_time=%d\n", int(tww_vita_cheat_songs),
-               int(tww_vita_cheat_weather), int(tww_vita_cheat_freeze_time));
+    pc::writef(2, "vita-cheats all_songs=%d weather=%d freeze_time=%d inventory=%d\n", int(tww_vita_cheat_songs),
+               int(tww_vita_cheat_weather), int(tww_vita_cheat_freeze_time), int(tww_vita_cheat_inventory));
     aurora_vita_show_fps = g_showFps;
     aurora_vita_set_efb_scale(unsigned(g_resolution ? g_resolution : g_autoPercent));
     aurora_vita_set_float_tev(g_floatTev);
