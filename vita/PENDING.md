@@ -605,9 +605,25 @@ ordenar, no para ms exactos):
 - BULK VERTICES: 1 bloque de 81 KB por fotograma en el mar; FAST VERTICES ~8.000 escrituras.
   Ganancia pequeña (~1-2 ms); el mar con lluvia va limitado por la GPU (`begin_frame` hasta 27 ms).
 
-## 03.32 (por probar)
+## 03.32 (probada: NATIVE WEATHER ON más lento en el worker, ver 03.33)
 
 - Lluvia en el mar (Canción del Viento/Tormentas o zona con lluvia), nieve (Isla del Hielo), polvo,
   ceniza (Isla del Fuego): NATIVE WEATHER y SKIP NO-OP ALPHA TEST ON/OFF. Debe verse igual y bajar
   `begin_frame`/`game_wait` y el tiempo de `filter` del pintor.
 - Pendiente del punto 5: sombras (10-35 % de GPU), filtro de Molgera, motion blur, DoF, copias.
+
+## 03.33 (por probar)
+
+- Lluvia en el mar: NATIVE QUAD CACHE ON/OFF y NATIVE WEATHER ON/OFF. Con caché, el `filter` del
+  worker debe bajar de 18 ms a ~2 ms y NATIVE WEATHER ON debe ganar a OFF.
+- Mazmorra con 2D y partículas: NATIVE QUAD CACHE ON/OFF sin diferencias visuales (texturas
+  equivocadas en partículas o 2D serían un fallo de la caché).
+
+## Estado de los puntos de dibujo nativo (03.32, mar con lluvia)
+
+- 1 (2D): quedan 7 dibujos GX por fotograma (rectángulos de color de ventanas, mapa, d_meter).
+- 2 (modelos): `state_rejected` 268 por fotograma (listas de estado rechazadas), shape_gx en opa 47,
+  xlu_bg 117, sombras 58; Link 8 fallbacks. Falta saber el motivo de los rechazos.
+- 3 (partículas): 0 por GX salvo estelas/cintas/puntos (8 dibujos). Cerrable.
+- 4 (entorno): mar y clima hechos; quedan hierba/árboles/flores (listas propias) y el cielo
+  (101 dibujos, 7 nativos).

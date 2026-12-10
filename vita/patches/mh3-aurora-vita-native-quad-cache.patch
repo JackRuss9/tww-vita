@@ -1,0 +1,204 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -659,6 +659,14 @@
+ #endif
+ static void handle_prepared_material(u32 index);
+ #endif
++#ifdef TWW_GXM_RUNTIME_SHADERS
++// 03.33 NATIVE QUAD CACHE: bumped by every command that can change the state a native quad reads
++// (textures, raster, matrices); TEV colour registers (BP 0xE0-0xE7) and native quads do not.
++static u32 s_n2dStateGen = 1;
++#define VITA_N2D_GEN() (++s_n2dStateGen)
++#else
++#define VITA_N2D_GEN() ((void)0)
++#endif
+ 
+ uint32_t process(const u8* data, u32 size, bool bigEndian) {
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+@@ -694,6 +702,8 @@
+       CHECK(pos + 4 <= size, "BP reg read overrun");
+       u32 value = read_u32(data + pos, bigEndian);
+       pos += 4;
++      if ((value >> 24) < 0xE0u || (value >> 24) > 0xE7u)
++        VITA_N2D_GEN();
+       handle_bp(value, bigEndian);
+       break;
+     }
+@@ -703,11 +713,13 @@
+       u8 addr = data[pos++];
+       u32 value = read_u32(data + pos, bigEndian);
+       pos += 4;
++      VITA_N2D_GEN();
+       handle_cp(addr, value, bigEndian);
+       break;
+     }
+ 
+     case CP_CMD_LOAD_XF_REG: {
++      VITA_N2D_GEN();
+       handle_xf(data, pos, size, bigEndian);
+       break;
+     }
+@@ -717,6 +729,7 @@
+     case CP_CMD_LOAD_INDX_C:
+     case CP_CMD_LOAD_INDX_D: {
+       CHECK(pos + 4 <= size, "indexed XF read overrun");
++      VITA_N2D_GEN();
+       const u32 value = read_u32(data + pos, bigEndian);
+       pos += 4;
+ 
+@@ -783,12 +796,15 @@
+         continue;
+       }
+       if (size - pos >= 10 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_PREPARED_SHAPE) {
++        VITA_N2D_GEN();
+         const auto address = read_u64(data + pos + 2, bigEndian);
+         if (handle_prepared_shape(reinterpret_cast<const void*>(address)) == DrawStep::BatchFull)
+           return commandStart;
+         pos += 10;
+         continue;
+       }
++      if (size - pos < 2 || read_u16(data + pos, bigEndian) != GX_LOAD_AURORA_NATIVE_QUAD)
++        VITA_N2D_GEN();
+ #endif
+       if (!handle_aurora(data, pos, size, bigEndian)) {
+         return size;
+@@ -800,6 +816,7 @@
+     default:
+       // Draw commands occupy the full 0x80-0xBF range.
+       if (is_draw_cmd(cmd)) {
++        VITA_N2D_GEN();
+         const DrawStep step = handle_draw(cmd, data, pos, size, bigEndian);
+ 
+         if (step == DrawStep::BatchFull) UNLIKELY {
+@@ -5105,6 +5122,13 @@
+ extern "C" int aurora_vita_native_particles;
+ int aurora_vita_native_particles = 1; // 03.22 vita_menu.cpp NATIVE PARTICLES
+ static void vita_native_quad_data(GXVitaNativeQuadData in, u32 test = 0);
++extern "C" int aurora_vita_n2d_cache;
++int aurora_vita_n2d_cache = 1; // 03.33 vita_menu.cpp NATIVE QUAD CACHE
++static std::atomic<u32> s_n2dCacheHits{0}, s_n2dCacheMisses{0};
++extern "C" void GXVitaNativeQuadCacheStats(u32* out2) {
++  out2[0] = s_n2dCacheHits.exchange(0, std::memory_order_relaxed);
++  out2[1] = s_n2dCacheMisses.exchange(0, std::memory_order_relaxed);
++}
+ static void vita_native_quad(const u8* bytes) {
+   GXVitaNativeQuadData in;
+   std::memcpy(&in, bytes, sizeof(in));
+@@ -5137,42 +5161,82 @@
+     }
+   }
+   const ShaderInfo& info = infos[two];
+-  resolve_sampled_textures(info);
+-  if (!g_gxState.textures[0] || (two && !g_gxState.textures[1])) {
+-    s_n2dNoTex.fetch_add(1, std::memory_order_relaxed);
+-    return;
+-  }
+-  if (g_gxState.alphaCompare)
+-    s_n2dAlphaTest.fetch_add(1, std::memory_order_relaxed);
+-  GXBindGroups groups = build_bind_groups(info);
+-  if (!two) {
+-    // The program always samples two units: a one-texture picture samples texture 0 twice.
+-    const auto* src = groups.resolvedTextureBindGroup;
+-    if (src == nullptr)
++  // 03.33 NATIVE QUAD CACHE: textures, bind groups, raster and projection are the same as the
++  // previous native quad's while no command changed the state (s_n2dStateGen) in this staging set.
++  struct N2dCache {
++    u32 gen = 0;
++    uint64_t epoch = UINT64_MAX;
++    bool two = false, ok = false, noTex = false;
++    GXBindGroups groups{};
++    u32 dstAlpha = UINT32_MAX;
++    int rasterIndex = -1;
++    Mat4x4<float> proj{};
++    float cx = 0.f, cy = 0.f;
++  };
++  static N2dCache cache;
++  const uint64_t cacheEpoch = gfx::staging_epoch();
++  if (aurora_vita_n2d_cache && cache.gen == s_n2dStateGen && cache.epoch == cacheEpoch && cache.two == two) {
++    s_n2dCacheHits.fetch_add(1, std::memory_order_relaxed);
++    if (cache.noTex) {
++      s_n2dNoTex.fetch_add(1, std::memory_order_relaxed);
++      return;
++    }
++    if (!cache.ok)
+       return;
+-    gfx::TextureBindGroup group;
+-    group.textures[0] = src->textures[0];
+-    group.textures[1] = src->textures[0];
+-    groups.textureBindGroup = gfx::bind_group_ref(std::move(group));
+-    groups.resolvedTextureBindGroup = gfx::find_bind_group(groups.textureBindGroup);
+-    if (groups.resolvedTextureBindGroup == nullptr)
++    if (g_gxState.alphaCompare)
++      s_n2dAlphaTest.fetch_add(1, std::memory_order_relaxed);
++  } else {
++    cache = N2dCache{};
++    cache.gen = s_n2dStateGen;
++    cache.epoch = cacheEpoch;
++    cache.two = two;
++    resolve_sampled_textures(info);
++    if (!g_gxState.textures[0] || (two && !g_gxState.textures[1])) {
++      cache.noTex = true;
++      s_n2dNoTex.fetch_add(1, std::memory_order_relaxed);
+       return;
+-  }
+-  u32 dstAlpha = UINT32_MAX;
+-  const int rasterIndex = n2d_raster_index(vita_current_raster(dstAlpha));
+-  if (rasterIndex < 0)
+-    return;
+-
+-  // GX output position: proj (with the depth correction effective_projection folds in) and the
+-  // 7/12 pixel-centre offset. 03.14: no Y flip; the native program's clip space is drawn upright
+-  // by the backend (MH3 convention), unlike aur_position in the GX shaders.
+-  const auto& vp = g_gxState.renderViewport;
+-  const bool flip = (vp.znear <= vp.zfar) == UseReversedZ;
+-  Mat4x4<float> proj = g_gxState.proj;
+-  for (size_t i = 0; i < 4; ++i)
+-    proj.m2.m[i] = flip ? -proj.m2.m[i] : (proj.m2.m[i] + proj.m3.m[i]);
+-  const float cx = -1.f / (6.f * std::max(std::fabs(vp.width), 1.f));
+-  const float cy = 1.f / (6.f * std::max(std::fabs(vp.height), 1.f));
++    }
++    if (g_gxState.alphaCompare)
++      s_n2dAlphaTest.fetch_add(1, std::memory_order_relaxed);
++    GXBindGroups groups = build_bind_groups(info);
++    if (!two) {
++      // The program always samples two units: a one-texture picture samples texture 0 twice.
++      const auto* src = groups.resolvedTextureBindGroup;
++      if (src == nullptr)
++        return;
++      gfx::TextureBindGroup group;
++      group.textures[0] = src->textures[0];
++      group.textures[1] = src->textures[0];
++      groups.textureBindGroup = gfx::bind_group_ref(std::move(group));
++      groups.resolvedTextureBindGroup = gfx::find_bind_group(groups.textureBindGroup);
++      if (groups.resolvedTextureBindGroup == nullptr)
++        return;
++    }
++    u32 dstAlphaNew = UINT32_MAX;
++    const int rasterNew = n2d_raster_index(vita_current_raster(dstAlphaNew));
++    if (rasterNew < 0)
++      return;
++    // GX output position: proj (with the depth correction effective_projection folds in) and the
++    // 7/12 pixel-centre offset. 03.14: no Y flip; the native program's clip space is drawn upright
++    // by the backend (MH3 convention), unlike aur_position in the GX shaders.
++    const auto& vp = g_gxState.renderViewport;
++    const bool flip = (vp.znear <= vp.zfar) == UseReversedZ;
++    cache.proj = g_gxState.proj;
++    for (size_t i = 0; i < 4; ++i)
++      cache.proj.m2.m[i] = flip ? -cache.proj.m2.m[i] : (cache.proj.m2.m[i] + cache.proj.m3.m[i]);
++    cache.cx = -1.f / (6.f * std::max(std::fabs(vp.width), 1.f));
++    cache.cy = 1.f / (6.f * std::max(std::fabs(vp.height), 1.f));
++    cache.groups = groups;
++    cache.dstAlpha = dstAlphaNew;
++    cache.rasterIndex = rasterNew;
++    cache.ok = true;
++    s_n2dCacheMisses.fetch_add(1, std::memory_order_relaxed);
++  }
++  const GXBindGroups& groups = cache.groups;
++  const u32 dstAlpha = cache.dstAlpha;
++  const int rasterIndex = cache.rasterIndex;
++  const Mat4x4<float>& proj = cache.proj;
++  const float cx = cache.cx, cy = cache.cy;
+ 
+   constexpr size_t VertexBytes = 4 * sizeof(VitaN2dVertex);
+   constexpr size_t IndexBytes = 6 * sizeof(u16);

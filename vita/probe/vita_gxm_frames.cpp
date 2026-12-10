@@ -265,6 +265,8 @@ extern "C" unsigned aurora_vita_fast_vertex_writes, aurora_vita_bulk_draws, auro
 extern "C" int aurora_vita_fast_vertices, aurora_vita_bulk_vertices;
 extern "C" unsigned tww_vita_weather_quads, tww_vita_weather_gx_quads; // 03.32
 extern "C" int tww_vita_weather_native, aurora_vita_noop_alpha_test;
+extern "C" int aurora_vita_n2d_cache; // 03.33
+extern "C" void GXVitaNativeQuadCacheStats(uint32_t* out2);
 extern "C" unsigned tww_vita_particle_quads;
 extern "C" int aurora_vita_native_particles;
 extern "C" unsigned tww_vita_j2d_native_text_quads, tww_vita_j2d_native_window_quads;
@@ -650,6 +652,10 @@ extern "C" void pc_frame_end()
                                       tww_vita_weather_native, tww_vita_weather_quads / fr, tww_vita_weather_gx_quads / fr,
                                       aurora_vita_noop_alpha_test, np[3] / fr);
                             tww_vita_weather_quads = tww_vita_weather_gx_quads = 0;
+                            uint32_t qc[2];
+                            GXVitaNativeQuadCacheStats(qc);
+                            probe_log(boot_log, "vita-native-quad-cache enabled=%d hits_per_frame=%.1f misses_per_frame=%.1f\n",
+                                      aurora_vita_n2d_cache, qc[0] / fr, qc[1] / fr);
                             probe_log(boot_log, "vita-vertices fast=%d fast_writes_per_frame=%.0f bulk=%d bulk_blocks_per_frame=%.1f bulk_kb_per_frame=%.1f\n",
                                       aurora_vita_fast_vertices, aurora_vita_fast_vertex_writes / fr, aurora_vita_bulk_vertices,
                                       aurora_vita_bulk_draws / fr, aurora_vita_bulk_bytes / fr / 1024.0);
