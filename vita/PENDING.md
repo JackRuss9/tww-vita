@@ -460,7 +460,16 @@ ordenar, no para ms exactos):
 
 - Sin fallos visuales; filtro solo -18 % de BP (copia de registros borrada por listas de forma).
 
-## 03.18 (pendiente de prueba)
+## 03.18 (log del 10 dic)
+
+- Sin fallos visuales. El filtro ya quita ~45-50 % de los BP (10.400 -> 5.600 por fotograma en el
+  mar). Link: BP 3.700 -> 1.750 por fotograma, fase opa_p 9,5 -> 7,8 ms. fps igual.
+- Por qué no suben los fps: el hilo del juego está tan cargado como el worker (game_run ~50 ms
+  frente a worker_run ~48 ms en el mar), así que bajar solo el worker no adelanta el fotograma.
+- Sala de la lava (Cueva del Dragón, room 2): parón de ~20 ms por fotograma en los dos hilos a la
+  vez (juego `game_wait` 22-24 ms, worker `begin_frame` 18-20 ms, fase `pre` 19-21 ms). Hay que
+  mirar qué espera `begin_frame` ahí (GPU, copia del EFB o la textura de distorsión de la lava).
+- Siguiente: (1) ese parón; (2) hilo del juego: painter 25-45 ms (opa_bg, opa, sky en el mar).
 
 - MATERIAL BP FILTER ON/OFF en el mar y en una mazmorra: que todo se vea igual (materiales,
   colores, transparencias de Link y actores) y fases opa_p/opa/xlu_bg, fps. Siguiente si va bien:
