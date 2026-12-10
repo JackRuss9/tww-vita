@@ -1,0 +1,216 @@
+diff --git a/lib/dolphin/gx/GXDispList.cpp b/lib/dolphin/gx/GXDispList.cpp
+--- a/lib/dolphin/gx/GXDispList.cpp
++++ b/lib/dolphin/gx/GXDispList.cpp
+@@ -10,6 +10,9 @@
+ static __GXData_struct sSavedGXData;
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
++extern "C" bool aurora_vita_queue_native_material(const void* data, u32 size, int stateList);
++extern "C" int aurora_vita_native_state_lists;
++int aurora_vita_native_state_lists = 1; // 03.20 vita_menu.cpp NATIVE STATE LISTS
+ extern "C" bool aurora_vita_queue_prepared_shape(const void* data, u32 bytes);
+ extern "C" bool aurora_vita_queue_prepared_material(const void* data, u32 bytes);
+ extern "C" void aurora_vita_note_material_call(u32 origin, bool eligible);
+@@ -232,6 +235,14 @@
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+     const bool prepared = materialOrigin >= 0 ? aurora_vita_queue_prepared_material(data, nbytes)
+                                               : aurora_vita_queue_prepared_shape(data, nbytes);
++    // tww-vita 03.20 NATIVE STATE LISTS: a shape list that only sets registers (VCD/VAT,
++    // matrices, texture matrices, colours) goes to the worker once and then as a token, like
++    // the native materials. Lists with anything else (vertices, array pointers) stay as before.
++    if (!prepared && materialOrigin < 0 && aurora_vita_native_state_lists &&
++        aurora_vita_queue_native_material(data, nbytes, 1)) {
++      ++aurora_vita_dl_counts[0];
++      return;
++    }
+     // tww-vita 02.49 COVERAGE: display lists by kind, counted on the game thread so the
+     // painter phase census (vita_runtime_hooks.cpp) can attribute them.
+     ++aurora_vita_dl_counts[(materialOrigin >= 0 ? 2 : 0) + (prepared ? 0 : 1)];
+@@ -286,7 +297,6 @@
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ // tww-vita 03.19 LINK NATIVE: a native model's material list, sent as a token to its prepared
+ // copy (command_processor.cpp). False: the caller calls the list as before.
+-extern "C" bool aurora_vita_queue_native_material(const void* data, u32 size);
+ extern "C" bool aurora_vita_native_material_list(const void* data, u32 nbytes) {
+   if (!aurora::gx::fifo::threaded() || aurora::gx::fifo::in_display_list())
+     return false;
+@@ -296,7 +306,7 @@
+   if (*reinterpret_cast<u32*>(&__gx->vNum) != 0) {
+     __GXSendFlushPrim();
+   }
+-  if (!aurora_vita_queue_native_material(data, nbytes))
++  if (!aurora_vita_queue_native_material(data, nbytes, 0))
+     return false;
+   ++aurora_vita_dl_counts[2];
+   return true;
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -3605,9 +3605,9 @@
+   std::vector<MaterialOperation> operations;
+ };
+ 
+-constexpr size_t MaxPreparedMaterials = 2048;
++constexpr size_t MaxPreparedMaterials = 8192; // 03.20: all models + shape state lists
+ constexpr size_t MaxMaterialBytes = 2048;
+-constexpr size_t MaterialCacheBudget = 2 * 1024 * 1024;
++constexpr size_t MaterialCacheBudget = 4 * 1024 * 1024;
+ struct MaterialMemo {
+   const void* address;
+   const PreparedMaterial* material;
+@@ -3616,7 +3616,7 @@
+ // The GX producer owns the lookup tables. The worker only reads immutable
+ // records, which live until process exit. Keeping a fixed budget avoids
+ // recycling a record while a token referencing it is still in the FIFO.
+-static std::array<MaterialMemo, 1024> s_materialMemo{};
++static std::array<MaterialMemo, 4096> s_materialMemo{}; // 03.20: all models' materials
+ static std::unordered_multimap<u32, std::unique_ptr<const PreparedMaterial>> s_preparedMaterials;
+ static std::array<std::atomic<const PreparedMaterial*>, MaxPreparedMaterials> s_materialRecords{};
+ static size_t s_materialCacheBytes = 0;
+@@ -3655,9 +3655,10 @@
+     s_materialBypass.fetch_add(1, std::memory_order_relaxed);
+ }
+ 
+-static const PreparedMaterial* find_prepared_material(const void* address, u32 size) {
++static const PreparedMaterial* find_prepared_material(const void* address, u32 size, bool* parseFailed = nullptr) {
+   if (!address || size <= 7 || size > MaxMaterialBytes) {
+     s_materialRejectedSize.fetch_add(1, std::memory_order_relaxed);
++    if (parseFailed) *parseFailed = true;
+     return nullptr;
+   }
+ 
+@@ -3695,23 +3696,31 @@
+     case GX_NOP:
+       break;
+     case GX_LOAD_BP_REG:
+-      if (size - pos < 4)
++      if (size - pos < 4) {
++        if (parseFailed) *parseFailed = true;
+         return nullptr;
++      }
+       material->operations.push_back({read_u32(bytes + pos, true), 0, MaterialRegister::BP});
+       pos += 4;
+       break;
+     case GX_LOAD_CP_REG:
+-      if (size - pos < 5)
++      if (size - pos < 5) {
++        if (parseFailed) *parseFailed = true;
+         return nullptr;
++      }
+       material->operations.push_back({read_u32(bytes + pos + 1, true), bytes[pos], MaterialRegister::CP});
+       pos += 5;
+       break;
+     case GX_LOAD_XF_REG: {
+-      if (size - pos < 4)
++      if (size - pos < 4) {
++        if (parseFailed) *parseFailed = true;
+         return nullptr;
++      }
+       const auto count = (read_u32(bytes + pos, true) >> 16) + 1;
+-      if (count > (size - pos - 4) / 4)
++      if (count > (size - pos - 4) / 4) {
++        if (parseFailed) *parseFailed = true;
+         return nullptr;
++      }
+       material->operations.push_back({pos, 0, MaterialRegister::XF});
+       pos += (count + 1) * 4;
+       break;
+@@ -3719,11 +3728,14 @@
+     default:
+       if (s_materialRejectedOpcode.load(std::memory_order_relaxed) == 0)
+         s_materialRejectedOpcode.store(0x100u | opcode, std::memory_order_relaxed);
++      if (parseFailed) *parseFailed = true;
+       return nullptr;
+     }
+   }
+-  if (material->operations.empty())
++  if (material->operations.empty()) {
++    if (parseFailed) *parseFailed = true;
+     return nullptr;
++  }
+ 
+   const size_t entryBytes = sizeof(PreparedMaterial) + size +
+                             material->operations.capacity() * sizeof(MaterialOperation);
+@@ -3803,26 +3815,40 @@
+   const void* address;
+   const PreparedMaterial* last;
+   u32 contents;
++  u32 rejectedSize; // 03.20: a list that holds something else (vertices, array pointers)
+ };
+-static std::array<NativeMaterialSlot, 512> s_nativeMaterialSlots{};
++static std::array<NativeMaterialSlot, 4096> s_nativeMaterialSlots{};
+ static u32 s_nativeMaterialLists = 0, s_nativeMaterialFallbacks = 0, s_nativeMaterialBlocked = 0,
+            s_nativeMaterialBp = 0;
+ constexpr u32 NativeMaterialMaxContents = 8;
+ 
+-extern "C" bool aurora_vita_queue_native_material(const void* data, u32 size) {
++static u32 s_nativeStateLists = 0, s_nativeStateRejected = 0;
++
++extern "C" bool aurora_vita_queue_native_material(const void* data, u32 size, int stateList) {
+   const auto key = reinterpret_cast<uintptr_t>(data);
+   auto& slot = s_nativeMaterialSlots[((key >> 5) ^ (key >> 14)) % s_nativeMaterialSlots.size()];
+   if (slot.address != data) {
+-    slot = {data, nullptr, 0};
++    slot = {data, nullptr, 0, 0};
++  } else if (slot.rejectedSize == size) {
++    ++s_nativeStateRejected;
++    return false;
+   } else if (slot.contents > NativeMaterialMaxContents) {
+     ++s_nativeMaterialBlocked;
+     return false;
+   }
+-  const auto* material = find_prepared_material(data, size);
++  bool parseFailed = false;
++  const auto* material = find_prepared_material(data, size, &parseFailed);
+   if (!material) {
+-    ++s_nativeMaterialFallbacks;
++    if (parseFailed) {
++      slot.rejectedSize = size;
++      ++s_nativeStateRejected;
++    } else {
++      ++s_nativeMaterialFallbacks;
++    }
+     return false;
+   }
++  if (stateList)
++    ++s_nativeStateLists;
+   if (material != slot.last) {
+     slot.last = material;
+     ++slot.contents;
+@@ -3847,6 +3873,25 @@
+   return true;
+ }
+ 
++// 03.20 ALL MODELS NATIVE: the records live until this reset, called when a stage is created
++// (vita_runtime_hooks.cpp) after the worker has drained every token, so each stage starts with
++// the whole budget instead of the materials of every stage visited before.
++static u32 s_nativeMaterialResets = 0;
++extern "C" void aurora_vita_native_material_reset() {
++  if (!fifo::threaded())
++    return;
++  fifo::drain();
++  VitaHostAllocScope hostAlloc;
++  for (auto& record : s_materialRecords)
++    record.store(nullptr, std::memory_order_relaxed);
++  s_preparedMaterials.clear();
++  s_materialMemo.fill(MaterialMemo{});
++  s_nativeMaterialSlots.fill(NativeMaterialSlot{});
++  s_materialCacheBytes = 0;
++  s_materialCacheEntries.store(0, std::memory_order_relaxed);
++  ++s_nativeMaterialResets;
++}
++
+ extern "C" void aurora_vita_native_material_stats(u32* out) {
+   out[0] = s_nativeMaterialLists;
+   out[1] = s_nativeMaterialFallbacks;
+@@ -3855,6 +3900,10 @@
+   out[4] = static_cast<u32>(s_preparedMaterials.size());
+   out[5] = static_cast<u32>(s_materialCacheBytes);
+   out[6] = s_materialRejectedOpcode.load(std::memory_order_relaxed);
++  out[7] = s_nativeMaterialResets;
++  out[8] = s_nativeStateLists;
++  out[9] = s_nativeStateRejected;
++  s_nativeStateLists = s_nativeStateRejected = 0;
+   s_nativeMaterialLists = s_nativeMaterialFallbacks = s_nativeMaterialBlocked = s_nativeMaterialBp = 0;
+ }
+ 

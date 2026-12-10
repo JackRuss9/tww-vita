@@ -500,3 +500,13 @@ ordenar, no para ms exactos):
 - Pendiente del punto 1: materiales nativos de todos los actores; programa y uniformes de cada
   material resueltos una vez; matrices de huesos como único dato por fotograma.
 
+## 03.20 (por probar)
+
+- 03.19: sin fallos visuales; texto/ventanas nativos OK; Link 100 % fichas, caché estable.
+- Vibración: la PS Vita no tiene motor; descartado.
+- ALL MODELS NATIVE y NATIVE STATE LISTS ON/OFF (mar, isla, mazmorra, tienda, cambio de
+  escenario): actores, objetos y salas iguales (colores, texturas animadas, agua, transparencias).
+  `vita-all-native` (state_rejected, fallbacks), `vita-link-native` (cached, cache_kb), fases
+  `opa_p`/`opa`/`opa_bg`/`xlu_bg` y `vita-phase game` (hilo del juego).
+- 03.21: cerrar el punto 1 (programa y uniformes por material; dibujo nativo por forma).
+

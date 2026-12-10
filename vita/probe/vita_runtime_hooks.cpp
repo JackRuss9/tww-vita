@@ -107,8 +107,11 @@ extern "C" void pc_tev_survey_location()
                static_cast<unsigned long long>(sceKernelGetSystemTimeWide() / 1000));
 }
 
+extern "C" void aurora_vita_native_material_reset(); // 03.20 command_processor.cpp
+
 extern "C" void pc_stage_created(const char *stage, int room, int files, int dzs)
 {
+    aurora_vita_native_material_reset();
     pc::writef(2, "stage %.8s room=%d files=%d dzs=%d t_ms=%llu\n", stage, room, files, dzs,
                static_cast<unsigned long long>(sceKernelGetSystemTimeWide() / 1000));
     pc_milestone("vita-stage-created");

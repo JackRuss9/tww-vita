@@ -1,0 +1,60 @@
+diff --git a/game/src/JSystem/J3DGraphBase/J3DMaterial.cpp b/game/src/JSystem/J3DGraphBase/J3DMaterial.cpp
+--- a/game/src/JSystem/J3DGraphBase/J3DMaterial.cpp
++++ b/game/src/JSystem/J3DGraphBase/J3DMaterial.cpp
+@@ -204,14 +204,26 @@
+ extern "C" {
+ int tww_vita_link_native = 1;
+ unsigned tww_vita_link_native_calls;
++// 03.20 ALL MODELS NATIVE (vita_menu.cpp): the same for every J3D model (actors, objects,
++// rooms), not only Link's.
++int tww_vita_all_native = 1;
++unsigned tww_vita_all_native_calls;
+ extern const void* tww_vita_link_native_models[32];
+ extern unsigned tww_vita_link_native_model_count;
+ bool aurora_vita_native_material_list(const void* data, u32 nbytes);
+ }
+ 
+-static bool vitaNativeMaterialModel() {
+-    if (!tww_vita_link_native || tww_vita_link_native_model_count == 0)
++static bool vitaNativeMaterialModel(bool shared) {
++    if (!tww_vita_link_native && !tww_vita_all_native)
+         return false;
++    // A shared list may be loaded outside a packet's draw: j3dSys's packet is then not this
++    // material's, so it is not looked at.
++    if (shared) {
++        if (!tww_vita_all_native)
++            return false;
++        ++tww_vita_all_native_calls;
++        return true;
++    }
+     J3DMatPacket* matPacket = j3dSys.getMatPacket();
+     J3DShapePacket* shapePacket = matPacket ? matPacket->getShapePacket() : NULL;
+     J3DModel* model = shapePacket ? shapePacket->getModel() : NULL;
+@@ -219,17 +231,23 @@
+         return false;
+     const void* data = model->getModelData();
+     for (unsigned k = 0; k < tww_vita_link_native_model_count; ++k) {
+-        if (tww_vita_link_native_models[k] == data)
++        if (tww_vita_link_native_models[k] == data) {
++            if (!tww_vita_link_native)
++                return false;
++            ++tww_vita_link_native_calls;
+             return true;
++        }
+     }
+-    return false;
++    if (!tww_vita_all_native)
++        return false;
++    ++tww_vita_all_native_calls;
++    return true;
+ }
+ #endif
+ 
+ static void callMaterialList(const J3DDisplayListObj* list, [[maybe_unused]] MaterialListOrigin origin) {
+ #ifdef __vita__
+-    if (vitaNativeMaterialModel()) {
+-        ++tww_vita_link_native_calls;
++    if (vitaNativeMaterialModel(origin == MaterialListOrigin::Shared)) {
+         if (aurora_vita_native_material_list(list->getDisplayList(0), list->getDisplayListSize()))
+             return;
+     }
