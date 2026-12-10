@@ -1,0 +1,433 @@
+diff --git a/include/dolphin/gx/GXAurora.h b/include/dolphin/gx/GXAurora.h
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -172,6 +172,15 @@
+ int GXVitaNativeQuad(const GXVitaNativeQuadData* q);
+ // 03.22: q = 4 vertices of (x, y, z, s, t). 0: draw it with GX as usual.
+ int GXVitaNativeParticle(const f32* q);
++// 03.36 WEATHER BATCH: n quads (q: n * 20 floats as above) in one block; before each quad, the
++// TEV colour registers in colours[i] (count 0-2) are set as GXSetTevColor would.
++typedef struct {
++  u32 count;
++  u32 id[2];
++  u8 color[2][4]; // GXColor r, g, b, a
++} GXVitaQuadColors;
++#define GX_LOAD_AURORA_NATIVE_PARTICLES 0x003C
++int GXVitaNativeParticles(const f32* q, const GXVitaQuadColors* colours, u32 n);
+ // 03.31 BULK VERTICES: whole GX draw commands (big-endian bytes) in one write. layout:
+ #define GX_VITA_BULK_POS_IDX16_TEX_F32 1u // position index16, tex0 direct F32 st
+ #define GX_VITA_BULK_POS_F32_TEX_F32 2u   // position direct F32 xyz, tex0 direct F32 st
+diff --git a/lib/dolphin/gx/GXDispList.cpp b/lib/dolphin/gx/GXDispList.cpp
+--- a/lib/dolphin/gx/GXDispList.cpp
++++ b/lib/dolphin/gx/GXDispList.cpp
+@@ -16,6 +16,118 @@
+ extern "C" bool aurora_vita_queue_prepared_shape(const void* data, u32 bytes);
+ extern "C" bool aurora_vita_queue_prepared_material(const void* data, u32 bytes);
+ extern "C" void aurora_vita_note_material_call(u32 origin, bool eligible);
++extern "C" void aurora_vita_register_prepared_shape(const void* owner, const u8* original, u32 size, u32 stride, unsigned nativeMode);
++extern "C" void aurora_vita_unregister_prepared_shapes(const void* owner);
++extern "C" void aurora_vita_unregister_prepared_shape(const void* original);
++#include <unordered_map>
++
++// tww-vita 03.36 AUTO NATIVE LISTS: a geometry-only display list called by the game (grass,
++// trees, flowers, object parts...) is copied once into a prepared shape (the same path as Link
++// and the room models, mode 0: current state and arrays) and then sent as a token. The list is
++// hashed on each call; one that changes is dropped and stays a GX list.
++extern "C" int aurora_vita_auto_lists;
++int aurora_vita_auto_lists = 1;
++extern "C" unsigned aurora_vita_auto_list_stats[4]; // tokens, registered, rejected, changed
++unsigned aurora_vita_auto_list_stats[4];
++static const char s_autoListOwner = 0;
++struct AutoListEntry {
++  u32 size = 0, hash = 0;
++  u8 state = 0; // 1 registered, 2 not a geometry list / changed
++};
++static std::unordered_map<const void*, AutoListEntry> s_autoLists;
++constexpr size_t MaxAutoLists = 256; // ~4 KiB mapped each, inside the 2 MiB prepared shape budget
++
++static u32 vita_auto_stride() {
++  // Indexed attributes only (and the 1-byte matrix indices), as the room shapes (d_a_bg.cpp).
++  const u32 lo = __gx->vcdLo, hi = __gx->vcdHi;
++  if (__gx->hasBiNrms)
++    return 0;
++  u32 stride = 0;
++  for (int i = 0; i <= 8; ++i)
++    if ((lo >> i) & 1u)
++      stride += 1;
++  const auto add = [&](u32 type) {
++    if (type == 1)
++      return false; // direct data
++    stride += type == 2 ? 1 : type == 3 ? 2 : 0;
++    return true;
++  };
++  for (int shift = 9; shift <= 15; shift += 2)
++    if (!add((lo >> shift) & 3u))
++      return 0;
++  for (int shift = 0; shift <= 14; shift += 2)
++    if (!add((hi >> shift) & 3u))
++      return 0;
++  return stride;
++}
++
++static bool vita_auto_is_geometry(const u8* bytes, u32 size, u32 stride) {
++  bool any = false;
++  for (u32 pos = 0; pos < size;) {
++    const u8 cmd = bytes[pos++];
++    if (!cmd)
++      continue;
++    if ((cmd != GX_TRIANGLES && cmd != GX_TRIANGLESTRIP && cmd != GX_TRIANGLEFAN && cmd != GX_QUADS) || size - pos < 2)
++      return false;
++    const u32 count = (u32(bytes[pos]) << 8) | bytes[pos + 1];
++    pos += 2;
++    if (count * stride > size - pos)
++      return false;
++    pos += count * stride;
++    any = true;
++  }
++  return any;
++}
++
++static bool vita_auto_list(const void* data, u32 nbytes) {
++  if (!aurora_vita_auto_lists || nbytes < 4 || nbytes > 16384)
++    return false;
++  const auto* bytes = static_cast<const u8*>(data);
++  u32 hash = 2166136261u;
++  for (u32 i = 0; i < nbytes; ++i)
++    hash = (hash ^ bytes[i]) * 16777619u;
++  auto it = s_autoLists.find(data);
++  if (it != s_autoLists.end()) {
++    auto& e = it->second;
++    if (e.state == 2)
++      return false;
++    if (e.size != nbytes || e.hash != hash) {
++      // Same address, other content: forget the copy (drains the worker) and keep it on GX.
++      aurora_vita_unregister_prepared_shape(data);
++      e.state = 2;
++      ++aurora_vita_auto_list_stats[3];
++      return false;
++    }
++  } else {
++    if (s_autoLists.size() >= MaxAutoLists * 4)
++      return false;
++    AutoListEntry e{nbytes, hash, 2};
++    const u32 stride = vita_auto_stride();
++    size_t registered = 0;
++    for (const auto& kv : s_autoLists)
++      registered += kv.second.state == 1;
++    if (stride && registered < MaxAutoLists && vita_auto_is_geometry(bytes, nbytes, stride)) {
++      aurora_vita_register_prepared_shape(&s_autoListOwner, bytes, nbytes, stride, 0);
++      e.state = 1;
++      ++aurora_vita_auto_list_stats[1];
++    } else {
++      ++aurora_vita_auto_list_stats[2];
++    }
++    it = s_autoLists.emplace(data, e).first;
++    if (e.state != 1)
++      return false;
++  }
++  if (!aurora_vita_queue_prepared_shape(data, nbytes))
++    return false;
++  ++aurora_vita_auto_list_stats[0];
++  return true;
++}
++
++// Called when a stage is created (vita_runtime_hooks.cpp): the lists of the last stage go.
++extern "C" void aurora_vita_auto_lists_reset() {
++  aurora_vita_unregister_prepared_shapes(&s_autoListOwner);
++  s_autoLists.clear();
++}
+ #endif
+ 
+ extern "C" {
+@@ -233,8 +345,10 @@
+   // GX THREAD: the list is copied into the FIFO for the worker, as upstream Aurora does.
+   if (aurora::gx::fifo::threaded()) {
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+-    const bool prepared = materialOrigin >= 0 ? aurora_vita_queue_prepared_material(data, nbytes)
+-                                              : aurora_vita_queue_prepared_shape(data, nbytes);
++    bool prepared = materialOrigin >= 0 ? aurora_vita_queue_prepared_material(data, nbytes)
++                                        : aurora_vita_queue_prepared_shape(data, nbytes);
++    if (!prepared && materialOrigin < 0)
++      prepared = vita_auto_list(data, nbytes);
+     // tww-vita 03.20 NATIVE STATE LISTS: a shape list that only sets registers (VCD/VAT,
+     // matrices, texture matrices, colours) goes to the worker once and then as a token, like
+     // the native materials. Lists with anything else (vertices, array pointers) stay as before.
+diff --git a/lib/dolphin/gx/GXVert.cpp b/lib/dolphin/gx/GXVert.cpp
+--- a/lib/dolphin/gx/GXVert.cpp
++++ b/lib/dolphin/gx/GXVert.cpp
+@@ -572,8 +572,49 @@
+ 
+ extern "C" {
+ 
++// tww-vita 03.36 GXBEGIN CENSUS: immediate-mode draws by caller, to find what still draws by GX
++// (vita_gxm_frames.cpp prints the top callers per frame).
++int aurora_vita_begin_census = 1;
++static uintptr_t s_beginCaller[128];
++static u32 s_beginCount[128], s_beginVerts[128];
++static void vita_begin_note(uintptr_t caller, u16 verts) {
++  u32 h = u32((caller >> 1) * 2654435761u) >> 25;
++  for (u32 i = 0; i < 128; ++i, h = (h + 1) & 127) {
++    if (s_beginCaller[h] == caller || s_beginCaller[h] == 0) {
++      s_beginCaller[h] = caller;
++      ++s_beginCount[h];
++      s_beginVerts[h] += verts;
++      return;
++    }
++  }
++}
++// Fills up to max (caller, calls, vertices) triples, most calls first, and clears the table.
++u32 GXVitaBeginCensus(uintptr_t* callers, u32* calls, u32* verts, u32 max) {
++  u32 n = 0;
++  for (u32 k = 0; k < max; ++k) {
++    u32 best = 128;
++    for (u32 i = 0; i < 128; ++i)
++      if (s_beginCaller[i] && s_beginCount[i] && (best == 128 || s_beginCount[i] > s_beginCount[best]))
++        best = i;
++    if (best == 128)
++      break;
++    callers[n] = s_beginCaller[best];
++    calls[n] = s_beginCount[best];
++    verts[n] = s_beginVerts[best];
++    s_beginCount[best] = 0;
++    ++n;
++  }
++  for (u32 i = 0; i < 128; ++i) {
++    s_beginCaller[i] = 0;
++    s_beginCount[i] = s_beginVerts[i] = 0;
++  }
++  return n;
++}
++
+ void GXBegin(GXPrimitive primitive, GXVtxFmt vtxFmt, u16 nVerts) {
+   CHECK(!sInBegin, "GXBegin: called without matching GXEnd");
++  if (aurora_vita_begin_census)
++    vita_begin_note(reinterpret_cast<uintptr_t>(__builtin_return_address(0)), nVerts);
+ 
+   // Flush dirty state before starting a draw
+   if (__gx->dirtyState != 0) {
+@@ -717,6 +758,73 @@
+   return 1;
+ }
+ 
++// tww-vita 03.36 WEATHER BATCH: header [aurora][u16 sub][u16 n][u32 body bytes], then per quad
++// [u8 bp count][bp words][83-byte quad draw as GXVitaNativeParticle sends it].
++static u32 vita_tev_color_bp(u32 id, const u8* c, bool bg) {
++  return bg ? ((0xE1u + id * 2u) << 24) | (u32(c[1]) << 12) | c[2] : ((0xE0u + id * 2u) << 24) | (u32(c[3]) << 12) | c[0];
++}
++int GXVitaNativeParticles(const f32* q, const GXVitaQuadColors* colours, u32 n) {
++  if (n == 0)
++    return 1;
++  if (n > 64 || sInBegin || aurora::gx::fifo::in_display_list() || !aurora::gx::fifo::threaded())
++    return 0;
++  if (__gx->dirtyState != 0)
++    __GXSetDirtyState();
++  if (*reinterpret_cast<u32*>(&__gx->vNum) != 0)
++    __GXSendFlushPrim();
++  ensure_vtx_cache(GX_VTXFMT0);
++  const auto& pos = attr_cache(GX_VA_POS);
++  const auto& tex = attr_cache(GX_VA_TEX0);
++  if (sVtxCache.first != GX_VA_POS || pos.type != GX_DIRECT || pos.fmt.type != GX_F32 || pos.expected != 3 ||
++      pos.next != GX_VA_TEX0 || tex.type != GX_DIRECT || tex.fmt.type != GX_F32 || tex.expected != 2 ||
++      tex.next != GX_VA_NULL)
++    return 0;
++  static u8 packet[9 + 64 * (1 + 4 * 4 + 83)];
++  u32 out = 9;
++  const auto put32 = [&](u32 v) {
++    packet[out] = u8(v >> 24);
++    packet[out + 1] = u8(v >> 16);
++    packet[out + 2] = u8(v >> 8);
++    packet[out + 3] = u8(v);
++    out += 4;
++  };
++  for (u32 i = 0; i < n; ++i) {
++    const auto& c = colours[i];
++    const u32 count = c.count > 2 ? 2 : c.count;
++    packet[out++] = u8(count * 2);
++    for (u32 k = 0; k < count; ++k) {
++      const u32 ra = vita_tev_color_bp(c.id[k], c.color[k], false), bg = vita_tev_color_bp(c.id[k], c.color[k], true);
++      put32(ra);
++      put32(bg);
++      // The game thread's BP filter must know what the worker now holds.
++      aurora::gx::fifo::shadow_bp(ra);
++      aurora::gx::fifo::shadow_bp(bg);
++    }
++    packet[out++] = u8(GX_VTXFMT0 | GX_QUADS);
++    packet[out++] = 0;
++    packet[out++] = 4;
++    for (int k = 0; k < 20; ++k) {
++      u32 bits;
++      std::memcpy(&bits, &q[i * 20 + k], 4);
++      put32(bits);
++    }
++  }
++  const u32 body = out - 9;
++  packet[0] = GX_LOAD_AURORA;
++  packet[1] = u8(GX_LOAD_AURORA_NATIVE_PARTICLES >> 8);
++  packet[2] = u8(GX_LOAD_AURORA_NATIVE_PARTICLES);
++  packet[3] = u8(n >> 8);
++  packet[4] = u8(n);
++  packet[5] = u8(body >> 24);
++  packet[6] = u8(body >> 16);
++  packet[7] = u8(body >> 8);
++  packet[8] = u8(body);
++  aurora::gx::fifo::write_data(packet, out);
++  aurora::gx::fifo::publish_batched();
++  __gx->bpSent = 1;
++  return 1;
++}
++
+ // tww-vita 03.31 FAST VERTICES: inside GXBegin, when the attribute being written is a direct
+ // F32 position / texture coordinate or a 16-bit position index, the bytes go out in one write
+ // (what write_numeric_attr would emit) instead of a component at a time.
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -663,6 +663,53 @@
+ // 03.33 NATIVE QUAD CACHE: bumped by every command that can change the state a native quad reads
+ // (textures, raster, matrices); TEV colour registers (BP 0xE0-0xE7) and native quads do not.
+ static u32 s_n2dStateGen = 1;
++// 03.36: a BP write that repeats the register's last value (a texture loaded again per quad) does
++// not change the state either. Mask writes (0xFE) and the action registers always count.
++extern "C" int aurora_vita_n2d_same_skip;
++int aurora_vita_n2d_same_skip = 1; // vita_menu.cpp QUAD CACHE SAME-VALUE SKIP
++static u32 s_n2dBpShadow[256];
++static u8 s_n2dBpValid[256];
++static bool s_n2dBpMasked = false;
++static inline void vita_n2d_gen_bp(u32 value) {
++  const u32 reg = value >> 24;
++  if (reg >= 0xE0u && reg <= 0xE7u)
++    return;
++  if (reg == 0xFEu) {
++    s_n2dBpMasked = true;
++    ++s_n2dStateGen;
++    return;
++  }
++  const bool action = reg == 0x45u || reg == 0x47u || reg == 0x48u || reg == 0x52u || reg == 0x64u ||
++                      reg == 0x65u || reg == 0x66u || reg == 0x67u;
++  if (aurora_vita_n2d_same_skip && !action && !s_n2dBpMasked && s_n2dBpValid[reg] && s_n2dBpShadow[reg] == value)
++    return;
++  s_n2dBpShadow[reg] = value;
++  s_n2dBpValid[reg] = !s_n2dBpMasked && !action;
++  s_n2dBpMasked = false;
++  ++s_n2dStateGen;
++}
++// Same for a texture object load that repeats the map's last one byte for byte.
++static u8 s_n2dTexObjShadow[8][34];
++static u8 s_n2dTexObjValid[8];
++static inline bool vita_n2d_texobj_same(const u8* payload) {
++  const u32 map = payload[0];
++  if (!aurora_vita_n2d_same_skip || map >= 8)
++    return false;
++  if (s_n2dTexObjValid[map] && std::memcmp(s_n2dTexObjShadow[map], payload, 34) == 0)
++    return true;
++  std::memcpy(s_n2dTexObjShadow[map], payload, 34);
++  s_n2dTexObjValid[map] = 1;
++  return false;
++}
++static inline void vita_n2d_shadow_reset() {
++  std::memset(s_n2dBpValid, 0, sizeof(s_n2dBpValid));
++  std::memset(s_n2dTexObjValid, 0, sizeof(s_n2dTexObjValid));
++}
++static std::atomic<u32> s_particleBatches{0}, s_particleBatchLost{0}; // 03.36 WEATHER BATCH
++extern "C" void GXVitaWeatherBatchStats(u32* out2) {
++  out2[0] = s_particleBatches.exchange(0, std::memory_order_relaxed);
++  out2[1] = s_particleBatchLost.exchange(0, std::memory_order_relaxed);
++}
+ #define VITA_N2D_GEN() (++s_n2dStateGen)
+ #else
+ #define VITA_N2D_GEN() ((void)0)
+@@ -702,8 +749,9 @@
+       CHECK(pos + 4 <= size, "BP reg read overrun");
+       u32 value = read_u32(data + pos, bigEndian);
+       pos += 4;
+-      if ((value >> 24) < 0xE0u || (value >> 24) > 0xE7u)
+-        VITA_N2D_GEN();
++#ifdef TWW_GXM_RUNTIME_SHADERS
++      vita_n2d_gen_bp(value);
++#endif
+       handle_bp(value, bigEndian);
+       break;
+     }
+@@ -795,6 +843,29 @@
+         pos += 85;
+         continue;
+       }
++      // 03.36 WEATHER BATCH: n quads, each with its TEV colour writes (see GXVitaNativeParticles).
++      if (size - pos >= 8 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_NATIVE_PARTICLES) {
++        const u32 n = read_u16(data + pos + 2, bigEndian);
++        const u32 body = read_u32(data + pos + 4, bigEndian);
++        CHECK(size - pos >= 8 + body, "GX_LOAD_AURORA_NATIVE_PARTICLES read overrun");
++        if (!gfx::staging_has_space({n * (1024u + 8u) + 2048u, 0, n * (256u + 8u) + 512u, 0}))
++          return commandStart;
++        const u8* p = data + pos + 8;
++        const u8* end = p + body;
++        u32 quads = 0;
++        while (p < end && quads < n) {
++          const u32 words = *p++;
++          for (u32 w = 0; w < words; ++w, p += 4)
++            handle_bp(read_u32(p, true), bigEndian);
++          if (vita_native_particle(p) == DrawStep::BatchFull)
++            s_particleBatchLost.fetch_add(1, std::memory_order_relaxed);
++          p += 83;
++          ++quads;
++        }
++        s_particleBatches.fetch_add(1, std::memory_order_relaxed);
++        pos += 8 + body;
++        continue;
++      }
+       if (size - pos >= 10 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_PREPARED_SHAPE) {
+         VITA_N2D_GEN();
+         const auto address = read_u64(data + pos + 2, bigEndian);
+@@ -803,8 +874,18 @@
+         pos += 10;
+         continue;
+       }
+-      if (size - pos < 2 || read_u16(data + pos, bigEndian) != GX_LOAD_AURORA_NATIVE_QUAD)
++      if (size - pos >= 2 + 34 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_TEXOBJ) {
++        if (!vita_n2d_texobj_same(data + pos + 2))
++          VITA_N2D_GEN();
++      } else if (size - pos < 2 || read_u16(data + pos, bigEndian) != GX_LOAD_AURORA_NATIVE_QUAD) {
+         VITA_N2D_GEN();
++        // Destroying or invalidating textures, tasks: forget the shadows.
++        if (size - pos >= 2) {
++          const u16 sub = read_u16(data + pos, bigEndian);
++          if (sub >= GX_LOAD_AURORA_DESTROY_TEXOBJ && sub <= GX_LOAD_AURORA_RUN_TASK)
++            vita_n2d_shadow_reset();
++        }
++      }
+ #endif
+       if (!handle_aurora(data, pos, size, bigEndian)) {
+         return size;
+@@ -3616,6 +3697,18 @@
+   }
+ }
+ 
++// tww-vita 03.36: one prepared shape (an auto native list whose content changed).
++extern "C" void aurora_vita_unregister_prepared_shape(const void* original) {
++  {
++    std::lock_guard lock(s_preparedShapeMutex);
++    if (s_preparedShapes.find(original) == s_preparedShapes.end())
++      return;
++  }
++  fifo::drain();
++  std::lock_guard lock(s_preparedShapeMutex);
++  s_preparedShapes.erase(original);
++}
++
+ // Material lists are copied at preparation time. The double-buffered game lists
+ // can then be patched, freed or moved while the worker still holds a token.
+ enum class MaterialRegister : u8 { BP, XF, CP, Aurora };
+@@ -5182,11 +5275,8 @@
+   // 03.34: a hit also needs the same frame and its texture bind group still registered.
+   bool hit = aurora_vita_n2d_cache && cache.gen == s_n2dStateGen && cache.epoch == cacheEpoch &&
+              cache.frame == cacheFrame && cache.two == two;
+-  if (hit && cache.ok &&
+-      gfx::find_bind_group(cache.groups.textureBindGroup) != cache.groups.resolvedTextureBindGroup) {
+-    hit = false;
+-    s_n2dCacheStale.fetch_add(1, std::memory_order_relaxed);
+-  }
++  // 03.36: no bind-group lookup on a hit (03.34 added it while hunting the crash that 03.35
++  // traced to unaligned vertices); the frame key keeps the groups of this frame.
+   if (hit) {
+     s_n2dCacheHits.fetch_add(1, std::memory_order_relaxed);
+     if (cache.noTex) {

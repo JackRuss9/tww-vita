@@ -634,7 +634,17 @@ ordenar, no para ms exactos):
   en el título y repetir (y después NATIVE WEATHER OFF) para separar la causa.
 - Las mismas pruebas de la 03.33 (caché ON/OFF, NATIVE WEATHER ON/OFF, mazmorra con 2D).
 
-## 03.35 (por probar)
+## 03.35 (probada: sin cierres; caché -11 ms en worker con lluvia)
 
 - Con el truco de lluvia: entrar al mar desde el título (antes se cerraba al cargar sea room 0).
 - Después, las pruebas de la 03.33 (NATIVE QUAD CACHE y NATIVE WEATHER ON/OFF con lluvia; mazmorra).
+
+## 03.36 (por probar)
+
+- Lluvia en el mar: WEATHER BATCH ON/OFF (con NATIVE WEATHER ON): debe bajar el `filter` del worker
+  (9 ms en 03.35) y ganar a NATIVE WEATHER OFF.
+- Bosque Prohibido: QUAD CACHE SAME-VALUE SKIP ON/OFF: `misses_per_frame` debe bajar.
+- AUTO NATIVE LISTS ON/OFF en isla con hierba/árboles/flores (Isla Initia, Isla Dragón), Bosque
+  Prohibido y una mazmorra con enemigos: nada debe desaparecer, parpadear ni deformarse;
+  `vita-auto-lists tokens_per_frame` > 0.
+- GXBEGIN CENSUS: pasar por menús, mapa, mar, islas: el log dirá qué dibuja aún por GX inmediato.

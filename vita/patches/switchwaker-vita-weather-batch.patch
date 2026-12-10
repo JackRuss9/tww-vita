@@ -1,0 +1,219 @@
+diff --git a/game/src/d/d_kankyo_rain.cpp b/game/src/d/d_kankyo_rain.cpp
+--- a/game/src/d/d_kankyo_rain.cpp
++++ b/game/src/d/d_kankyo_rain.cpp
+@@ -3961,14 +3961,20 @@
+ int tww_vita_weather_native = 1;
+ unsigned tww_vita_weather_quads, tww_vita_weather_gx_quads;
+ static void vita_weather_quad(const f32* p, f32 m) {
++    // m < 0 (03.36): p is already 4 vertices of (x, y, z, s, t).
+     const f32 st[8] = {0.0f, 0.0f, m, 0.0f, m, m, 0.0f, m};
+     f32 q[20];
+-    for (int k = 0; k < 4; k++) {
+-        q[k * 5 + 0] = p[k * 3 + 0];
+-        q[k * 5 + 1] = p[k * 3 + 1];
+-        q[k * 5 + 2] = p[k * 3 + 2];
+-        q[k * 5 + 3] = st[k * 2 + 0];
+-        q[k * 5 + 4] = st[k * 2 + 1];
++    if (m < 0.0f) {
++        for (int k = 0; k < 20; k++)
++            q[k] = p[k];
++    } else {
++        for (int k = 0; k < 4; k++) {
++            q[k * 5 + 0] = p[k * 3 + 0];
++            q[k * 5 + 1] = p[k * 3 + 1];
++            q[k * 5 + 2] = p[k * 3 + 2];
++            q[k * 5 + 3] = st[k * 2 + 0];
++            q[k * 5 + 4] = st[k * 2 + 1];
++        }
+     }
+     if (tww_vita_weather_native && GXVitaNativeParticle(q)) {
+         ++tww_vita_weather_quads;
+@@ -3982,6 +3988,89 @@
+     }
+     GXEnd();
+ }
++// 03.36 WEATHER BATCH (vita_menu.cpp): rain, splashes and snow send up to 48 quads per block
++// (aurora GXVitaNativeParticles) with each rain drop's colour inside the block instead of a
++// GXSetTevColor between them. Without the batch, the quads go one by one as in 03.32.
++// Same layout as GXVitaQuadColors (aurora GXAurora.h).
++struct GXVitaQuadColors {
++    u32 count;
++    u32 id[2];
++    GXColor color[2];
++};
++extern "C" int GXVitaNativeParticles(const f32* q, const void* colours, u32 n);
++extern "C" int tww_vita_weather_batch;
++extern "C" unsigned tww_vita_weather_batches, tww_vita_weather_batch_fallbacks;
++int tww_vita_weather_batch = 1;
++unsigned tww_vita_weather_batches, tww_vita_weather_batch_fallbacks;
++static struct {
++    f32 q[48 * 20];
++    GXVitaQuadColors colours[48];
++    GXVitaQuadColors pending;
++    u32 n;
++    bool on;
++} s_vitaWb;
++static void vita_wb_begin() {
++    s_vitaWb.n = 0;
++    s_vitaWb.pending.count = 0;
++    s_vitaWb.on = tww_vita_weather_native && tww_vita_weather_batch;
++}
++static void vita_wb_flush() {
++    if (!s_vitaWb.on || s_vitaWb.n == 0)
++        return;
++    const u32 n = s_vitaWb.n;
++    s_vitaWb.n = 0;
++    if (GXVitaNativeParticles(s_vitaWb.q, s_vitaWb.colours, n)) {
++        ++tww_vita_weather_batches;
++        tww_vita_weather_quads += n;
++        return;
++    }
++    ++tww_vita_weather_batch_fallbacks;
++    for (u32 i = 0; i < n; i++) {
++        for (u32 k = 0; k < s_vitaWb.colours[i].count; k++)
++            GXSetTevColor((GXTevRegID)s_vitaWb.colours[i].id[k], s_vitaWb.colours[i].color[k]);
++        vita_weather_quad(&s_vitaWb.q[i * 20], -1.0f);
++    }
++}
++static void vita_wb_color(GXTevRegID id, GXColor c) {
++    if (!s_vitaWb.on) {
++        GXSetTevColor(id, c);
++        return;
++    }
++    auto& p = s_vitaWb.pending;
++    for (u32 k = 0; k < p.count; k++) {
++        if (p.id[k] == (u32)id) {
++            p.color[k] = c;
++            return;
++        }
++    }
++    if (p.count < 2) {
++        p.id[p.count] = id;
++        p.color[p.count] = c;
++        p.count++;
++    } else {
++        vita_wb_flush();
++        GXSetTevColor(id, c);
++    }
++}
++static void vita_wb_quad(const f32* p, f32 m) {
++    if (!s_vitaWb.on) {
++        vita_weather_quad(p, m);
++        return;
++    }
++    f32* q = &s_vitaWb.q[s_vitaWb.n * 20];
++    const f32 st[8] = {0.0f, 0.0f, m, 0.0f, m, m, 0.0f, m};
++    for (int k = 0; k < 4; k++) {
++        q[k * 5 + 0] = p[k * 3 + 0];
++        q[k * 5 + 1] = p[k * 3 + 1];
++        q[k * 5 + 2] = p[k * 3 + 2];
++        q[k * 5 + 3] = st[k * 2 + 0];
++        q[k * 5 + 4] = st[k * 2 + 1];
++    }
++    s_vitaWb.colours[s_vitaWb.n] = s_vitaWb.pending;
++    s_vitaWb.pending.count = 0;
++    if (++s_vitaWb.n == 48)
++        vita_wb_flush();
++}
+ #endif
+ 
+ /* 80095E8C-8009682C       .text dKyr_drawRain__FPA4_fPPUc */
+@@ -4070,6 +4159,9 @@
+     GXLoadPosMtxImm(drawMtx, GX_PNMTX0);
+     GXSetCurrentMtx(GX_PNMTX0);
+ 
++#if defined(__vita__)
++    vita_wb_begin();
++#endif
+     for (s32 i = 0; i < pPkt->mRainCount; i++) {
+ #if VERSION == VERSION_DEMO
+         f32 flipX = -1.0f;
+@@ -4079,7 +4171,11 @@
+             continue;
+ 
+         reg0.a = alpha * 14.0f;
++#if defined(__vita__)
++        vita_wb_color(GX_TEVREG0, reg0);
++#else
+         GXSetTevColor(GX_TEVREG0, reg0);
++#endif
+ 
+         p.x = pPkt->mEff[i].mBasePos.x + pPkt->mEff[i].mPos.x;
+         p.y = pPkt->mEff[i].mBasePos.y + pPkt->mEff[i].mPos.y;
+@@ -4151,7 +4247,7 @@
+                     pos[2].x + add_table[j].x, pos[2].y + add_table[j].y, pos[2].z + add_table[j].z,
+                     pos[3].x + add_table[j].x, pos[3].y + add_table[j].y, pos[3].z + add_table[j].z,
+                 };
+-                vita_weather_quad(vitaQuad, 0xFF / 256.0f);
++                vita_wb_quad(vitaQuad, 0xFF / 256.0f);
+             }
+ #else
+             GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+@@ -4168,6 +4264,9 @@
+         }
+     }
+ 
++#if defined(__vita__)
++    vita_wb_flush();
++#endif
+ #if VERSION > VERSION_JPN
+     GXSetClipMode(GX_CLIP_ENABLE);
+     J3DShape::resetVcdVatCache();
+@@ -4265,6 +4364,9 @@
+         scale = 0.2f;
+     }
+ 
++#if defined(__vita__)
++    vita_wb_begin();
++#endif
+     for (s32 i = 0; i < g_env_light.mRainCount >> 1; i++) {
+         cXyz pos[4], p;
+ 
+@@ -4302,7 +4404,7 @@
+                 pos[2].x, pos[2].y, pos[2].z,
+                 pos[3].x, pos[3].y, pos[3].z,
+             };
+-            vita_weather_quad(vitaQuad, 0x1FF / 256.0f);
++            vita_wb_quad(vitaQuad, 0x1FF / 256.0f);
+         }
+ #else
+         GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+@@ -4318,6 +4420,9 @@
+ #endif
+     }
+ 
++#if defined(__vita__)
++    vita_wb_flush();
++#endif
+ #if VERSION > VERSION_JPN
+     GXSetClipMode(GX_CLIP_ENABLE);
+     J3DShape::resetVcdVatCache();
+@@ -5086,6 +5191,9 @@
+     GXLoadPosMtxImm(drawMtx, GX_PNMTX0);
+     GXSetCurrentMtx(GX_PNMTX0);
+ 
++#if defined(__vita__)
++    vita_wb_begin();
++#endif
+     for (int i = 0; i < snow_packet->mEffCount; i++) {
+         sp7C.x = snow_packet->mEff[i].mBasePos.x + snow_packet->mEff[i].mPos.x;
+         sp7C.y = snow_packet->mEff[i].mBasePos.y + snow_packet->mEff[i].mPos.y;
+@@ -5146,7 +5254,7 @@
+                     pos[2].x + add_table[k].x, pos[2].y + add_table[k].y, pos[2].z + add_table[k].z,
+                     pos[3].x + add_table[k].x, pos[3].y + add_table[k].y, pos[3].z + add_table[k].z,
+                 };
+-                vita_weather_quad(vitaQuad, 0xFF / 256.0f);
++                vita_wb_quad(vitaQuad, 0xFF / 256.0f);
+             }
+ #else
+             GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+@@ -5163,6 +5271,9 @@
+         }
+     }
+ 
++#if defined(__vita__)
++    vita_wb_flush();
++#endif
+ #if VERSION > VERSION_JPN
+     GXSetClipMode(GX_CLIP_ENABLE);
+     J3DShape::resetVcdVatCache();

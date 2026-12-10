@@ -8,6 +8,7 @@
 #include "pc/pc_harness.h"
 
 #include <cstdlib>
+#include <cstdio>
 #include <cstring>
 #include <exception>
 
@@ -266,6 +267,11 @@ extern "C" int aurora_vita_fast_vertices, aurora_vita_bulk_vertices;
 extern "C" unsigned tww_vita_weather_quads, tww_vita_weather_gx_quads; // 03.32
 extern "C" int tww_vita_weather_native, aurora_vita_noop_alpha_test;
 extern "C" int aurora_vita_n2d_cache; // 03.33
+extern "C" int tww_vita_weather_batch, aurora_vita_auto_lists, aurora_vita_n2d_same_skip, aurora_vita_begin_census; // 03.36
+extern "C" unsigned tww_vita_weather_batches, tww_vita_weather_batch_fallbacks;
+extern "C" void GXVitaWeatherBatchStats(uint32_t* out2);
+extern "C" unsigned aurora_vita_auto_list_stats[4];
+extern "C" uint32_t GXVitaBeginCensus(uintptr_t* callers, uint32_t* calls, uint32_t* verts, uint32_t max);
 extern "C" void GXVitaNativeQuadCacheStats(uint32_t* out4);
 extern "C" unsigned tww_vita_particle_quads;
 extern "C" int aurora_vita_native_particles;
@@ -654,6 +660,28 @@ extern "C" void pc_frame_end()
                             tww_vita_weather_quads = tww_vita_weather_gx_quads = 0;
                             uint32_t qc[4];
                             GXVitaNativeQuadCacheStats(qc);
+                            {
+                                uint32_t wb[2];
+                                GXVitaWeatherBatchStats(wb);
+                                probe_log(boot_log, "vita-weather-batch enabled=%d batches_per_frame=%.1f fallbacks=%u worker_batches_per_frame=%.1f lost_quads=%u same_skip=%d\n",
+                                          tww_vita_weather_batch, tww_vita_weather_batches / fr, tww_vita_weather_batch_fallbacks,
+                                          wb[0] / fr, unsigned(wb[1]), aurora_vita_n2d_same_skip);
+                                tww_vita_weather_batches = tww_vita_weather_batch_fallbacks = 0;
+                                probe_log(boot_log, "vita-auto-lists enabled=%d tokens_per_frame=%.1f registered=%u rejected=%u changed=%u\n",
+                                          aurora_vita_auto_lists, aurora_vita_auto_list_stats[0] / fr, aurora_vita_auto_list_stats[1],
+                                          aurora_vita_auto_list_stats[2], aurora_vita_auto_list_stats[3]);
+                                aurora_vita_auto_list_stats[0] = 0;
+                                if (aurora_vita_begin_census) {
+                                    uintptr_t bc[10];
+                                    uint32_t bn[10], bv[10];
+                                    const uint32_t m = GXVitaBeginCensus(bc, bn, bv, 10);
+                                    char line[640];
+                                    int len = snprintf(line, sizeof line, "vita-gx-begin(caller:calls/frame:verts/frame)");
+                                    for (uint32_t k = 0; k < m && len < (int)sizeof line - 40; ++k)
+                                        len += snprintf(line + len, sizeof line - len, " %#x:%.1f:%.0f", unsigned(bc[k]), bn[k] / fr, bv[k] / fr);
+                                    probe_log(boot_log, "%s\n", line);
+                                }
+                            }
                             probe_log(boot_log, "vita-native-quad-cache enabled=%d hits_per_frame=%.1f misses_per_frame=%.1f stale=%u batch_full=%u\n",
                                       aurora_vita_n2d_cache, qc[0] / fr, qc[1] / fr, unsigned(qc[2]), unsigned(qc[3]));
                             probe_log(boot_log, "vita-vertices fast=%d fast_writes_per_frame=%.0f bulk=%d bulk_blocks_per_frame=%.1f bulk_kb_per_frame=%.1f\n",
