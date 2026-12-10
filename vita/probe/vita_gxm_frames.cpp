@@ -643,7 +643,7 @@ extern "C" void pc_frame_end()
                             tww_vita_particle_quads = 0;
                             unsigned pu[4];
                             aurora_vita_patcher_usage(pu);
-                            probe_log(boot_log, "vita-shader-patcher host_kb=%u buffer_kb=%u/8192 vertex_usse_kb=%u/6144 fragment_usse_kb=%u/8192\n",
+                            probe_log(boot_log, "vita-shader-patcher host_kb=%u buffer_kb=%u/1024 vertex_usse_kb=%u/4096 fragment_usse_kb=%u/2048\n",
                                       pu[0], pu[1], pu[2], pu[3]);
                         }
                         unsigned mbf[5];

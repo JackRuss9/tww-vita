@@ -569,3 +569,9 @@ ordenar, no para ms exactos):
 - Puppet Ganon / Ganondorf por teletransporte con FULL INVENTORY (activa 2D01; no guardar la
   partida si no se quiere ese cambio de estado). Si aún falta algo: `vita-player-demo-*-missing`.
 
+## 03.29 (por probar)
+
+- 03.28: Puppet Ganon y Ganondorf entran; cierre al empezar la batalla de Ganondorf (texturas).
+- Batalla de Ganondorf entera; `vita-textures` (cdram_kb ~50000, phycont_spill_kb) y
+  `vita-shader-patcher` (que vertex_usse no se acerque a 4096 en sesiones largas).
+
