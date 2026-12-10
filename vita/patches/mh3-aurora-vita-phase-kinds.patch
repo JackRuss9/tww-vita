@@ -1,0 +1,49 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -43,10 +43,25 @@
+ // 19 frame render, 20 present (every frame, aurora.cpp).
+ namespace aurora::gx { int g_vitaWorkerProf = 0; unsigned long long g_vitaWorkerProfUs[32]; }
+ static bool s_vprofSampled = false;
++// 03.16: the sampled time of slots 0-6 by painter phase (vita_census_phase), and the commands
++// each phase ran, for vita-worker-phase-kinds: [phase][merged, unmerged, bp, cp, xf, indexed, aurora/other].
++static unsigned s_vprofPhase = 0;
++static unsigned long long s_vprofPhaseUs[24][7];
++static unsigned long long s_vprofPhaseDraw[24][6]; // unmerged draw parts (slots 13-18) by phase
++extern "C" void aurora_vita_worker_phase_draw_parts(unsigned long long* out) {
++  std::memcpy(out, s_vprofPhaseDraw, sizeof(s_vprofPhaseDraw));
++  std::memset(s_vprofPhaseDraw, 0, sizeof(s_vprofPhaseDraw));
++}
++extern "C" void aurora_vita_worker_phase_kinds(unsigned long long* out) {
++  std::memcpy(out, s_vprofPhaseUs, sizeof(s_vprofPhaseUs));
++  std::memset(s_vprofPhaseUs, 0, sizeof(s_vprofPhaseUs));
++}
+ static bool s_vprofUnmerged = false;
+ static unsigned s_vprofIndex = 0;
+ #define VPROF_NOW() (s_vprofSampled ? sceKernelGetProcessTimeWide() : 0ull)
+-#define VPROF_ADD(slot, start) do { if (s_vprofSampled) ::aurora::gx::g_vitaWorkerProfUs[slot] += sceKernelGetProcessTimeWide() - (start); } while (0)
++#define VPROF_ADD(slot, start) do { if (s_vprofSampled) { const unsigned long long vprofDt = sceKernelGetProcessTimeWide() - (start); \
++    ::aurora::gx::g_vitaWorkerProfUs[slot] += vprofDt; \
++    if ((slot) >= 13 && (slot) <= 18) s_vprofPhaseDraw[s_vprofPhase < 24 ? s_vprofPhase : 23][(slot) - 13] += vprofDt; } } while (0)
+ #else
+ #define VPROF_NOW() 0ull
+ #define VPROF_ADD(slot, start) do { (void)(start); } while (0)
+@@ -836,7 +851,9 @@
+       }
+       if (kind < 6) ++::aurora::gx::g_vitaWorkerProfUs[7 + kind];
+       if (s_vprofSampled) {
+-        ::aurora::gx::g_vitaWorkerProfUs[slot] += sceKernelGetProcessTimeWide() - vprofCmd;
++        const unsigned long long dt = sceKernelGetProcessTimeWide() - vprofCmd;
++        ::aurora::gx::g_vitaWorkerProfUs[slot] += dt;
++        s_vprofPhaseUs[s_vprofPhase < 24 ? s_vprofPhase : 23][kind < 6 ? kind : 6] += dt;
+         s_vprofSampled = false;
+       }
+     }
+@@ -3828,6 +3845,7 @@
+   }
+   for (int k = 0; k < 6; ++k) s_censusCmdMark[k] = g_vitaCensusCmd[k];
+   s_censusPhase = next;
++  s_vprofPhase = next;
+   g_vitaDirtyPhase = next;
+   s_censusStart = now;
+   s_censusNativeMark = native;

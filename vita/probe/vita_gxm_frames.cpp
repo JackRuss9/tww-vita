@@ -255,6 +255,8 @@ extern "C" unsigned tww_vita_j2d_shared_quads;
 extern "C" int tww_vita_j2d_native;
 extern "C" unsigned tww_vita_j2d_native_quads;
 extern "C" void GXVitaNative2DStats(unsigned* out5);
+extern "C" void aurora_vita_worker_phase_kinds(unsigned long long* out);
+extern "C" void aurora_vita_worker_phase_draw_parts(unsigned long long* out);
 extern "C" void aurora_vita_render_target_stats(unsigned* targets, unsigned* evictions, unsigned* failures, unsigned* own_blocks);
 extern "C" void aurora_vita_texture_residency(unsigned* arena_used_kb, unsigned* arena_kb, unsigned* main_spill_kb, unsigned* phycont_spill_kb, unsigned* textures, unsigned* retired_kb);
 extern "C" void aurora_vita_log_copies(void (*sink)(const char*));
@@ -491,6 +493,40 @@ extern "C" void pc_frame_end()
                                            static_cast<unsigned long>(fallback[i] / submitted));
                     }
                     probe_log(boot_log, "%s\n", line);
+                    {
+                        // 03.16: sampled worker time by command kind within each phase (1 command in
+                        // 8 is timed, so x8), to find what Link's phase (opa_p) spends on.
+                        static unsigned long long kinds[24 * 7];
+                        aurora_vita_worker_phase_kinds(kinds);
+                        int k = std::snprintf(line, sizeof line, "vita-worker-phase-kinds-0.1ms(merged/unmerged/bp/cp/xf/idx/other)");
+                        for (int i = 0; i < 24 && k < 860; ++i) {
+                            const unsigned long long *c = kinds + i * 7;
+                            unsigned long long total = 0;
+                            for (int j = 0; j < 7; ++j) total += c[j];
+                            if (total * 8 / submitted < 50)
+                                continue;
+                            k += std::snprintf(line + k, sizeof line - k, " %s=", names[i]);
+                            for (int j = 0; j < 7; ++j)
+                                k += std::snprintf(line + k, sizeof line - k, j ? "/%lu" : "%lu",
+                                                   static_cast<unsigned long>(c[j] * 8 / submitted / 100));
+                        }
+                        probe_log(boot_log, "%s\n", line);
+                        static unsigned long long parts[24 * 6];
+                        aurora_vita_worker_phase_draw_parts(parts);
+                        k = std::snprintf(line, sizeof line, "vita-worker-phase-draw-0.1ms(arrays/pipeline/textures/bind_groups/uniforms/record)");
+                        for (int i = 0; i < 24 && k < 860; ++i) {
+                            const unsigned long long *c = parts + i * 6;
+                            unsigned long long total = 0;
+                            for (int j = 0; j < 6; ++j) total += c[j];
+                            if (total * 8 / submitted < 30)
+                                continue;
+                            k += std::snprintf(line + k, sizeof line - k, " %s=", names[i]);
+                            for (int j = 0; j < 6; ++j)
+                                k += std::snprintf(line + k, sizeof line - k, j ? "/%lu" : "%lu",
+                                                   static_cast<unsigned long>(c[j] * 8 / submitted / 100));
+                        }
+                        probe_log(boot_log, "%s\n", line);
+                    }
                     // 02.51: register commands per phase and frame (bp/bp_same/cp/cp_same/xf/aurora).
                     static unsigned long long cmds[24 * 6];
                     aurora_vita_census_cmd_take(cmds);

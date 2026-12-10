@@ -448,7 +448,14 @@ ordenar, no para ms exactos):
   sus materiales (31 listas GX por fotograma, ~4200 BP y ~1100 XF). "Link nativo" = materiales
   precompilados (ver 3a'), siguiente bloque.
 
-## 03.15 (pendiente de prueba)
+## 03.15 (log del 10 dic)
+
+- HUD nativo correcto. Fase 2d: 8,9 -> 6,1 ms (selección), 7,0 -> 5,6 ms (mar).
+
+## 03.16 (pendiente de prueba)
+
+- Solo medición para Link: `vita-worker-phase-kinds` y `vita-worker-phase-draw` en el mar con
+  Link a la vista, en una isla y en una mazmorra.
 
 - HUD: todas las imágenes de 1-2 texturas nativas. Comprobar iconos de objetos (2 texturas),
   botones con colores, mapas, menús, texto (sigue por GX). `vita-j2d-native` y fase 2d.
