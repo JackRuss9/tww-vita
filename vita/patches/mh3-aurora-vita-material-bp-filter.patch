@@ -1,7 +1,7 @@
 diff --git a/lib/dolphin/gx/GXDispList.cpp b/lib/dolphin/gx/GXDispList.cpp
 --- a/lib/dolphin/gx/GXDispList.cpp
 +++ b/lib/dolphin/gx/GXDispList.cpp
-@@ -134,6 +134,71 @@
+@@ -134,6 +134,74 @@
    std::memset(s_dlCallers, 0, sizeof s_dlCallers);
  }
  #endif
@@ -14,13 +14,14 @@ diff --git a/lib/dolphin/gx/GXDispList.cpp b/lib/dolphin/gx/GXDispList.cpp
 +// it does not know ends the parse: the rest is copied and the shadow forgotten, as before.
 +extern "C" int aurora_vita_material_bp_filter;
 +int aurora_vita_material_bp_filter = 1;
-+static unsigned s_matFilterLists, s_matFilterFallbacks, s_matFilterBpIn, s_matFilterBpOut;
++static unsigned s_matFilterLists, s_matFilterFallbacks, s_matFilterBpIn, s_matFilterBpOut, s_matFilterShapeLists;
 +extern "C" void aurora_vita_material_bp_filter_stats(unsigned* out) {
 +  out[0] = s_matFilterLists;
 +  out[1] = s_matFilterFallbacks;
 +  out[2] = s_matFilterBpIn;
 +  out[3] = s_matFilterBpOut;
-+  s_matFilterLists = s_matFilterFallbacks = s_matFilterBpIn = s_matFilterBpOut = 0;
++  out[4] = s_matFilterShapeLists;
++  s_matFilterLists = s_matFilterFallbacks = s_matFilterBpIn = s_matFilterBpOut = s_matFilterShapeLists = 0;
 +}
 +
 +static inline u32 dl_be32(const u8* p) { return (u32(p[0]) << 24) | (u32(p[1]) << 16) | (u32(p[2]) << 8) | u32(p[3]); }
@@ -60,7 +61,9 @@ diff --git a/lib/dolphin/gx/GXDispList.cpp b/lib/dolphin/gx/GXDispList.cpp
 +    if (len == 0 || len > size - pos) {
 +      ++s_matFilterFallbacks;
 +      fifo::write_data(data + pos, size - pos);
-+      fifo::invalidate_bp_shadow();
++      // A rest without any 0x61 byte cannot hold a BP write (vertex data usually has some).
++      if (std::memchr(data + pos, 0x61, size - pos) != nullptr)
++        fifo::invalidate_bp_shadow();
 +      return;
 +    }
 +    if (cmd != 0x00)
@@ -73,16 +76,20 @@ diff --git a/lib/dolphin/gx/GXDispList.cpp b/lib/dolphin/gx/GXDispList.cpp
  static void call_display_list(const void* data, u32 nbytes, [[maybe_unused]] int materialOrigin,
                                [[maybe_unused]] const void* caller = nullptr) {
    // Flush any pending dirty state before calling
-@@ -172,10 +237,15 @@
+@@ -172,10 +240,19 @@
      if (!prepared)
        note_gx_list(caller, nbytes, materialOrigin >= 0);
      // 02.52: a prepared shape is geometry only; anything else may load BP registers.
 -    if (!prepared || materialOrigin >= 0)
-+    if ((!prepared || materialOrigin >= 0) && !(materialOrigin >= 0 && !prepared && aurora_vita_material_bp_filter))
++    // 03.18: every list that is not prepared goes through the filter (shape set-up lists too:
++    // in 03.17 they forgot the shadow between materials, so only 18% of the BP writes dropped).
++    if ((!prepared || materialOrigin >= 0) && !(!prepared && aurora_vita_material_bp_filter))
        aurora::gx::fifo::invalidate_bp_shadow();
      if (prepared)
        return;
-+    if (materialOrigin >= 0 && aurora_vita_material_bp_filter) {
++    if (aurora_vita_material_bp_filter) {
++      if (materialOrigin < 0)
++        ++s_matFilterShapeLists;
 +      write_material_filtered(static_cast<const u8*>(data), nbytes);
 +      aurora::gx::fifo::publish_batched();
 +      return;

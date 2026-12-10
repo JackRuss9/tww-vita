@@ -456,7 +456,11 @@ ordenar, no para ms exactos):
 
 - Link 8-10 ms en todos los sitios; BP ~5 ms de eso, 62 % repetidos. Montar dibujos ~1,7 ms.
 
-## 03.17 (pendiente de prueba)
+## 03.17 (log del 10 dic)
+
+- Sin fallos visuales; filtro solo -18 % de BP (copia de registros borrada por listas de forma).
+
+## 03.18 (pendiente de prueba)
 
 - MATERIAL BP FILTER ON/OFF en el mar y en una mazmorra: que todo se vea igual (materiales,
   colores, transparencias de Link y actores) y fases opa_p/opa/xlu_bg, fps. Siguiente si va bien:

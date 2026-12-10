@@ -612,10 +612,10 @@ extern "C" void pc_frame_end()
                         probe_log(boot_log, "vita-j2d-native enabled=%d game_quads_per_frame=%.1f worker_quads=%.1f draws=%.1f joined=%.1f alpha_test=%.1f no_tex=%.1f\n",
                                   tww_vita_j2d_native, tww_vita_j2d_native_quads / fr, n2d[0] / fr, n2d[1] / fr, n2d[2] / fr, n2d[3] / fr, n2d[4] / fr);
                         tww_vita_j2d_native_quads = 0;
-                        unsigned mbf[4];
+                        unsigned mbf[5];
                         aurora_vita_material_bp_filter_stats(mbf);
-                        probe_log(boot_log, "vita-material-bp-filter enabled=%d lists_per_frame=%.1f fallbacks=%.1f bp_in=%.1f bp_sent=%.1f\n",
-                                  aurora_vita_material_bp_filter, mbf[0] / fr, mbf[1] / fr, mbf[2] / fr, mbf[3] / fr);
+                        probe_log(boot_log, "vita-material-bp-filter enabled=%d lists_per_frame=%.1f shape_lists=%.1f fallbacks=%.1f bp_in=%.1f bp_sent=%.1f\n",
+                                  aurora_vita_material_bp_filter, mbf[0] / fr, mbf[4] / fr, mbf[1] / fr, mbf[2] / fr, mbf[3] / fr);
                     }
                     if (tww_vita_star_frames) {
                         probe_log(boot_log, "vita-stars enabled=%d frames=%u batched_stars_per_frame=%.1f draws_per_frame=%.2f\n", tww_vita_star_batch,

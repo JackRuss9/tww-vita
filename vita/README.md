@@ -3391,3 +3391,17 @@ que ya tenía el registro. Lo mismo en el resto de fases: ~9000 BP repetidos por
   `vita-settings-0317` añade `material_bp_filter`.
 
 Parche: `mh3-aurora-vita-material-bp-filter.patch`.
+
+## 03.18 — Filtro de BP también en las listas de forma
+
+Log de la 03.17: sin fallos visuales, pero el filtro solo quitaba el 18 % de los BP (Link: 4200 ->
+3700; fps igual). Motivo: las listas de preparación de cada forma (VCD/VAT, matrices) que no van
+preparadas seguían borrando la copia de registros del hilo del juego, así que cada material
+empezaba con la copia vacía y casi todo pasaba.
+
+- MATERIAL BP FILTER ahora recorre todas las listas no preparadas (también las de forma). Solo se
+  olvida la copia si la lista tiene algo desconocido (p. ej. vértices) y en lo que queda hay algún
+  byte 0x61 (posible escritura BP).
+- Log: `vita-material-bp-filter ... shape_lists`.
+
+Parche: `mh3-aurora-vita-material-bp-filter.patch` (actualizado).
