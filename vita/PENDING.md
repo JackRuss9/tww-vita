@@ -520,3 +520,13 @@ ordenar, no para ms exactos):
   cache_kb que ya no llegan a 4095, blocked bajo), `vita-cpu-j3d` (mat_load/predraw/packet_dl).
 - Siguiente: puntos 3 (partículas), 4 (entorno), 5 (sombras y pasadas).
 
+## 03.22 (por probar)
+
+- 03.21: sin fallos; parches de animación OK; caché aún llena en el mar (listas en memoria
+  temporal) -> vaciado al final del fotograma.
+- NATIVE PARTICLES ON/OFF: humo, chispas, polvo, agua, fuego, destellos, hojas, efectos de
+  espada y de objetos; posición, tamaño, color, transparencia, giro y animación de textura.
+  `vita-native-particles` (native frente a gx y el motivo), fases `particle` del worker y del
+  juego. Si gx domina por niebla (4) o prueba alfa (5), siguiente paso: añadirlas al programa.
+- Siguiente: punto 4 (entorno).
+

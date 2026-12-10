@@ -1,0 +1,240 @@
+diff --git a/game/src/JSystem/JParticle/JPADrawVisitor.cpp b/game/src/JSystem/JParticle/JPADrawVisitor.cpp
+--- a/game/src/JSystem/JParticle/JPADrawVisitor.cpp
++++ b/game/src/JSystem/JParticle/JPADrawVisitor.cpp
+@@ -15,6 +15,20 @@
+ #include "JSystem/JMath/JMATrigonometric.h"
+ #include "JSystem/JGeometry.h"
+ #include "dolphin/gx/GX.h"
++#if defined(__vita__)
++// tww-vita 03.22 NATIVE PARTICLES (vita_menu.cpp): a particle quad as one block for the GX worker,
++// which draws it natively when its TEV allows and as the same GX draw otherwise.
++extern "C" int GXVitaNativeParticle(const f32* q);
++extern "C" int tww_vita_particle_native;
++int tww_vita_particle_native = 1;
++unsigned tww_vita_particle_quads;
++static inline bool tww_vita_particle_quad(const f32* q) {
++    if (!tww_vita_particle_native || !GXVitaNativeParticle(q))
++        return false;
++    ++tww_vita_particle_quads;
++    return true;
++}
++#endif
+ #include "dolphin/mtx/mtx.h"
+ #include "dolphin/mtx/mtxvec.h"
+ #include "JSystem/JUtility/JUTAssert.h"
+@@ -304,6 +318,16 @@
+     ptcl->getGlobalPosition(pt);
+     MTXMultVec(JPADrawContext::pcb->mDrawMtxPtr, &pt, &pt);
+ 
++#if defined(__vita__)
++    // 03.22 NATIVE PARTICLES (aurora GXVitaNativeParticle): the same quad in one block.
++    const f32 vitaQuad[20] = {
++        -scaleX + pt.x, +scaleY + pt.y, pt.z, JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y,
++        +x0 + pt.x, +scaleY + pt.y, pt.z, JPADrawContext::pcb->mTexCoordPt[1].x, JPADrawContext::pcb->mTexCoordPt[1].y,
++        +x0 + pt.x, -y0 + pt.y, pt.z, JPADrawContext::pcb->mTexCoordPt[2].x, JPADrawContext::pcb->mTexCoordPt[2].y,
++        -scaleX + pt.x, -y0 + pt.y, pt.z, JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y,
++    };
++    if (!tww_vita_particle_quad(vitaQuad)) {
++#endif
+     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+     GXPosition3f32(-scaleX + pt.x, +scaleY + pt.y, pt.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
+@@ -314,6 +338,9 @@
+     GXPosition3f32(-scaleX + pt.x, -y0 + pt.y, pt.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
+     GXEnd();
++#if defined(__vita__)
++    }
++#endif
+ }
+ 
+ /* 80260D24-80260F2C       .text exec__23JPADrawExecRotBillBoardFPC14JPADrawContextP15JPABaseParticle */
+@@ -340,6 +367,16 @@
+     ptcl->getGlobalPosition(pos);
+     MTXMultVec(JPADrawContext::pcb->mDrawMtxPtr, &pos, &pos);
+ 
++#if defined(__vita__)
++    // 03.22 NATIVE PARTICLES (aurora GXVitaNativeParticle): the same quad in one block.
++    const f32 vitaQuad[20] = {
++        pt[0].x + pos.x, pt[0].y + pos.y, pos.z, JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y,
++        pt[1].x + pos.x, pt[1].y + pos.y, pos.z, JPADrawContext::pcb->mTexCoordPt[1].x, JPADrawContext::pcb->mTexCoordPt[1].y,
++        pt[2].x + pos.x, pt[2].y + pos.y, pos.z, JPADrawContext::pcb->mTexCoordPt[2].x, JPADrawContext::pcb->mTexCoordPt[2].y,
++        pt[3].x + pos.x, pt[3].y + pos.y, pos.z, JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y,
++    };
++    if (!tww_vita_particle_quad(vitaQuad)) {
++#endif
+     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+     GXPosition3f32(pt[0].x + pos.x, pt[0].y + pos.y, pos.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
+@@ -350,6 +387,9 @@
+     GXPosition3f32(pt[3].x + pos.x, pt[3].y + pos.y, pos.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
+     GXEnd();
++#if defined(__vita__)
++    }
++#endif
+ }
+ 
+ /* 80260F2C-8026110C       .text exec__21JPADrawExecYBillBoardFPC14JPADrawContextP15JPABaseParticle */
+@@ -377,6 +417,16 @@
+     ptcl->getGlobalPosition(pos);
+     MTXMultVecSR(JPADrawContext::pcb->mDrawMtxPtr, &pos, &pos);
+ 
++#if defined(__vita__)
++    // 03.22 NATIVE PARTICLES (aurora GXVitaNativeParticle): the same quad in one block.
++    const f32 vitaQuad[20] = {
++        pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z, JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y,
++        pt[1].x + pos.x, pt[1].y + pos.y, pt[1].z + pos.z, JPADrawContext::pcb->mTexCoordPt[1].x, JPADrawContext::pcb->mTexCoordPt[1].y,
++        pt[2].x + pos.x, pt[2].y + pos.y, pt[2].z + pos.z, JPADrawContext::pcb->mTexCoordPt[2].x, JPADrawContext::pcb->mTexCoordPt[2].y,
++        pt[3].x + pos.x, pt[3].y + pos.y, pt[3].z + pos.z, JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y,
++    };
++    if (!tww_vita_particle_quad(vitaQuad)) {
++#endif
+     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+     GXPosition3f32(pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
+@@ -387,6 +437,9 @@
+     GXPosition3f32(pt[3].x + pos.x, pt[3].y + pos.y, pt[3].z + pos.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
+     GXEnd();
++#if defined(__vita__)
++    }
++#endif
+ }
+ 
+ /* 8026110C-8026134C       .text exec__24JPADrawExecRotYBillBoardFPC14JPADrawContextP15JPABaseParticle */
+@@ -414,6 +467,16 @@
+     ptcl->getGlobalPosition(pos);
+     MTXMultVecSR(JPADrawContext::pcb->mDrawMtxPtr, &pos, &pos);
+ 
++#if defined(__vita__)
++    // 03.22 NATIVE PARTICLES (aurora GXVitaNativeParticle): the same quad in one block.
++    const f32 vitaQuad[20] = {
++        pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z, JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y,
++        pt[1].x + pos.x, pt[1].y + pos.y, pt[1].z + pos.z, JPADrawContext::pcb->mTexCoordPt[1].x, JPADrawContext::pcb->mTexCoordPt[1].y,
++        pt[2].x + pos.x, pt[2].y + pos.y, pt[2].z + pos.z, JPADrawContext::pcb->mTexCoordPt[2].x, JPADrawContext::pcb->mTexCoordPt[2].y,
++        pt[3].x + pos.x, pt[3].y + pos.y, pt[3].z + pos.z, JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y,
++    };
++    if (!tww_vita_particle_quad(vitaQuad)) {
++#endif
+     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+     GXPosition3f32(pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
+@@ -424,6 +487,9 @@
+     GXPosition3f32(pt[3].x + pos.x, pt[3].y + pos.y, pt[3].z + pos.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
+     GXEnd();
++#if defined(__vita__)
++    }
++#endif
+ }
+ 
+ /* 8026134C-80261368       .text dirTypeVel__FP15JPABaseParticleP14JPABaseEmitterRQ29JGeometry8TVec3<f> */
+@@ -623,6 +689,16 @@
+     JGeometry::TVec3<f32> pos;
+     ptcl->getGlobalPosition(pos);
+ 
++#if defined(__vita__)
++    // 03.22 NATIVE PARTICLES (aurora GXVitaNativeParticle): the same quad in one block.
++    const f32 vitaQuad[20] = {
++        pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z, JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y,
++        pt[1].x + pos.x, pt[1].y + pos.y, pt[1].z + pos.z, JPADrawContext::pcb->mTexCoordPt[1].x, JPADrawContext::pcb->mTexCoordPt[1].y,
++        pt[2].x + pos.x, pt[2].y + pos.y, pt[2].z + pos.z, JPADrawContext::pcb->mTexCoordPt[2].x, JPADrawContext::pcb->mTexCoordPt[2].y,
++        pt[3].x + pos.x, pt[3].y + pos.y, pt[3].z + pos.z, JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y,
++    };
++    if (!tww_vita_particle_quad(vitaQuad)) {
++#endif
+     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+     GXPosition3f32(pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
+@@ -633,6 +709,9 @@
+     GXPosition3f32(pt[3].x + pos.x, pt[3].y + pos.y, pt[3].z + pos.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
+     GXEnd();
++#if defined(__vita__)
++    }
++#endif
+ }
+ 
+ /* 80261AD0-80261F60       .text exec__25JPADrawExecRotDirectionalFPC14JPADrawContextP15JPABaseParticle */
+@@ -691,6 +770,16 @@
+     JGeometry::TVec3<f32> pos;
+     ptcl->getGlobalPosition(pos);
+ 
++#if defined(__vita__)
++    // 03.22 NATIVE PARTICLES (aurora GXVitaNativeParticle): the same quad in one block.
++    const f32 vitaQuad[20] = {
++        pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z, JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y,
++        pt[1].x + pos.x, pt[1].y + pos.y, pt[1].z + pos.z, JPADrawContext::pcb->mTexCoordPt[1].x, JPADrawContext::pcb->mTexCoordPt[1].y,
++        pt[2].x + pos.x, pt[2].y + pos.y, pt[2].z + pos.z, JPADrawContext::pcb->mTexCoordPt[2].x, JPADrawContext::pcb->mTexCoordPt[2].y,
++        pt[3].x + pos.x, pt[3].y + pos.y, pt[3].z + pos.z, JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y,
++    };
++    if (!tww_vita_particle_quad(vitaQuad)) {
++#endif
+     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+     GXPosition3f32(pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
+@@ -701,6 +790,9 @@
+     GXPosition3f32(pt[3].x + pos.x, pt[3].y + pos.y, pt[3].z + pos.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
+     GXEnd();
++#if defined(__vita__)
++    }
++#endif
+ }
+ 
+ /* 80261F60-802624D4       .text exec__27JPADrawExecDirectionalCrossFPC14JPADrawContextP15JPABaseParticle */
+@@ -905,6 +997,16 @@
+     ptcl->getGlobalPosition(pos);
+     MTXMultVec(JPADrawContext::pcb->mDrawMtxPtr, &pos, &pos);
+ 
++#if defined(__vita__)
++    // 03.22 NATIVE PARTICLES (aurora GXVitaNativeParticle): the same quad in one block.
++    const f32 vitaQuad[20] = {
++        p0.x + pos.x, p0.y + pos.y, pos.z, JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y,
++        p1.x + pos.x, p1.y + pos.y, pos.z, JPADrawContext::pcb->mTexCoordPt[1].x, JPADrawContext::pcb->mTexCoordPt[1].y,
++        p2.x + pos.x, p2.y + pos.y, pos.z, JPADrawContext::pcb->mTexCoordPt[2].x, JPADrawContext::pcb->mTexCoordPt[2].y,
++        p3.x + pos.x, p3.y + pos.y, pos.z, JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y,
++    };
++    if (!tww_vita_particle_quad(vitaQuad)) {
++#endif
+     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+     GXPosition3f32(p0.x + pos.x, p0.y + pos.y, pos.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
+@@ -915,6 +1017,9 @@
+     GXPosition3f32(p3.x + pos.x, p3.y + pos.y, pos.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
+     GXEnd();
++#if defined(__vita__)
++    }
++#endif
+ }
+ 
+ /* 80262DC0-80262FBC       .text exec__19JPADrawExecRotationFPC14JPADrawContextP15JPABaseParticle */
+@@ -941,6 +1046,16 @@
+     JGeometry::TVec3<f32> pos;
+     ptcl->getGlobalPosition(pos);
+ 
++#if defined(__vita__)
++    // 03.22 NATIVE PARTICLES (aurora GXVitaNativeParticle): the same quad in one block.
++    const f32 vitaQuad[20] = {
++        pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z, JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y,
++        pt[1].x + pos.x, pt[1].y + pos.y, pt[1].z + pos.z, JPADrawContext::pcb->mTexCoordPt[1].x, JPADrawContext::pcb->mTexCoordPt[1].y,
++        pt[2].x + pos.x, pt[2].y + pos.y, pt[2].z + pos.z, JPADrawContext::pcb->mTexCoordPt[2].x, JPADrawContext::pcb->mTexCoordPt[2].y,
++        pt[3].x + pos.x, pt[3].y + pos.y, pt[3].z + pos.z, JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y,
++    };
++    if (!tww_vita_particle_quad(vitaQuad)) {
++#endif
+     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+     GXPosition3f32(pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
+@@ -951,6 +1066,9 @@
+     GXPosition3f32(pt[3].x + pos.x, pt[3].y + pos.y, pt[3].z + pos.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
+     GXEnd();
++#if defined(__vita__)
++    }
++#endif
+ }
+ 
+ /* 80262FBC-802632EC       .text exec__24JPADrawExecRotationCrossFPC14JPADrawContextP15JPABaseParticle */
