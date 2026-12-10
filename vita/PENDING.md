@@ -575,3 +575,21 @@ ordenar, no para ms exactos):
 - Batalla de Ganondorf entera; `vita-textures` (cdram_kb ~50000, phycont_spill_kb) y
   `vita-shader-patcher` (que vertex_usse no se acerque a 4096 en sesiones largas).
 
+## Memoria (revisar más adelante, 10 dic)
+
+- 03.29: las batallas cargan (Puppet Ganon, Ganondorf). Queda revisar que no se agote la memoria en
+  sesiones largas: arena de texturas (~50 MB, desbordamiento phycont 16 MB), patcher (vértice
+  4 MB; hasta 2,4 MB vistos), montón de 96 MB con el compilador de shaders (tope 03.24), caché de
+  materiales nativos (vaciado al llenarse, 03.22). Faltaría: liberar programas GXM que no se usan y
+  un registro de picos por sesión.
+
+## GPU (capturas GPU HW PROFILE de la 03.29, 10 dic)
+
+- Molgera (intro, kazeB, 7,4 fps): 83-90 % del tiempo de GPU en `post/filter`, programa GX
+  `a03dd6c4`, ~2 dibujos por fotograma de ~55 ms cada uno.
+- `a03dd6c4` y `b792bfd5` también pesan en el 2D: Gohma 26 %, Templo del Viento 41 %.
+- Jalhalla: partículas 28 % (`3e7575e1`). Sombras (`dc265bd5`, `e050d291`, `e61d7357`) 10-35 %
+  en casi todas las zonas.
+- Partículas nativas: de media 142 de 248 por fotograma nativas; el resto por prueba alfa no simple
+  (5) o varias etapas TEV (1).
+
