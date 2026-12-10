@@ -1,0 +1,123 @@
+diff --git a/lib/dolphin/gx/GXDispList.cpp b/lib/dolphin/gx/GXDispList.cpp
+--- a/lib/dolphin/gx/GXDispList.cpp
++++ b/lib/dolphin/gx/GXDispList.cpp
+@@ -19,7 +19,6 @@
+ extern "C" void aurora_vita_register_prepared_shape(const void* owner, const u8* original, u32 size, u32 stride, unsigned nativeMode);
+ extern "C" void aurora_vita_unregister_prepared_shapes(const void* owner);
+ extern "C" void aurora_vita_unregister_prepared_shape(const void* original);
+-#include <unordered_map>
+ 
+ // tww-vita 03.36 AUTO NATIVE LISTS: a geometry-only display list called by the game (grass,
+ // trees, flowers, object parts...) is copied once into a prepared shape (the same path as Link
+@@ -27,15 +26,40 @@
+ // hashed on each call; one that changes is dropped and stays a GX list.
+ extern "C" int aurora_vita_auto_lists;
+ int aurora_vita_auto_lists = 1;
+-extern "C" unsigned aurora_vita_auto_list_stats[4]; // tokens, registered, rejected, changed
+-unsigned aurora_vita_auto_list_stats[4];
++// tokens, registered, rejected, changed, then rejected because: 4 direct/NBT attributes,
++// 5 not geometry only, 6 table or budget full (03.37)
++extern "C" unsigned aurora_vita_auto_list_stats[8];
++unsigned aurora_vita_auto_list_stats[8];
+ static const char s_autoListOwner = 0;
++// 03.37: a fixed table. 03.36 used std::unordered_map, whose nodes came from the game's current
++// JKR heap (operator new on the game thread); the file-select heap was destroyed with nodes in
++// it and the next insert corrupted the heap ("heap overlap" on entering the game).
+ struct AutoListEntry {
+-  u32 size = 0, hash = 0;
+-  u8 state = 0; // 1 registered, 2 not a geometry list / changed
++  const void* address;
++  u32 size, hash;
++  u8 state; // 1 registered, 2 not a geometry list / changed
+ };
+-static std::unordered_map<const void*, AutoListEntry> s_autoLists;
+-constexpr size_t MaxAutoLists = 256; // ~4 KiB mapped each, inside the 2 MiB prepared shape budget
++constexpr u32 AutoListSlots = 1024;
++static AutoListEntry s_autoLists[AutoListSlots];
++static u32 s_autoListUsed = 0, s_autoListRegistered = 0;
++constexpr u32 MaxAutoLists = 256; // ~4 KiB mapped each, inside the 2 MiB prepared shape budget
++static AutoListEntry* vita_auto_find(const void* address, bool insert) {
++  u32 h = u32((reinterpret_cast<uintptr_t>(address) >> 2) * 2654435761u) & (AutoListSlots - 1);
++  for (u32 i = 0; i < AutoListSlots; ++i, h = (h + 1) & (AutoListSlots - 1)) {
++    auto& e = s_autoLists[h];
++    if (e.address == address)
++      return &e;
++    if (!e.address) {
++      if (!insert || s_autoListUsed >= AutoListSlots * 3 / 4)
++        return nullptr;
++      e.address = address;
++      e.state = 0;
++      ++s_autoListUsed;
++      return &e;
++    }
++  }
++  return nullptr;
++}
+ 
+ static u32 vita_auto_stride() {
+   // Indexed attributes only (and the 1-byte matrix indices), as the room shapes (d_a_bg.cpp).
+@@ -86,36 +110,36 @@
+   u32 hash = 2166136261u;
+   for (u32 i = 0; i < nbytes; ++i)
+     hash = (hash ^ bytes[i]) * 16777619u;
+-  auto it = s_autoLists.find(data);
+-  if (it != s_autoLists.end()) {
+-    auto& e = it->second;
+-    if (e.state == 2)
+-      return false;
+-    if (e.size != nbytes || e.hash != hash) {
++  AutoListEntry* e = vita_auto_find(data, true);
++  if (!e) {
++    ++aurora_vita_auto_list_stats[6];
++    return false;
++  }
++  if (e->state == 2)
++    return false;
++  if (e->state == 1) {
++    if (e->size != nbytes || e->hash != hash) {
+       // Same address, other content: forget the copy (drains the worker) and keep it on GX.
+       aurora_vita_unregister_prepared_shape(data);
+-      e.state = 2;
++      e->state = 2;
+       ++aurora_vita_auto_list_stats[3];
+       return false;
+     }
+   } else {
+-    if (s_autoLists.size() >= MaxAutoLists * 4)
+-      return false;
+-    AutoListEntry e{nbytes, hash, 2};
++    e->size = nbytes;
++    e->hash = hash;
++    e->state = 2;
+     const u32 stride = vita_auto_stride();
+-    size_t registered = 0;
+-    for (const auto& kv : s_autoLists)
+-      registered += kv.second.state == 1;
+-    if (stride && registered < MaxAutoLists && vita_auto_is_geometry(bytes, nbytes, stride)) {
++    if (stride && s_autoListRegistered < MaxAutoLists && vita_auto_is_geometry(bytes, nbytes, stride)) {
+       aurora_vita_register_prepared_shape(&s_autoListOwner, bytes, nbytes, stride, 0);
+-      e.state = 1;
++      e->state = 1;
++      ++s_autoListRegistered;
+       ++aurora_vita_auto_list_stats[1];
+     } else {
+       ++aurora_vita_auto_list_stats[2];
+-    }
+-    it = s_autoLists.emplace(data, e).first;
+-    if (e.state != 1)
++      ++aurora_vita_auto_list_stats[!stride ? 4 : s_autoListRegistered >= MaxAutoLists ? 6 : 5];
+       return false;
++    }
+   }
+   if (!aurora_vita_queue_prepared_shape(data, nbytes))
+     return false;
+@@ -126,7 +150,8 @@
+ // Called when a stage is created (vita_runtime_hooks.cpp): the lists of the last stage go.
+ extern "C" void aurora_vita_auto_lists_reset() {
+   aurora_vita_unregister_prepared_shapes(&s_autoListOwner);
+-  s_autoLists.clear();
++  std::memset(s_autoLists, 0, sizeof(s_autoLists));
++  s_autoListUsed = s_autoListRegistered = 0;
+ }
+ #endif
+ 

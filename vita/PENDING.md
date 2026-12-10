@@ -639,7 +639,7 @@ ordenar, no para ms exactos):
 - Con el truco de lluvia: entrar al mar desde el título (antes se cerraba al cargar sea room 0).
 - Después, las pruebas de la 03.33 (NATIVE QUAD CACHE y NATIVE WEATHER ON/OFF con lluvia; mazmorra).
 
-## 03.36 (por probar)
+## 03.36 (se cerraba al entrar a la partida: montón JKR corrupto por AUTO NATIVE LISTS; ver 03.37)
 
 - Lluvia en el mar: WEATHER BATCH ON/OFF (con NATIVE WEATHER ON): debe bajar el `filter` del worker
   (9 ms en 03.35) y ganar a NATIVE WEATHER OFF.
@@ -648,3 +648,9 @@ ordenar, no para ms exactos):
   Prohibido y una mazmorra con enemigos: nada debe desaparecer, parpadear ni deformarse;
   `vita-auto-lists tokens_per_frame` > 0.
 - GXBEGIN CENSUS: pasar por menús, mapa, mar, islas: el log dirá qué dibuja aún por GX inmediato.
+
+## 03.37 (por probar)
+
+- Las mismas pruebas de la 03.36. Además, `vita-auto-lists` dirá por qué se rechazan las listas.
+- Siguiente (según el censo GXBegin): nubes (`drawVrkumo`), destellos del mar (`drawWave`), líneas
+  3D, telas (`dMCloth_c`), estelas JPA y `fillBox` 2D a dibujo nativo en bloque.

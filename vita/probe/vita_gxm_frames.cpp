@@ -270,7 +270,7 @@ extern "C" int aurora_vita_n2d_cache; // 03.33
 extern "C" int tww_vita_weather_batch, aurora_vita_auto_lists, aurora_vita_n2d_same_skip, aurora_vita_begin_census; // 03.36
 extern "C" unsigned tww_vita_weather_batches, tww_vita_weather_batch_fallbacks;
 extern "C" void GXVitaWeatherBatchStats(uint32_t* out2);
-extern "C" unsigned aurora_vita_auto_list_stats[4];
+extern "C" unsigned aurora_vita_auto_list_stats[8];
 extern "C" uint32_t GXVitaBeginCensus(uintptr_t* callers, uint32_t* calls, uint32_t* verts, uint32_t max);
 extern "C" void GXVitaNativeQuadCacheStats(uint32_t* out4);
 extern "C" unsigned tww_vita_particle_quads;
@@ -667,9 +667,10 @@ extern "C" void pc_frame_end()
                                           tww_vita_weather_batch, tww_vita_weather_batches / fr, tww_vita_weather_batch_fallbacks,
                                           wb[0] / fr, unsigned(wb[1]), aurora_vita_n2d_same_skip);
                                 tww_vita_weather_batches = tww_vita_weather_batch_fallbacks = 0;
-                                probe_log(boot_log, "vita-auto-lists enabled=%d tokens_per_frame=%.1f registered=%u rejected=%u changed=%u\n",
+                                probe_log(boot_log, "vita-auto-lists enabled=%d tokens_per_frame=%.1f registered=%u rejected=%u changed=%u rejected_direct=%u rejected_not_geometry=%u rejected_full=%u\n",
                                           aurora_vita_auto_lists, aurora_vita_auto_list_stats[0] / fr, aurora_vita_auto_list_stats[1],
-                                          aurora_vita_auto_list_stats[2], aurora_vita_auto_list_stats[3]);
+                                          aurora_vita_auto_list_stats[2], aurora_vita_auto_list_stats[3], aurora_vita_auto_list_stats[4],
+                                          aurora_vita_auto_list_stats[5], aurora_vita_auto_list_stats[6]);
                                 aurora_vita_auto_list_stats[0] = 0;
                                 if (aurora_vita_begin_census) {
                                     uintptr_t bc[10];
