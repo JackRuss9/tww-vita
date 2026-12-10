@@ -1,0 +1,131 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -5292,44 +5292,51 @@
+   };
+   if (!plainOp(st.colorOp) || !plainOp(st.alphaOp)) { why = 6; return false; }
+ 
+-  // Colour: d + lerp(a, b, c).
++  // Colour and alpha: d + a*(1-c) + b*c, each argument a constant or the texture (at most one
++  // argument the texture). Linear in the texture, so it is lerp(lo, hi, texture).
++  const auto linear = [](const float a, const float b, const float c, const float d, const int tex, float& lo, float& hi) {
++    switch (tex) {
++    case -1: lo = hi = d + a * (1.f - c) + b * c; return;
++    case 0: lo = d + b * c; hi = lo + (1.f - c); return;                 // a = texture
++    case 1: lo = d + a * (1.f - c); hi = lo + c; return;                 // b = texture
++    case 2: lo = d + a; hi = d + b; return;                              // c = texture
++    default: lo = d + a * (1.f - c) + b * c; hi = lo + 1.f; return;      // d = texture
++    }
++  };
+   float lo[3], hi[3];
+   {
+     const auto& p = st.colorPass;
+-    float a[3], b[3], d[3] = {0.f, 0.f, 0.f};
+-    if (p.d == GX_CC_TEXC && p.a == GX_CC_ZERO && p.b == GX_CC_ZERO && p.c == GX_CC_ZERO) {
+-      for (int k = 0; k < 3; ++k) { lo[k] = 0.f; hi[k] = 1.f; }
+-    } else {
+-      if (p.d != GX_CC_ZERO && !particle_const_color(p.d, d)) { why = 7; return false; }
+-      if (!particle_const_color(p.a, a) || !particle_const_color(p.b, b)) { why = 7; return false; }
+-      float c[3];
+-      if (p.c == GX_CC_TEXC) {
+-        for (int k = 0; k < 3; ++k) { lo[k] = a[k] + d[k]; hi[k] = b[k] + d[k]; }
+-      } else if (particle_const_color(p.c, c)) {
+-        for (int k = 0; k < 3; ++k) lo[k] = hi[k] = d[k] + a[k] + (b[k] - a[k]) * c[k];
+-      } else { why = 7; return false; }
++    const GXTevColorArg args[4] = {p.a, p.b, p.c, p.d};
++    float v[4][3];
++    int tex = -1;
++    for (int n = 0; n < 4; ++n) {
++      if (args[n] == GX_CC_TEXC) {
++        if (tex >= 0) { why = 7; return false; }
++        tex = n;
++        v[n][0] = v[n][1] = v[n][2] = 0.f;
++      } else if (!particle_const_color(args[n], v[n])) { why = 7; return false; }
+     }
+-    for (int k = 0; k < 3; ++k)
++    for (int k = 0; k < 3; ++k) {
++      linear(v[0][k], v[1][k], v[2][k], v[3][k], tex, lo[k], hi[k]);
+       if (!particle_unit(lo[k]) || !particle_unit(hi[k])) { why = 9; return false; }
++    }
+   }
+-  // Alpha: the same with TEXA.
+   float alo, ahi;
+   {
+     const auto& p = st.alphaPass;
+-    float a, b, d = 0.f, c;
+-    texAlpha = false;
+-    if (p.d == GX_CA_TEXA && p.a == GX_CA_ZERO && p.b == GX_CA_ZERO && p.c == GX_CA_ZERO) {
+-      alo = 0.f; ahi = 1.f; texAlpha = true;
+-    } else {
+-      if (p.d != GX_CA_ZERO && !particle_const_alpha(p.d, d)) { why = 8; return false; }
+-      if (!particle_const_alpha(p.a, a) || !particle_const_alpha(p.b, b)) { why = 8; return false; }
+-      if (p.c == GX_CA_TEXA) {
+-        alo = a + d; ahi = b + d; texAlpha = true;
+-      } else if (particle_const_alpha(p.c, c)) {
+-        // The program's alpha is then lerp(black.a, white.a, 1): only white.a counts.
+-        alo = ahi = d + a + (b - a) * c;
+-      } else { why = 8; return false; }
++    const GXTevAlphaArg args[4] = {p.a, p.b, p.c, p.d};
++    float v[4];
++    int tex = -1;
++    for (int n = 0; n < 4; ++n) {
++      if (args[n] == GX_CA_TEXA) {
++        if (tex >= 0) { why = 8; return false; }
++        tex = n;
++        v[n] = 0.f;
++      } else if (!particle_const_alpha(args[n], v[n])) { why = 8; return false; }
+     }
++    linear(v[0], v[1], v[2], v[3], tex, alo, ahi);
++    // Without the texture the program's alpha is lerp(black.a, white.a, 1): only white.a counts.
++    texAlpha = tex >= 0;
+     if (!particle_unit(alo) || !particle_unit(ahi)) { why = 9; return false; }
+   }
+   black = (particle_byte(lo[0]) << 24) | (particle_byte(lo[1]) << 16) | (particle_byte(lo[2]) << 8) | particle_byte(alo);
+diff --git a/lib/gxm/device.cpp b/lib/gxm/device.cpp
+--- a/lib/gxm/device.cpp
++++ b/lib/gxm/device.cpp
+@@ -370,9 +370,11 @@
+   context.fragmentUsseRingBufferOffset = usse.usse_offset();
+   check(sceGxmCreateContext(&context, &m_context), "create context");
+ 
+-  auto& buffer = allocate(4u << 20, MappedMemory::Kind::Draw, "Aurora shader patcher data");
+-  auto& vertexUsse = allocate(2u << 20, MappedMemory::Kind::VertexUsse, "Aurora vertex programs");
+-  auto& fragmentUsse = allocate(4u << 20, MappedMemory::Kind::FragmentUsse, "Aurora fragment programs");
++  // tww-vita 03.23: 4/2/4 MB ran out after ~650 shaders in one session (Hyrule Castle after many
++  // stages: patch vertex program failed 805b0023). 8/6/8 MB of the ~21 MB of free CDRAM.
++  auto& buffer = allocate(8u << 20, MappedMemory::Kind::Draw, "Aurora shader patcher data");
++  auto& vertexUsse = allocate(6u << 20, MappedMemory::Kind::VertexUsse, "Aurora vertex programs");
++  auto& fragmentUsse = allocate(8u << 20, MappedMemory::Kind::FragmentUsse, "Aurora fragment programs");
+   SceGxmShaderPatcherParams patcher{};
+   patcher.hostAllocCallback = host_alloc;
+   patcher.hostFreeCallback = host_free;
+@@ -896,8 +898,11 @@
+       attribute.regIndex = sceGxmProgramParameterGetResourceIndex(parameter);
+     }
+   if (const int error = sceGxmShaderPatcherCreateVertexProgram(device.patcher(), m_vertexId, attributes, count, streams, streamCount, &m_vertex); error < 0) {
+-    char text[96];
+-    std::snprintf(text, sizeof(text), "GXM patch vertex program %016llx failed: %08x;", static_cast<unsigned long long>(vertexHash), unsigned(error));
++    char text[160];
++    std::snprintf(text, sizeof(text), "GXM patch vertex program %016llx failed: %08x; patcher host=%uK buffer=%uK vusse=%uK fusse=%uK;",
++                  static_cast<unsigned long long>(vertexHash), unsigned(error), sceGxmShaderPatcherGetHostMemAllocated(device.patcher()) / 1024,
++                  sceGxmShaderPatcherGetBufferMemAllocated(device.patcher()) / 1024, sceGxmShaderPatcherGetVertexUsseMemAllocated(device.patcher()) / 1024,
++                  sceGxmShaderPatcherGetFragmentUsseMemAllocated(device.patcher()) / 1024);
+     std::string layout = text;
+ 
+     for (unsigned i = 0; i < count; ++i) {
+@@ -1096,3 +1101,15 @@
+   *failures = aurora::gxm::g_vitaTargetFailures.load(std::memory_order_relaxed);
+   *own_blocks = aurora::gxm::g_vitaTargetOwnBlocks.load(std::memory_order_relaxed);
+ }
++
++// tww-vita 03.23: shader patcher memory in use, KiB (host, buffer, vertex USSE, fragment USSE).
++extern "C" void aurora_vita_patcher_usage(unsigned* out) {
++  out[0] = out[1] = out[2] = out[3] = 0;
++  auto* device = aurora::gxm::g_frameDevice.load(std::memory_order_acquire);
++  if (!device || !device->patcher())
++    return;
++  out[0] = sceGxmShaderPatcherGetHostMemAllocated(device->patcher()) / 1024;
++  out[1] = sceGxmShaderPatcherGetBufferMemAllocated(device->patcher()) / 1024;
++  out[2] = sceGxmShaderPatcherGetVertexUsseMemAllocated(device->patcher()) / 1024;
++  out[3] = sceGxmShaderPatcherGetFragmentUsseMemAllocated(device->patcher()) / 1024;
++}

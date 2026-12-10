@@ -260,6 +260,7 @@ extern "C" unsigned tww_vita_link_native_calls, tww_vita_link_native_model_count
 extern "C" int tww_vita_all_native;
 extern "C" void aurora_vita_native_material_stats(uint32_t* out);
 extern "C" void GXVitaNativeParticleStats(uint32_t* out4);
+extern "C" void aurora_vita_patcher_usage(unsigned* out4); // 03.23
 extern "C" unsigned tww_vita_particle_quads;
 extern "C" int aurora_vita_native_particles;
 extern "C" unsigned tww_vita_j2d_native_text_quads, tww_vita_j2d_native_window_quads;
@@ -640,6 +641,10 @@ extern "C" void pc_frame_end()
                             probe_log(boot_log, "vita-native-particles enabled=%d game_quads_per_frame=%.1f native=%.1f gx=%.1f last_gx_reason=%u\n",
                                       aurora_vita_native_particles, tww_vita_particle_quads / fr, np[0] / fr, np[1] / fr, unsigned(np[2]));
                             tww_vita_particle_quads = 0;
+                            unsigned pu[4];
+                            aurora_vita_patcher_usage(pu);
+                            probe_log(boot_log, "vita-shader-patcher host_kb=%u buffer_kb=%u/8192 vertex_usse_kb=%u/6144 fragment_usse_kb=%u/8192\n",
+                                      pu[0], pu[1], pu[2], pu[3]);
                         }
                         unsigned mbf[5];
                         aurora_vita_material_bp_filter_stats(mbf);

@@ -530,3 +530,11 @@ ordenar, no para ms exactos):
   juego. Si gx domina por niebla (4) o prueba alfa (5), siguiente paso: añadirlas al programa.
 - Siguiente: punto 4 (entorno).
 
+## 03.23 (por probar)
+
+- 03.22: cierre al entrar al castillo de Hyrule tras una sesión larga (patcher GXM lleno); partículas
+  nativas a 0 (motivo 8).
+- Repetir la sesión larga hasta el castillo; `vita-shader-patcher` (cuánto se acerca a 6144/8192).
+- NATIVE PARTICLES ON/OFF otra vez: ahora sí deberían dibujarse en nativo (native > 0).
+- Si el patcher sigue creciendo sin techo: liberar los programas que no se usan (pendiente).
+
