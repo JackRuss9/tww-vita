@@ -424,9 +424,14 @@ ordenar, no para ms exactos):
   sitios: Link `opa_p` 8-10 ms, 2D 7-12 ms; actores `opa` 14-17 ms en islas; `pre` 12-18 ms
   donde manda la GPU (mar de la Torre de los Dioses, Templo del Viento: resolución 75 % +4,5/+7,9).
 
-## 03.12 (pendiente de prueba)
+## 03.12 (log del 10 dic)
 
-- 2D SHARED TEV: con HUD, ON/OFF: `vita-dirty 2d draws` (antes ~108), `vita-worker-phase` 2d,
-  `vita-colour-merge`, fps; y que el HUD se vea idéntico (colores, transparencias, fundidos).
-- Si los dibujos 2D siguen sin unirse: dibujador 2D nativo (comando propio al worker).
-
+- 2D SHARED TEV: fase 2d del worker 8,0 -> 6,2 ms por fotograma; dibujos 2D 109 -> 100. Se queda
+  ON. Siguen cortando: cambios de textura de otro tamaño/formato (L4879, ~64/fotograma; la unión de
+  texturas exige mismo tamaño y formato), modo de muestreo de textura (L1707, ~57) y escala de
+  coordenadas (L1563).
+- Conclusión: el coste del 2D es sobre todo el coste fijo de cada dibujo en el worker (~60 µs:
+  pipeline, uniformes —con las tablas de color de la unión, ~1,8 KB por dibujo—, texturas), no
+  el número de dibujos. Siguiente: dibujador 2D nativo (comando propio del worker -> orden de
+  dibujo nativo en el hilo de render, con programa fijo, vértices ya en espacio de recorte y la
+  textura cargada), y lo mismo después para Link.
