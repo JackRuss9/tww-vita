@@ -547,3 +547,12 @@ ordenar, no para ms exactos):
   (lenta).
 - Si aparecen shaders que no compilan ("fatal internal error") con el tope nuevo, avisar.
 
+## 03.25 (por probar)
+
+- 03.24: crash al entrar en Puppet Ganon (montón de equipo de Link) -> ampliado. Probar Puppet
+  Ganon y Ganondorf con inventario completo; `vita-sword-heap`.
+- NATIVE PARTICLES ON/OFF: partículas con bordes recortados (hojas, chispas, polvo) iguales;
+  `last_gx_reason` ya casi nunca 5.
+- Molgera (intro) y Gohma: limitados por la GPU. Log con GPU HW PROFILE activado en la intro de
+  Molgera para saber qué pasada se lleva los ~100 ms.
+

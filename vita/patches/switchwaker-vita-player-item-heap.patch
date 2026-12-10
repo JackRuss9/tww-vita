@@ -1,0 +1,56 @@
+diff --git a/game/src/d/actor/d_a_player_main.cpp b/game/src/d/actor/d_a_player_main.cpp
+--- a/game/src/d/actor/d_a_player_main.cpp
++++ b/game/src/d/actor/d_a_player_main.cpp
+@@ -12136,6 +12136,15 @@
+     __asm__ volatile("" : : "r"(p) : "memory");
+ }
+ #endif
++#if TARGET_PC
++// 03.25: the equipment heaps (sword, glow and tip models with their btk/brk/bpk). The Master Sword
++// at full power (Puppet Ganon's entrance cutscene sets it) does not fit 0xE600 bytes on the host,
++// where the J3D objects are larger: `new J3DAnmTextureSRTKey` returned NULL inside
++// J3DAnmKeyLoader_v15::load (crash entering GanonK). Doubled, like the anime heaps (H5).
++static const u32 daPy_itemHeapSize = 0xE600 * 2;
++#else
++static const u32 daPy_itemHeapSize = 0xE600;
++#endif
+ /* 8012469C-801249F8       .text createAnimeHeap__9daPy_lk_cFPP12JKRSolidHeapQ29daPy_lk_c14daPy_HEAP_TYPE */
+ void daPy_lk_c::createAnimeHeap(JKRSolidHeap** pHeap, daPy_HEAP_TYPE heapType) {
+     u32 heapSize;
+@@ -12382,8 +12391,8 @@
+     mSeAnmIdx = -1;
+     m34F0 = -1;
+     
+-    mpItemHeaps[0] = mDoExt_createSolidHeapFromGameToCurrent(0xE600, 0x20);
+-    u8* dummy_data = new u8[0xE600];
++    mpItemHeaps[0] = mDoExt_createSolidHeapFromGameToCurrent(daPy_itemHeapSize, 0x20);
++    u8* dummy_data = new u8[daPy_itemHeapSize];
+     JUT_ASSERT(VERSION_SELECT(21464, 21571, 21651, 21651), dummy_data != NULL);
+ #if TARGET_PC
+     daPy_keepHeapSizingAlloc(dummy_data);
+@@ -12391,8 +12400,8 @@
+     mDoExt_restoreCurrentHeap();
+     mDoExt_adjustSolidHeap(mpItemHeaps[0]);
+     
+-    mpItemHeaps[1] = mDoExt_createSolidHeapFromGameToCurrent(0xE600, 0x20);
+-    dummy_data = new u8[0xE600];
++    mpItemHeaps[1] = mDoExt_createSolidHeapFromGameToCurrent(daPy_itemHeapSize, 0x20);
++    dummy_data = new u8[daPy_itemHeapSize];
+     JUT_ASSERT(VERSION_SELECT(21470, 21577, 21657, 21657), dummy_data != NULL);
+ #if TARGET_PC
+     daPy_keepHeapSizingAlloc(dummy_data);
+diff --git a/game/src/d/actor/d_a_player_sword.inc b/game/src/d/actor/d_a_player_sword.inc
+--- a/game/src/d/actor/d_a_player_sword.inc
++++ b/game/src/d/actor/d_a_player_sword.inc
+@@ -119,6 +119,11 @@
+     mpCutfBpk->searchUpdateMaterialID(modelData);
+     modelData->entryMatColorAnimator(mpCutfBpk);
+ 
++#ifdef __vita__
++    // 03.25: room left in the equipment heap after the sword (log: vita-sword-heap).
++    OSReport("vita-sword-heap master=%d free=%u\n", checkNormalSwordEquip() ? 0 : 1,
++             (unsigned)mpItemHeaps[mCurrItemHeapIdx]->getFreeSize());
++#endif
+     mDoExt_setCurrentHeap(oldHeap);
+     mDoAud_bgmSetSwordUsing(1);
+     m355C = 0;
