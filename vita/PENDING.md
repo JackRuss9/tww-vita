@@ -424,3 +424,9 @@ ordenar, no para ms exactos):
   sitios: Link `opa_p` 8-10 ms, 2D 7-12 ms; actores `opa` 14-17 ms en islas; `pre` 12-18 ms
   donde manda la GPU (mar de la Torre de los Dioses, Templo del Viento: resolución 75 % +4,5/+7,9).
 
+## 03.12 (pendiente de prueba)
+
+- 2D SHARED TEV: con HUD, ON/OFF: `vita-dirty 2d draws` (antes ~108), `vita-worker-phase` 2d,
+  `vita-colour-merge`, fps; y que el HUD se vea idéntico (colores, transparencias, fundidos).
+- Si los dibujos 2D siguen sin unirse: dibujador 2D nativo (comando propio al worker).
+

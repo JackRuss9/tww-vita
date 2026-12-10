@@ -3284,3 +3284,24 @@ posición de cada imagen (`vita-dirty 2d` L454).
 
 Parche: `switchwaker-vita-j2d-flat.patch` (+ `mh3-aurora-vita-no-sky-dump.patch` actualizado).
 
+## 03.12 — HUD: un mismo TEV para todas las imágenes
+
+Log de la 03.11: 2D FLAT MATRIX quita la matriz como motivo de corte, pero el HUD sigue en ~108
+dibujos por fotograma (7,7 ms del worker con ON y con OFF): cada imagen cambia también su TEV
+(número de etapas, entradas de alfa, color negro/blanco, color de vértice) y eso cambia el
+pipeline. Estudio completo 03.11 (14 sitios, fps BASE): Isla Taura 21,1; Ciudad Taura 20,3; Isla
+del Dragón 15,2; Bosque Prohibido (isla) 15,8; Fortaleza Maldita (mar) 17,7; Bosque Kolog 13,4;
+Cueva del Dragón 21,1; Bosque Prohibido 19,0; Torre de los Dioses 15,7; Fortaleza Maldita 15,3;
+Hyrule 15,2; Templo de la Tierra 28,7; Templo del Viento 19,1; Torre de Ganon 28,8.
+
+- 2D SHARED TEV (ON por defecto, necesita 2D FLAT MATRIX): las imágenes de una textura usan
+  siempre `lerp(C0=negro, C1=blanco, textura) * color de vértice` (2 etapas). Con valores neutros
+  da exactamente lo mismo que el TEV original (el lerp entero del TEV con 0 y 255 y su redondeo
+  devuelven la entrada; un color de vértice blanco multiplica sin cambiar). Así todas comparten
+  uno de dos pipelines (alfa de textura o A2 = 255 para texturas opacas), y negro/blanco solo
+  cambian los registros de color 0/1, que la unión de color del worker ya junta (como las
+  texturas, hasta 4).
+- Log: `vita-j2d-flat ... shared_tev shared_per_frame`; `vita-settings-0312`.
+
+Parche: `switchwaker-vita-j2d-flat.patch` (actualizado).
+
