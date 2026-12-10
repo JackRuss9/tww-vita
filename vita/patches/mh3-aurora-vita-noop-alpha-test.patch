@@ -1,0 +1,40 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -5355,10 +5355,27 @@
+   return true;
+ }
+ 
++extern "C" int aurora_vita_noop_alpha_test;
++int aurora_vita_noop_alpha_test = 1; // 03.32 vita_menu.cpp NO-OP ALPHA TEST
++static std::atomic<u32> s_particleTestSkipped{0};
+ static DrawStep vita_native_particle(const u8* draw) {
+   u32 black = 0, white = 0, why = 0, test = 0;
+   bool texAlpha = false;
+   if (aurora_vita_native_particles && particle_tev(black, white, texAlpha, why, test)) {
++    // 03.32 NO-OP ALPHA TEST: "alpha > 0" with SRC_ALPHA / INV_SRC_ALPHA blending and no depth
++    // write changes nothing (a zero-alpha fragment blends to the same colour and alpha), so the
++    // program draws without the discard. Rain, snow, dust and most particles use it.
++    if (test && aurora_vita_noop_alpha_test && !g_gxState.depthUpdate && g_gxState.blendMode == GX_BM_BLEND &&
++        g_gxState.blendFacSrc == GX_BL_SRCALPHA && g_gxState.blendFacDst == GX_BL_INVSRCALPHA) {
++      const auto& ac = g_gxState.alphaCompare;
++      const bool gt0 = ac.comp0 == GX_GREATER && ac.ref0 == 0;
++      const bool gt1 = ac.comp1 == GX_GREATER && ac.ref1 == 0;
++      if ((ac.op == GX_AOP_OR && ((gt0 && (gt1 || ac.comp1 == GX_NEVER)) || (gt1 && ac.comp0 == GX_NEVER))) ||
++          (ac.op == GX_AOP_AND && ((gt0 && (gt1 || ac.comp1 == GX_ALWAYS)) || (gt1 && ac.comp0 == GX_ALWAYS)))) {
++        test = 0;
++        s_particleTestSkipped.fetch_add(1, std::memory_order_relaxed);
++      }
++    }
+     GXVitaNativeQuadData in{};
+     const auto& tg = g_gxState.tcgs[0];
+     const Mat3x4<float>* tm = nullptr;
+@@ -5403,7 +5420,7 @@
+   out[0] = s_particleNative.exchange(0, std::memory_order_relaxed);
+   out[1] = s_particleGx.exchange(0, std::memory_order_relaxed);
+   out[2] = s_particleWhy.exchange(0, std::memory_order_relaxed);
+-  out[3] = 0;
++  out[3] = s_particleTestSkipped.exchange(0, std::memory_order_relaxed); // 03.32
+   // 03.30: out[4 + reason] for reasons 1..9 (out has 14 entries).
+   for (int r = 1; r < 10; ++r)
+     out[4 + r] = s_particleWhyCount[r].exchange(0, std::memory_order_relaxed);

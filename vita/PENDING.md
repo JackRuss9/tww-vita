@@ -600,8 +600,14 @@ ordenar, no para ms exactos):
 - Siguiente: punto 4 (entorno: mar, olas, cielo; después hierba, árboles, flores).
 
 
-## 03.31 (por probar)
+## 03.31 (probada)
 
-- En mar abierto: BULK VERTICES (SEA) y FAST VERTICES ON/OFF. El mar y las olas deben verse igual;
-  `vita-vertices` debe dar `bulk_blocks_per_frame` ~64 y bajar el tiempo del hilo de juego.
-- Siguiente: resto del punto 4 (hierba, árboles, flores) y punto 5 (filtro de Molgera, sombras).
+- BULK VERTICES: 1 bloque de 81 KB por fotograma en el mar; FAST VERTICES ~8.000 escrituras.
+  Ganancia pequeña (~1-2 ms); el mar con lluvia va limitado por la GPU (`begin_frame` hasta 27 ms).
+
+## 03.32 (por probar)
+
+- Lluvia en el mar (Canción del Viento/Tormentas o zona con lluvia), nieve (Isla del Hielo), polvo,
+  ceniza (Isla del Fuego): NATIVE WEATHER y SKIP NO-OP ALPHA TEST ON/OFF. Debe verse igual y bajar
+  `begin_frame`/`game_wait` y el tiempo de `filter` del pintor.
+- Pendiente del punto 5: sombras (10-35 % de GPU), filtro de Molgera, motion blur, DoF, copias.

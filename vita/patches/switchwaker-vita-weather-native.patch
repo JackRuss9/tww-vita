@@ -1,0 +1,281 @@
+diff --git a/game/src/d/d_kankyo_rain.cpp b/game/src/d/d_kankyo_rain.cpp
+--- a/game/src/d/d_kankyo_rain.cpp
++++ b/game/src/d/d_kankyo_rain.cpp
+@@ -3950,6 +3950,40 @@
+ #endif
+ }
+ 
++#if defined(__vita__)
++// tww-vita 03.32 NATIVE WEATHER (vita_menu.cpp): rain, splashes, poison, dust, ash and snow quads go
++// to the GX worker as one native particle block (aurora GXVitaNativeParticle) instead of a GXBegin
++// each; the worker draws them natively when the TEV allows and as the same GX quad otherwise.
++// Texture coordinates are F32 (the S16 values / 256).
++extern "C" int GXVitaNativeParticle(const f32* q);
++extern "C" int tww_vita_weather_native;
++extern "C" unsigned tww_vita_weather_quads, tww_vita_weather_gx_quads;
++int tww_vita_weather_native = 1;
++unsigned tww_vita_weather_quads, tww_vita_weather_gx_quads;
++static void vita_weather_quad(const f32* p, f32 m) {
++    const f32 st[8] = {0.0f, 0.0f, m, 0.0f, m, m, 0.0f, m};
++    f32 q[20];
++    for (int k = 0; k < 4; k++) {
++        q[k * 5 + 0] = p[k * 3 + 0];
++        q[k * 5 + 1] = p[k * 3 + 1];
++        q[k * 5 + 2] = p[k * 3 + 2];
++        q[k * 5 + 3] = st[k * 2 + 0];
++        q[k * 5 + 4] = st[k * 2 + 1];
++    }
++    if (tww_vita_weather_native && GXVitaNativeParticle(q)) {
++        ++tww_vita_weather_quads;
++        return;
++    }
++    ++tww_vita_weather_gx_quads;
++    GXBegin(GX_QUADS, GX_VTXFMT0, 4);
++    for (int k = 0; k < 4; k++) {
++        GXPosition3f32(q[k * 5 + 0], q[k * 5 + 1], q[k * 5 + 2]);
++        GXTexCoord2f32(q[k * 5 + 3], q[k * 5 + 4]);
++    }
++    GXEnd();
++}
++#endif
++
+ /* 80095E8C-8009682C       .text dKyr_drawRain__FPA4_fPPUc */
+ void dKyr_drawRain(Mtx drawMtx, u8** pImg) {
+     dKankyo_rain_Packet* pPkt = g_env_light.mpRainPacket;
+@@ -4023,7 +4057,11 @@
+ #endif
+     GXSetNumIndStages(0);
+     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
++#if defined(__vita__)
++    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0); // 03.32 NATIVE WEATHER
++#else
+     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_S16, 8);
++#endif
+     GXClearVtxDesc();
+     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
+     GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+@@ -4105,6 +4143,17 @@
+                 cXyz(45.0f, 480.0f, 45.0f),
+             };
+ 
++#if defined(__vita__)
++            {
++                const f32 vitaQuad[12] = {
++                    pos[0].x + add_table[j].x, pos[0].y + add_table[j].y, pos[0].z + add_table[j].z,
++                    pos[1].x + add_table[j].x, pos[1].y + add_table[j].y, pos[1].z + add_table[j].z,
++                    pos[2].x + add_table[j].x, pos[2].y + add_table[j].y, pos[2].z + add_table[j].z,
++                    pos[3].x + add_table[j].x, pos[3].y + add_table[j].y, pos[3].z + add_table[j].z,
++                };
++                vita_weather_quad(vitaQuad, 0xFF / 256.0f);
++            }
++#else
+             GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+             GXPosition3f32(pos[0].x + add_table[j].x, pos[0].y + add_table[j].y, pos[0].z + add_table[j].z);
+             GXTexCoord2s16(0, 0);
+@@ -4115,6 +4164,7 @@
+             GXPosition3f32(pos[3].x + add_table[j].x, pos[3].y + add_table[j].y, pos[3].z + add_table[j].z);
+             GXTexCoord2s16(0, 0xFF);
+             GXEnd();
++#endif
+         }
+     }
+ 
+@@ -4194,7 +4244,11 @@
+ #endif
+     GXSetNumIndStages(0);
+     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
++#if defined(__vita__)
++    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0); // 03.32 NATIVE WEATHER
++#else
+     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_S16, 8);
++#endif
+     GXClearVtxDesc();
+     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
+     GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+@@ -4240,6 +4294,17 @@
+         pos[3].y = p.y;
+         pos[3].z = p.z + size;
+ 
++#if defined(__vita__)
++        {
++            const f32 vitaQuad[12] = {
++                pos[0].x, pos[0].y, pos[0].z,
++                pos[1].x, pos[1].y, pos[1].z,
++                pos[2].x, pos[2].y, pos[2].z,
++                pos[3].x, pos[3].y, pos[3].z,
++            };
++            vita_weather_quad(vitaQuad, 0x1FF / 256.0f);
++        }
++#else
+         GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+         GXPosition3f32(pos[0].x, pos[0].y, pos[0].z);
+         GXTexCoord2s16(0, 0);
+@@ -4250,6 +4315,7 @@
+         GXPosition3f32(pos[3].x, pos[3].y, pos[3].z);
+         GXTexCoord2s16(0, 0x1FF);
+         GXEnd();
++#endif
+     }
+ 
+ #if VERSION > VERSION_JPN
+@@ -4312,7 +4378,11 @@
+     GXSetCullMode(GX_CULL_NONE);
+     GXSetNumIndStages(0);
+     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
++#if defined(__vita__)
++    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0); // 03.32 NATIVE WEATHER
++#else
+     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_S16, 8);
++#endif
+     GXClearVtxDesc();
+     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
+     GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+@@ -4400,6 +4470,17 @@
+         pos[3].y = p.y + lp.y;
+         pos[3].z = p.z + lp.z;
+ 
++#if defined(__vita__)
++        {
++            const f32 vitaQuad[12] = {
++                pos[0].x, pos[0].y, pos[0].z,
++                pos[1].x, pos[1].y, pos[1].z,
++                pos[2].x, pos[2].y, pos[2].z,
++                pos[3].x, pos[3].y, pos[3].z,
++            };
++            vita_weather_quad(vitaQuad, 0xFF / 256.0f);
++        }
++#else
+         GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+         GXPosition3f32(pos[0].x, pos[0].y, pos[0].z);
+         GXTexCoord2s16(0, 0);
+@@ -4410,6 +4491,7 @@
+         GXPosition3f32(pos[3].x, pos[3].y, pos[3].z);
+         GXTexCoord2s16(0, 0xFF);
+         GXEnd();
++#endif
+     }
+ 
+     GXSetClipMode(GX_CLIP_ENABLE);
+@@ -4487,7 +4569,11 @@
+         GXSetNumIndStages(0);
+ 
+         GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
++#if defined(__vita__)
++        GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0); // 03.32 NATIVE WEATHER
++#else
+         GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_S16, 8);
++#endif
+         GXClearVtxDesc();
+         GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
+         GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+@@ -4573,6 +4659,18 @@
+             pos[3].y = spD0.y + spB8.y;
+             pos[3].z = spD0.z + spB8.z;
+ 
++#if defined(__vita__)
++
++            {
++                const f32 vitaQuad[12] = {
++                    pos[0].x, pos[0].y, pos[0].z,
++                    pos[1].x, pos[1].y, pos[1].z,
++                    pos[2].x, pos[2].y, pos[2].z,
++                    pos[3].x, pos[3].y, pos[3].z,
++                };
++                vita_weather_quad(vitaQuad, 0x1FF / 256.0f);
++            }
++#else
+             GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+ 
+             GXPosition3f32(pos[0].x, pos[0].y, pos[0].z);
+@@ -4584,6 +4682,7 @@
+             GXPosition3f32(pos[3].x, pos[3].y, pos[3].z);
+             GXTexCoord2s16(0, 0x1FF);
+             GXEnd();
++#endif
+         }
+     }
+ 
+@@ -4673,7 +4772,11 @@
+ #endif
+         GXSetNumIndStages(0);
+         GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGBA, GX_F32, 0);
++#if defined(__vita__)
++        GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0); // 03.32 NATIVE WEATHER
++#else
+         GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_CLR_RGBA, GX_RGBA4, 8);
++#endif
+         GXClearVtxDesc();
+         GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
+         GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+@@ -4846,6 +4949,25 @@
+                                 cXyz(200.0f, 50.0f, 50.0f),
+                             };
+ 
++#if defined(__vita__)
++
++                            f32 temp_f3;
++                            if (snow_packet->mEff[temp_r4].mStatus != 2) {
++                                temp_f3 = add_table[k].y;
++                            } else {
++                                temp_f3 = temp_r4 & 3;
++                            }
++
++                            {
++                                const f32 vitaQuad[12] = {
++                                    pos[0].x + add_table[k].x, pos[0].y + temp_f3, pos[0].z + add_table[k].z,
++                                    pos[1].x + add_table[k].x, pos[1].y + temp_f3, pos[1].z + add_table[k].z,
++                                    pos[2].x + add_table[k].x, pos[2].y + temp_f3, pos[2].z + add_table[k].z,
++                                    pos[3].x + add_table[k].x, pos[3].y + temp_f3, pos[3].z + add_table[k].z,
++                                };
++                                vita_weather_quad(vitaQuad, 0xFF / 256.0f);
++                            }
++#else
+                             GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+ 
+                             f32 temp_f3;
+@@ -4864,6 +4986,7 @@
+                             GXPosition3f32(pos[3].x + add_table[k].x, pos[3].y + temp_f3, pos[3].z + add_table[k].z);
+                             GXTexCoord2s16(0, 0xFF);
+                             GXEnd();
++#endif
+                         }
+                     }
+                 }
+@@ -4948,7 +5071,11 @@
+ #endif
+     GXSetNumIndStages(0);
+     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGBA, GX_F32, 0);
++#if defined(__vita__)
++    GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0); // 03.32 NATIVE WEATHER
++#else
+     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_CLR_RGBA, GX_RGBA4, 8);
++#endif
+     GXClearVtxDesc();
+     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
+     GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+@@ -5011,6 +5138,17 @@
+                 cXyz(45.0f, 45.0f, 45.0f),
+             };
+ 
++#if defined(__vita__)
++            {
++                const f32 vitaQuad[12] = {
++                    pos[0].x + add_table[k].x, pos[0].y + add_table[k].y, pos[0].z + add_table[k].z,
++                    pos[1].x + add_table[k].x, pos[1].y + add_table[k].y, pos[1].z + add_table[k].z,
++                    pos[2].x + add_table[k].x, pos[2].y + add_table[k].y, pos[2].z + add_table[k].z,
++                    pos[3].x + add_table[k].x, pos[3].y + add_table[k].y, pos[3].z + add_table[k].z,
++                };
++                vita_weather_quad(vitaQuad, 0xFF / 256.0f);
++            }
++#else
+             GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+             GXPosition3f32(pos[0].x + add_table[k].x, pos[0].y + add_table[k].y, pos[0].z + add_table[k].z);
+             GXTexCoord2s16(0, 0);
+@@ -5021,6 +5159,7 @@
+             GXPosition3f32(pos[3].x + add_table[k].x, pos[3].y + add_table[k].y, pos[3].z + add_table[k].z);
+             GXTexCoord2s16(0, 0xFF);
+             GXEnd();
++#endif
+         }
+     }
+ 

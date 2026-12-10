@@ -97,6 +97,8 @@ extern "C" int tww_vita_particle_native; // 03.22 JPADrawVisitor.cpp NATIVE PART
 extern "C" int aurora_vita_native_particles; // 03.22 command_processor.cpp (worker side)
 extern "C" int aurora_vita_fast_vertices; // 03.31 GXVert.cpp FAST VERTICES
 extern "C" int aurora_vita_bulk_vertices; // 03.31 GXVert.cpp BULK VERTICES
+extern "C" int tww_vita_weather_native; // 03.32 d_kankyo_rain.cpp NATIVE WEATHER
+extern "C" int aurora_vita_noop_alpha_test; // 03.32 command_processor.cpp NO-OP ALPHA TEST
 extern "C" int tww_vita_j2d_native_text; // 03.19 JUTResFont.cpp/J2DWindow.cpp 2D NATIVE TEXT/WINDOWS
 extern "C" int tww_vita_shadow_offscreen; // d_drawlist.cpp (switchwaker-vita-shadow-offscreen.patch)
 extern "C" int tww_vita_shadow_half_rate; // d_drawlist.cpp (switchwaker-vita-shadow-half-rate.patch)
@@ -325,6 +327,8 @@ const Item kItems[] = {
     {"particle_native", "NATIVE PARTICLES", &aurora_vita_native_particles, kOnOff, 2, ON_OFF, 1},
     {"fast_vertices", "FAST VERTICES", &aurora_vita_fast_vertices, kOnOff, 2, ON_OFF, 1},
     {"bulk_vertices", "BULK VERTICES (SEA)", &aurora_vita_bulk_vertices, kOnOff, 2, ON_OFF, 1},
+    {"weather_native", "NATIVE WEATHER (RAIN/SNOW)", &tww_vita_weather_native, kOnOff, 2, ON_OFF, 1},
+    {"noop_alpha_test", "SKIP NO-OP ALPHA TEST", &aurora_vita_noop_alpha_test, kOnOff, 2, ON_OFF, 1},
     {"material_bp_filter", "MATERIAL BP FILTER", &aurora_vita_material_bp_filter, kOnOff, 2, ON_OFF, 1},
     {"study_tour", "STUDY TOUR (AUTO, ~20 MIN)", &g_studyTour, kOnOff, 2, ON_OFF, 0},
 };
@@ -792,7 +796,7 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_gpucap_enabled = g_gpuHwProfile;
     aurora_vita_param_buffer_mb = g_paramBuffer;
     pc::writef(2, "vita-settings-0299 gpu_hw_profile=%d param_buffer_mb=%d\n", g_gpuHwProfile, g_paramBuffer);
-    pc::writef(2, "vita-settings-0331 bulk_vertices=%d fast_vertices=%d native_particles=%d native_patches=%d native_state_lists=%d all_native=%d link_native=%d j2d_native_text=%d shadow_scissor=%d sky_alpha_skip=%d cloud_lowres=%d magma_batch=%d star_batch=%d j2d_flat=%d j2d_shared_tev=%d j2d_native=%d material_bp_filter=%d tex_swap_join=%d\n", aurora_vita_bulk_vertices, aurora_vita_fast_vertices, aurora_vita_native_particles, aurora_vita_native_patches, aurora_vita_native_state_lists, tww_vita_all_native, tww_vita_link_native, tww_vita_j2d_native_text, tww_vita_shadow_scissor, tww_vita_sky_alpha_skip, tww_vita_cloud_lowres, tww_vita_magma_batch, tww_vita_star_batch, tww_vita_j2d_flat, tww_vita_j2d_shared_tev, tww_vita_j2d_native, aurora_vita_material_bp_filter, g_texSwapJoin);
+    pc::writef(2, "vita-settings-0332 weather_native=%d noop_alpha_test=%d bulk_vertices=%d fast_vertices=%d native_particles=%d native_patches=%d native_state_lists=%d all_native=%d link_native=%d j2d_native_text=%d shadow_scissor=%d sky_alpha_skip=%d cloud_lowres=%d magma_batch=%d star_batch=%d j2d_flat=%d j2d_shared_tev=%d j2d_native=%d material_bp_filter=%d tex_swap_join=%d\n", tww_vita_weather_native, aurora_vita_noop_alpha_test, aurora_vita_bulk_vertices, aurora_vita_fast_vertices, aurora_vita_native_particles, aurora_vita_native_patches, aurora_vita_native_state_lists, tww_vita_all_native, tww_vita_link_native, tww_vita_j2d_native_text, tww_vita_shadow_scissor, tww_vita_sky_alpha_skip, tww_vita_cloud_lowres, tww_vita_magma_batch, tww_vita_star_batch, tww_vita_j2d_flat, tww_vita_j2d_shared_tev, tww_vita_j2d_native, aurora_vita_material_bp_filter, g_texSwapJoin);
     // 03.06: the run-time address of one function, to find the load offset of caller addresses
     // (vita-gx-lists, wait-stack) in the ELF.
     pc::writef(2, "vita-code-addr tww_vita_study_tick=%p\n", reinterpret_cast<void*>(&tww_vita_study_tick));
