@@ -1,0 +1,302 @@
+diff --git a/game/include/JSystem/J2DGraph/J2DVitaNative.h b/game/include/JSystem/J2DGraph/J2DVitaNative.h
+--- a/game/include/JSystem/J2DGraph/J2DVitaNative.h
++++ b/game/include/JSystem/J2DGraph/J2DVitaNative.h
+@@ -0,0 +1,34 @@
++#ifndef J2DVITANATIVE_H
++#define J2DVITANATIVE_H
++// tww-vita NATIVE 2D (03.13+): the aurora extension the 2D draws use (GXAurora.h on the aurora
++// side; the game's dolphin headers do not carry the Vita extensions).
++#ifdef __vita__
++#include "dolphin/types.h"
++#include "JSystem/JUtility/TColor.h"
++
++extern "C" {
++typedef struct GXVitaNativeVtx {
++    f32 x, y, z, s, t;
++    u32 color;
++} GXVitaNativeVtx;
++// colour = lerp(black, white, lerp(tex0, tex1, k)) * vertex colour; params bytes: colour k,
++// alpha k, tex0 alpha used, tex1 alpha used. numTextures | GX_VITA_NATIVE_POSMTX: the worker
++// applies the current position matrix (the corners are in the pane's space).
++typedef struct GXVitaNativeQuadData {
++    GXVitaNativeVtx v[4];
++    u32 black, white, params, numTextures;
++} GXVitaNativeQuadData;
++int GXVitaNativeQuad(const GXVitaNativeQuadData* q);
++
++extern int tww_vita_j2d_native;      // vita_menu.cpp 2D NATIVE (HUD)
++extern int tww_vita_j2d_native_text; // 03.19 vita_menu.cpp 2D NATIVE TEXT/WINDOWS
++extern unsigned tww_vita_j2d_native_text_quads, tww_vita_j2d_native_window_quads;
++}
++
++#define GX_VITA_NATIVE_POSMTX 0x100u
++
++static inline u32 vita_j2d_rgba(const JUtility::TColor& c) {
++    return (u32(c.r) << 24) | (u32(c.g) << 16) | (u32(c.b) << 8) | u32(c.a);
++}
++#endif
++#endif
+diff --git a/game/src/JSystem/J2DGraph/J2DPicture.cpp b/game/src/JSystem/J2DGraph/J2DPicture.cpp
+--- a/game/src/JSystem/J2DGraph/J2DPicture.cpp
++++ b/game/src/JSystem/J2DGraph/J2DPicture.cpp
+@@ -451,18 +451,7 @@
+ }
+ 
+ #ifdef __vita__
+-// GXAurora.h (aurora, 03.13): the game's dolphin headers do not carry the Vita extensions.
+-extern "C" {
+-typedef struct GXVitaNativeVtx {
+-    f32 x, y, z, s, t;
+-    u32 color;
+-} GXVitaNativeVtx;
+-typedef struct GXVitaNativeQuadData {
+-    GXVitaNativeVtx v[4];
+-    u32 black, white, params, numTextures;
+-} GXVitaNativeQuadData;
+-int GXVitaNativeQuad(const GXVitaNativeQuadData* q);
+-}
++#include "JSystem/J2DGraph/J2DVitaNative.h"
+ // 03.11 2D FLAT MATRIX: each picture of the HUD loaded its own position matrix before its quad,
+ // and on the GX worker a matrix load ends the running draw: ~110 2D draws a frame, ~8 ms of the
+ // worker in every scene of the 03.06/03.10 studies (vita-dirty 2d: the matrix the commonest
+@@ -510,13 +499,11 @@
+ 
+ // 03.13 NATIVE 2D: a picture is sent as one GXVitaNativeQuad: the worker skips the GX pipeline,
+ // uniforms and draw recording, and joins runs of same-texture quads.
+-extern "C" int tww_vita_j2d_native;
+ int tww_vita_j2d_native = 1; // vita_menu.cpp 2D NATIVE
++int tww_vita_j2d_native_text = 1; // 03.19 vita_menu.cpp 2D NATIVE TEXT/WINDOWS
++unsigned tww_vita_j2d_native_text_quads, tww_vita_j2d_native_window_quads;
+ extern "C" unsigned tww_vita_j2d_native_quads;
+ unsigned tww_vita_j2d_native_quads;
+-static u32 vita_j2d_rgba(const JUtility::TColor& c) {
+-    return (u32(c.r) << 24) | (u32(c.g) << 16) | (u32(c.b) << 8) | u32(c.a);
+-}
+ 
+ static void vita_j2d_load_identity() {
+     static Mtx s_identity = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
+diff --git a/game/src/JSystem/J2DGraph/J2DWindow.cpp b/game/src/JSystem/J2DGraph/J2DWindow.cpp
+--- a/game/src/JSystem/J2DGraph/J2DWindow.cpp
++++ b/game/src/JSystem/J2DGraph/J2DWindow.cpp
+@@ -12,6 +12,39 @@
+ #include "JSystem/JUtility/JUTResource.h"
+ #include "JSystem/JUtility/JUTTexture.h"
+ #include "dolphin/gx/GX.h"
++#ifdef __vita__
++#include "JSystem/J2DGraph/J2DVitaNative.h"
++// 03.19 2D NATIVE WINDOWS: a frame or contents texture quad, with what J2DWindow::setTevMode would
++// compute: texture alpha or 1, lerp(black, white, ...), alpha times the draw alpha (vertex colour
++// white with the draw alpha). The worker applies the window's position matrix.
++static bool vita_window_quad(JUTTexture* tex, JUTPalette* palette, u8 drawAlpha, JUtility::TColor black,
++                             JUtility::TColor white, const f32 (*pos)[2], const f32 (*uv)[2]) {
++    if (!tww_vita_j2d_native || !tww_vita_j2d_native_text)
++        return false;
++    const bool plain = drawAlpha == 0xFF && black == 0x00000000 && white == 0xFFFFFFFF;
++    bool alpha = tex->getTransparency();
++    if (plain && palette != NULL)
++        alpha = palette->getTransparency();
++    const u32 colour = 0xFFFFFF00u | drawAlpha;
++    GXVitaNativeQuadData q;
++    for (int k = 0; k < 4; k++) {
++        q.v[k].x = pos[k][0];
++        q.v[k].y = pos[k][1];
++        q.v[k].z = 0.0f;
++        q.v[k].s = uv[k][0];
++        q.v[k].t = uv[k][1];
++        q.v[k].color = colour;
++    }
++    q.black = vita_j2d_rgba(black);
++    q.white = vita_j2d_rgba(white);
++    q.params = alpha ? 0xFF00u : 0u;
++    q.numTextures = 1u | GX_VITA_NATIVE_POSMTX;
++    if (!GXVitaNativeQuad(&q))
++        return false;
++    tww_vita_j2d_native_window_quads++;
++    return true;
++}
++#endif
+ 
+ /* 802D12E0-802D1820       .text __ct__9J2DWindowFP7J2DPaneP20JSURandomInputStream */
+ J2DWindow::J2DWindow(J2DPane* param_0, JSURandomInputStream* param_1)
+@@ -290,6 +323,15 @@
+ 
+     JUtility::TColor vtxColor(mDrawAlpha | 0xFFFFFF00);
+ 
++#ifdef __vita__
++    {
++        const f32 pos[4][2] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
++        const f32 uv[4][2] = {{s1 / 32768.0f, t1 / 32768.0f}, {s0 / 32768.0f, t1 / 32768.0f},
++                              {s0 / 32768.0f, t0 / 32768.0f}, {s1 / 32768.0f, t0 / 32768.0f}};
++        if (vita_window_quad(pTexture, mpPalette, mDrawAlpha, mBlack, mWhite, pos, uv))
++            return;
++    }
++#endif
+     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
+ 
+     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+@@ -346,6 +388,14 @@
+     mpContentsTexture->load(GX_TEXMAP0);
+     setTevMode(mpContentsTexture, 0x00000000, 0xFFFFFFFF);
+ 
++#ifdef __vita__
++    {
++        const f32 pos[4][2] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
++        const f32 uv[4][2] = {{s0, t0}, {s1, t0}, {s1, t1}, {s0, t1}};
++        if (vita_window_quad(mpContentsTexture, mpPalette, mDrawAlpha, 0x00000000, 0xFFFFFFFF, pos, uv))
++            return;
++    }
++#endif
+     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
+     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
+ 
+diff --git a/game/src/JSystem/J3DGraphBase/J3DMaterial.cpp b/game/src/JSystem/J3DGraphBase/J3DMaterial.cpp
+--- a/game/src/JSystem/J3DGraphBase/J3DMaterial.cpp
++++ b/game/src/JSystem/J3DGraphBase/J3DMaterial.cpp
+@@ -9,6 +9,9 @@
+ #include <string.h>
+ #include "JSystem/J3DGraphBase/J3DGD.h"
+ #include "JSystem/J3DGraphBase/J3DPacket.h"
++#ifdef __vita__
++#include "JSystem/J3DGraphAnimator/J3DModel.h"
++#endif
+ #include "dolphin/types.h"
+ 
+ /* 802DDBC4-802DDDC4       .text createColorBlock__11J3DMaterialFUl */
+@@ -195,8 +198,41 @@
+ 
+ enum class MaterialListOrigin : u32 { Normal, Patched, Locked, Shared };
+ 
++#ifdef __vita__
++// tww-vita 03.19 LINK NATIVE (vita_menu.cpp): the materials of Link's models (d_resorce.cpp)
++// go to the renderer once and then as tokens (aurora GXDispList.cpp).
++extern "C" {
++int tww_vita_link_native = 1;
++unsigned tww_vita_link_native_calls;
++extern const void* tww_vita_link_native_models[32];
++extern unsigned tww_vita_link_native_model_count;
++bool aurora_vita_native_material_list(const void* data, u32 nbytes);
++}
++
++static bool vitaNativeMaterialModel() {
++    if (!tww_vita_link_native || tww_vita_link_native_model_count == 0)
++        return false;
++    J3DMatPacket* matPacket = j3dSys.getMatPacket();
++    J3DShapePacket* shapePacket = matPacket ? matPacket->getShapePacket() : NULL;
++    J3DModel* model = shapePacket ? shapePacket->getModel() : NULL;
++    if (!model)
++        return false;
++    const void* data = model->getModelData();
++    for (unsigned k = 0; k < tww_vita_link_native_model_count; ++k) {
++        if (tww_vita_link_native_models[k] == data)
++            return true;
++    }
++    return false;
++}
++#endif
++
+ static void callMaterialList(const J3DDisplayListObj* list, [[maybe_unused]] MaterialListOrigin origin) {
+ #ifdef __vita__
++    if (vitaNativeMaterialModel()) {
++        ++tww_vita_link_native_calls;
++        if (aurora_vita_native_material_list(list->getDisplayList(0), list->getDisplayListSize()))
++            return;
++    }
+     aurora_vita_call_material_list(list->getDisplayList(0), list->getDisplayListSize(), static_cast<u32>(origin));
+ #else
+     list->callDL();
+diff --git a/game/src/JSystem/JUtility/JUTResFont.cpp b/game/src/JSystem/JUtility/JUTResFont.cpp
+--- a/game/src/JSystem/JUtility/JUTResFont.cpp
++++ b/game/src/JSystem/JUtility/JUTResFont.cpp
+@@ -6,6 +6,12 @@
+ #include "JSystem/JSystem.h" // IWYU pragma: keep
+ 
+ #include "JSystem/JUtility/JUTResFont.h"
++#ifdef __vita__
++#include "JSystem/J2DGraph/J2DVitaNative.h"
++// 03.19 2D NATIVE TEXT: the colours the last setGX gave the TEV (lerp(black, white, texture) *
++// vertex colour; the plain setGX is black 0, white 0xFFFFFFFF).
++static u32 s_vitaFontBlack = 0x00000000, s_vitaFontWhite = 0xFFFFFFFF;
++#endif
+ #include "JSystem/JKernel/JKRHeap.h"
+ #include "JSystem/JSupport/JSupport.h"
+ #include "JSystem/JUtility/JUTAssert.h"
+@@ -173,6 +179,10 @@
+ 
+ /* 802C25C0-802C26B8       .text setGX__10JUTResFontFv */
+ void JUTResFont::setGX() {
++#ifdef __vita__
++    s_vitaFontBlack = 0x00000000;
++    s_vitaFontWhite = 0xFFFFFFFF;
++#endif
+     GXSetNumChans(1);
+     GXSetNumTevStages(1);
+     GXSetNumTexGens(1);
+@@ -196,6 +206,10 @@
+     if (col1 == 0 && col2 == -1) {
+         setGX();
+     } else {
++#ifdef __vita__
++        s_vitaFontBlack = vita_j2d_rgba(col1);
++        s_vitaFontWhite = vita_j2d_rgba(col2);
++#endif
+         GXSetNumChans(1);
+         GXSetNumTevStages(2);
+         GXSetNumTexGens(1);
+@@ -261,6 +275,26 @@
+     s32 u2 = ((mWidth + mpGlyphBlocks[field_0x66]->cellWidth) * 0x8000) / mpGlyphBlocks[field_0x66]->textureWidth;
+     s32 v2 = ((mHeight + mpGlyphBlocks[field_0x66]->cellHeight) * 0x8000) / mpGlyphBlocks[field_0x66]->textureHeight;
+ 
++#ifdef __vita__
++    // 03.19 2D NATIVE TEXT: the glyph as one native quad (texture alpha always used); the worker
++    // applies the text box's position matrix.
++    if (tww_vita_j2d_native && tww_vita_j2d_native_text) {
++        const f32 fu1 = u1 / 32768.0f, fv1 = v1 / 32768.0f, fu2 = u2 / 32768.0f, fv2 = v2 / 32768.0f;
++        const GXVitaNativeQuadData q = {
++            {
++                {x1, y1, 0.0f, fu1, fv1, vita_j2d_rgba(mColor1)},
++                {x2, y1, 0.0f, fu2, fv1, vita_j2d_rgba(mColor2)},
++                {x2, y2, 0.0f, fu2, fv2, vita_j2d_rgba(mColor4)},
++                {x1, y2, 0.0f, fu1, fv2, vita_j2d_rgba(mColor3)},
++            },
++            s_vitaFontBlack, s_vitaFontWhite, 0xFF00u, 1u | GX_VITA_NATIVE_POSMTX,
++        };
++        if (GXVitaNativeQuad(&q)) {
++            tww_vita_j2d_native_text_quads++;
++            return retval;
++        }
++    }
++#endif
+     GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
+ 
+     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+diff --git a/game/src/d/d_resorce.cpp b/game/src/d/d_resorce.cpp
+--- a/game/src/d/d_resorce.cpp
++++ b/game/src/d/d_resorce.cpp
+@@ -31,6 +31,13 @@
+ extern unsigned tww_vita_shape_stats[3];
+ namespace pc { void writef(int, const char*, ...); }
+ 
++// tww-vita 03.19 LINK NATIVE: the model data of Link's archive; their materials go to the
++// renderer once and then travel as tokens (J3DMaterial.cpp callMaterialList).
++extern "C" {
++const void* tww_vita_link_native_models[32];
++unsigned tww_vita_link_native_model_count;
++}
++
+ static void prepare_world_archive(dRes_info_c& resource, void** loaded) {
+     auto* archive = resource.getArchive();
+     auto* cluster = JKRGetFirstResource('BLS ', archive);
+@@ -49,6 +56,13 @@
+             const auto index = finder->mEntryFileIndex;
+             if (index < fileCount && loaded[index]) {
+                 ++models;
++                if (strcmp(resource.getArchiveName(), "Link") == 0) {
++                    bool known = false;
++                    for (unsigned k = 0; k < tww_vita_link_native_model_count; ++k)
++                        known |= tww_vita_link_native_models[k] == loaded[index];
++                    if (!known && tww_vita_link_native_model_count < 32)
++                        tww_vita_link_native_models[tww_vita_link_native_model_count++] = loaded[index];
++                }
+                 if (deformable)
+                     tww_vita_register_dynamic_model(&resource, *static_cast<J3DModelData*>(loaded[index]));
+                 else

@@ -89,6 +89,8 @@ extern "C" int tww_vita_j2d_flat; // 03.11 J2DPicture.cpp 2D FLAT MATRIX
 extern "C" int tww_vita_j2d_shared_tev; // 03.12 J2DPicture.cpp 2D SHARED TEV
 extern "C" int tww_vita_j2d_native; // 03.13 J2DPicture.cpp 2D NATIVE
 extern "C" int aurora_vita_material_bp_filter; // 03.17 GXDispList.cpp MATERIAL BP FILTER
+extern "C" int tww_vita_link_native; // 03.19 J3DMaterial.cpp LINK NATIVE
+extern "C" int tww_vita_j2d_native_text; // 03.19 JUTResFont.cpp/J2DWindow.cpp 2D NATIVE TEXT/WINDOWS
 extern "C" int tww_vita_shadow_offscreen; // d_drawlist.cpp (switchwaker-vita-shadow-offscreen.patch)
 extern "C" int tww_vita_shadow_half_rate; // d_drawlist.cpp (switchwaker-vita-shadow-half-rate.patch)
 extern "C" int tww_vita_demo_realtime; // d_demo.cpp (switchwaker-vita-demo-realtime.patch)
@@ -307,6 +309,8 @@ const Item kItems[] = {
     {"j2d_flat", "2D FLAT MATRIX", &tww_vita_j2d_flat, kOnOff, 2, ON_OFF, 1},
     {"j2d_shared_tev", "2D SHARED TEV", &tww_vita_j2d_shared_tev, kOnOff, 2, ON_OFF, 1},
     {"j2d_native", "2D NATIVE (HUD)", &tww_vita_j2d_native, kOnOff, 2, ON_OFF, 1},
+    {"j2d_native_text", "2D NATIVE TEXT/WINDOWS", &tww_vita_j2d_native_text, kOnOff, 2, ON_OFF, 1},
+    {"link_native", "LINK NATIVE", &tww_vita_link_native, kOnOff, 2, ON_OFF, 1},
     {"material_bp_filter", "MATERIAL BP FILTER", &aurora_vita_material_bp_filter, kOnOff, 2, ON_OFF, 1},
     {"study_tour", "STUDY TOUR (AUTO, ~20 MIN)", &g_studyTour, kOnOff, 2, ON_OFF, 0},
 };
@@ -773,7 +777,7 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_gpucap_enabled = g_gpuHwProfile;
     aurora_vita_param_buffer_mb = g_paramBuffer;
     pc::writef(2, "vita-settings-0299 gpu_hw_profile=%d param_buffer_mb=%d\n", g_gpuHwProfile, g_paramBuffer);
-    pc::writef(2, "vita-settings-0317 shadow_scissor=%d sky_alpha_skip=%d cloud_lowres=%d magma_batch=%d star_batch=%d j2d_flat=%d j2d_shared_tev=%d j2d_native=%d material_bp_filter=%d tex_swap_join=%d\n", tww_vita_shadow_scissor, tww_vita_sky_alpha_skip, tww_vita_cloud_lowres, tww_vita_magma_batch, tww_vita_star_batch, tww_vita_j2d_flat, tww_vita_j2d_shared_tev, tww_vita_j2d_native, aurora_vita_material_bp_filter, g_texSwapJoin);
+    pc::writef(2, "vita-settings-0319 link_native=%d j2d_native_text=%d shadow_scissor=%d sky_alpha_skip=%d cloud_lowres=%d magma_batch=%d star_batch=%d j2d_flat=%d j2d_shared_tev=%d j2d_native=%d material_bp_filter=%d tex_swap_join=%d\n", tww_vita_link_native, tww_vita_j2d_native_text, tww_vita_shadow_scissor, tww_vita_sky_alpha_skip, tww_vita_cloud_lowres, tww_vita_magma_batch, tww_vita_star_batch, tww_vita_j2d_flat, tww_vita_j2d_shared_tev, tww_vita_j2d_native, aurora_vita_material_bp_filter, g_texSwapJoin);
     // 03.06: the run-time address of one function, to find the load offset of caller addresses
     // (vita-gx-lists, wait-stack) in the ELF.
     pc::writef(2, "vita-code-addr tww_vita_study_tick=%p\n", reinterpret_cast<void*>(&tww_vita_study_tick));

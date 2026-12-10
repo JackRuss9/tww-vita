@@ -254,6 +254,11 @@ extern "C" int tww_vita_j2d_shared_tev;
 extern "C" unsigned tww_vita_j2d_shared_quads;
 extern "C" int tww_vita_j2d_native;
 extern "C" unsigned tww_vita_j2d_native_quads;
+extern "C" int tww_vita_j2d_native_text;
+extern "C" int tww_vita_link_native;
+extern "C" unsigned tww_vita_link_native_calls, tww_vita_link_native_model_count;
+extern "C" void aurora_vita_native_material_stats(uint32_t* out);
+extern "C" unsigned tww_vita_j2d_native_text_quads, tww_vita_j2d_native_window_quads;
 extern "C" void GXVitaNative2DStats(unsigned* out5);
 extern "C" void aurora_vita_worker_phase_kinds(unsigned long long* out);
 extern "C" int aurora_vita_material_bp_filter;
@@ -612,6 +617,17 @@ extern "C" void pc_frame_end()
                         probe_log(boot_log, "vita-j2d-native enabled=%d game_quads_per_frame=%.1f worker_quads=%.1f draws=%.1f joined=%.1f alpha_test=%.1f no_tex=%.1f\n",
                                   tww_vita_j2d_native, tww_vita_j2d_native_quads / fr, n2d[0] / fr, n2d[1] / fr, n2d[2] / fr, n2d[3] / fr, n2d[4] / fr);
                         tww_vita_j2d_native_quads = 0;
+                        probe_log(boot_log, "vita-j2d-native-text enabled=%d glyphs_per_frame=%.1f window_quads=%.1f\n",
+                                  tww_vita_j2d_native_text, tww_vita_j2d_native_text_quads / fr, tww_vita_j2d_native_window_quads / fr);
+                        tww_vita_j2d_native_text_quads = tww_vita_j2d_native_window_quads = 0;
+                        {
+                            uint32_t nm[7];
+                            aurora_vita_native_material_stats(nm);
+                            probe_log(boot_log, "vita-link-native enabled=%d models=%u calls_per_frame=%.1f tokens=%.1f fallbacks=%.1f blocked=%.1f bp_per_frame=%.1f cached=%u cache_kb=%u rejected_op=%x\n",
+                                      tww_vita_link_native, tww_vita_link_native_model_count, tww_vita_link_native_calls / fr,
+                                      nm[0] / fr, nm[1] / fr, nm[2] / fr, nm[3] / fr, unsigned(nm[4]), unsigned(nm[5] / 1024), unsigned(nm[6]));
+                            tww_vita_link_native_calls = 0;
+                        }
                         unsigned mbf[5];
                         aurora_vita_material_bp_filter_stats(mbf);
                         probe_log(boot_log, "vita-material-bp-filter enabled=%d lists_per_frame=%.1f shape_lists=%.1f fallbacks=%.1f bp_in=%.1f bp_sent=%.1f\n",

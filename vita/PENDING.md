@@ -486,3 +486,17 @@ ordenar, no para ms exactos):
   `vita-worker-phase` 2d, `vita-j2d-native draws`/`joined` y fps.
 - Si va bien: siguiente paso Link nativo (mismo esquema: vértices preparados, programa fijo con
   su material), luego actores.
+
+## 03.19 (por probar)
+
+- Hitos de dibujado nativo acordados (10 dic): punto 2 (2D completo) en la 03.19; punto 1
+  (modelos) empezado con Link; luego 3 (partículas), 4 (entorno: mar, hierba, nubes, olas,
+  estrellas), 5 (sombras y pasadas de pantalla); después el worker en general. La sala de la lava,
+  el cuelgue de Ganon y el truco del inventario quedan aparcados.
+- 2D NATIVE TEXT/WINDOWS ON/OFF: textos (diálogos, nombres, menús, pantalla de título, selección
+  de archivo) y marcos de ventanas iguales en posición, color, contorno y transparencia.
+- LINK NATIVE ON/OFF: Link igual (ropa, cara, ojos, boca, espada, escudo, brillos, transparencias)
+  y `vita-link-native` (fallbacks/blocked bajos, cached estable), fase `opa_p`.
+- Pendiente del punto 1: materiales nativos de todos los actores; programa y uniformes de cada
+  material resueltos una vez; matrices de huesos como único dato por fotograma.
+
