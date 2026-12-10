@@ -436,7 +436,13 @@ ordenar, no para ms exactos):
   dibujo nativo en el hilo de render, con programa fijo, vértices ya en espacio de recorte y la
   textura cargada), y lo mismo después para Link.
 
-## 03.13 (pendiente de prueba)
+## 03.13 (log del 10 dic)
+
+- 2D NATIVE: HUD reflejado verticalmente (arreglado en 03.14). Solo ~16 de ~80 imágenes por
+  fotograma cumplen las condiciones (textura con alfa y colores por defecto): fase 2d 6,5-7 ms,
+  casi igual. Siguiente: ampliar a texturas opacas, colores negro/blanco no neutros y 2 texturas.
+
+## 03.14 (pendiente de prueba)
 
 - 2D NATIVE (HUD): ON/OFF con el HUD en pantalla y en menús (mapa, inventario, tienda). Ver que
   se ve igual (posiciones, transparencias, bordes, giros del icono del viento) y comparar

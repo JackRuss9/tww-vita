@@ -3327,3 +3327,12 @@ un dibujo GX (~50–60 µs cada uno). Ahora:
   `vita-settings-0313` añade `j2d_native`.
 
 Parches: `switchwaker-vita-j2d-native.patch`, `mh3-aurora-vita-native-2d.patch`.
+
+## 03.14 — 2D nativo: arreglo del volteo vertical
+
+En la 03.13 las imágenes nativas del HUD salían reflejadas de arriba abajo: objetos y botón A
+desplazados hacia abajo (sus sombras, que siguen por GX, en su sitio) y el logo y "Press Start"
+del título boca abajo. El programa nativo ya se dibuja derecho en Vita (convención de MH3); el
+volteo de Y que hacen los shaders GX (`aur_position`) sobraba. Ahora la Y no se niega.
+
+Parche: `mh3-aurora-vita-native-2d.patch` (actualizado).
