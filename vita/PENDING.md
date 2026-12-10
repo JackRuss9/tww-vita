@@ -593,3 +593,9 @@ ordenar, no para ms exactos):
 - Partículas nativas: de media 142 de 248 por fotograma nativas; el resto por prueba alfa no simple
   (5) o varias etapas TEV (1).
 
+## 03.30 (por probar)
+
+- NATIVE PARTICLES ON/OFF: partículas con recorte (hojas, chispas, polvo, fuego) y cruces (humo
+  de dos planos, efectos de espada). `gx_by_reason` dirá lo que queda (niebla 4, varias etapas 1).
+- Siguiente: punto 4 (entorno: mar, olas, cielo; después hierba, árboles, flores).
+

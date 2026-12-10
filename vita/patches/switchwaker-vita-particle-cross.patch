@@ -1,0 +1,96 @@
+diff --git a/game/src/JSystem/JParticle/JPADrawVisitor.cpp b/game/src/JSystem/JParticle/JPADrawVisitor.cpp
+--- a/game/src/JSystem/JParticle/JPADrawVisitor.cpp
++++ b/game/src/JSystem/JParticle/JPADrawVisitor.cpp
+@@ -850,6 +850,20 @@
+     JGeometry::TVec3<f32> pos;
+     ptcl->getGlobalPosition(pos);
+ 
++#if defined(__vita__)
++    // 03.30 NATIVE PARTICLES: the cross as two quads.
++    const f32 vitaQuads[40] = {
++        pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z, JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y,
++        pt[1].x + pos.x, pt[1].y + pos.y, pt[1].z + pos.z, JPADrawContext::pcb->mTexCoordPt[1].x, JPADrawContext::pcb->mTexCoordPt[1].y,
++        pt[2].x + pos.x, pt[2].y + pos.y, pt[2].z + pos.z, JPADrawContext::pcb->mTexCoordPt[2].x, JPADrawContext::pcb->mTexCoordPt[2].y,
++        pt[3].x + pos.x, pt[3].y + pos.y, pt[3].z + pos.z, JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y,
++        pt[4].x + pos.x, pt[4].y + pos.y, pt[4].z + pos.z, JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y,
++        pt[5].x + pos.x, pt[5].y + pos.y, pt[5].z + pos.z, JPADrawContext::pcb->mTexCoordPt[1].x, JPADrawContext::pcb->mTexCoordPt[1].y,
++        pt[6].x + pos.x, pt[6].y + pos.y, pt[6].z + pos.z, JPADrawContext::pcb->mTexCoordPt[2].x, JPADrawContext::pcb->mTexCoordPt[2].y,
++        pt[7].x + pos.x, pt[7].y + pos.y, pt[7].z + pos.z, JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y,
++    };
++    if (!tww_vita_particle_quad(vitaQuads) || !tww_vita_particle_quad(vitaQuads + 20)) {
++#endif
+     GXBegin(GX_QUADS, GX_VTXFMT0, 8);
+     GXPosition3f32(pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
+@@ -868,6 +882,9 @@
+     GXPosition3f32(pt[7].x + pos.x, pt[7].y + pos.y, pt[7].z + pos.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
+     GXEnd();
++#if defined(__vita__)
++    }
++#endif
+ }
+ 
+ /* 802624D4-80262A98       .text exec__30JPADrawExecRotDirectionalCrossFPC14JPADrawContextP15JPABaseParticle */
+@@ -933,6 +950,20 @@
+     JGeometry::TVec3<f32> pos;
+     ptcl->getGlobalPosition(pos);
+ 
++#if defined(__vita__)
++    // 03.30 NATIVE PARTICLES: the cross as two quads.
++    const f32 vitaQuads[40] = {
++        pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z, JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y,
++        pt[1].x + pos.x, pt[1].y + pos.y, pt[1].z + pos.z, JPADrawContext::pcb->mTexCoordPt[1].x, JPADrawContext::pcb->mTexCoordPt[1].y,
++        pt[2].x + pos.x, pt[2].y + pos.y, pt[2].z + pos.z, JPADrawContext::pcb->mTexCoordPt[2].x, JPADrawContext::pcb->mTexCoordPt[2].y,
++        pt[3].x + pos.x, pt[3].y + pos.y, pt[3].z + pos.z, JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y,
++        pt[4].x + pos.x, pt[4].y + pos.y, pt[4].z + pos.z, JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y,
++        pt[5].x + pos.x, pt[5].y + pos.y, pt[5].z + pos.z, JPADrawContext::pcb->mTexCoordPt[1].x, JPADrawContext::pcb->mTexCoordPt[1].y,
++        pt[6].x + pos.x, pt[6].y + pos.y, pt[6].z + pos.z, JPADrawContext::pcb->mTexCoordPt[2].x, JPADrawContext::pcb->mTexCoordPt[2].y,
++        pt[7].x + pos.x, pt[7].y + pos.y, pt[7].z + pos.z, JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y,
++    };
++    if (!tww_vita_particle_quad(vitaQuads) || !tww_vita_particle_quad(vitaQuads + 20)) {
++#endif
+     GXBegin(GX_QUADS, GX_VTXFMT0, 8);
+     GXPosition3f32(pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
+@@ -951,6 +982,9 @@
+     GXPosition3f32(pt[7].x + pos.x, pt[7].y + pos.y, pt[7].z + pos.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
+     GXEnd();
++#if defined(__vita__)
++    }
++#endif
+ }
+ 
+ /* 80262A98-80262DC0       .text exec__23JPADrawExecDirBillBoardFPC14JPADrawContextP15JPABaseParticle */
+@@ -1104,6 +1138,20 @@
+     JGeometry::TVec3<f32> pos;
+     ptcl->getGlobalPosition(pos);
+ 
++#if defined(__vita__)
++    // 03.30 NATIVE PARTICLES: the cross as two quads.
++    const f32 vitaQuads[40] = {
++        pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z, JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y,
++        pt[1].x + pos.x, pt[1].y + pos.y, pt[1].z + pos.z, JPADrawContext::pcb->mTexCoordPt[1].x, JPADrawContext::pcb->mTexCoordPt[1].y,
++        pt[2].x + pos.x, pt[2].y + pos.y, pt[2].z + pos.z, JPADrawContext::pcb->mTexCoordPt[2].x, JPADrawContext::pcb->mTexCoordPt[2].y,
++        pt[3].x + pos.x, pt[3].y + pos.y, pt[3].z + pos.z, JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y,
++        pt[4].x + pos.x, pt[4].y + pos.y, pt[4].z + pos.z, JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y,
++        pt[5].x + pos.x, pt[5].y + pos.y, pt[5].z + pos.z, JPADrawContext::pcb->mTexCoordPt[1].x, JPADrawContext::pcb->mTexCoordPt[1].y,
++        pt[6].x + pos.x, pt[6].y + pos.y, pt[6].z + pos.z, JPADrawContext::pcb->mTexCoordPt[2].x, JPADrawContext::pcb->mTexCoordPt[2].y,
++        pt[7].x + pos.x, pt[7].y + pos.y, pt[7].z + pos.z, JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y,
++    };
++    if (!tww_vita_particle_quad(vitaQuads) || !tww_vita_particle_quad(vitaQuads + 20)) {
++#endif
+     GXBegin(GX_QUADS, GX_VTXFMT0, 8);
+     GXPosition3f32(pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
+@@ -1122,6 +1170,9 @@
+     GXPosition3f32(pt[7].x + pos.x, pt[7].y + pos.y, pt[7].z + pos.z);
+     GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
+     GXEnd();
++#if defined(__vita__)
++    }
++#endif
+ }
+ 
+ /* 802632EC-80263380       .text exec__16JPADrawExecPointFPC14JPADrawContextP15JPABaseParticle */

@@ -259,7 +259,7 @@ extern "C" int tww_vita_link_native;
 extern "C" unsigned tww_vita_link_native_calls, tww_vita_link_native_model_count, tww_vita_all_native_calls;
 extern "C" int tww_vita_all_native;
 extern "C" void aurora_vita_native_material_stats(uint32_t* out);
-extern "C" void GXVitaNativeParticleStats(uint32_t* out4);
+extern "C" void GXVitaNativeParticleStats(uint32_t* out14);
 extern "C" void aurora_vita_patcher_usage(unsigned* out4); // 03.23
 extern "C" unsigned tww_vita_particle_quads;
 extern "C" int aurora_vita_native_particles;
@@ -636,10 +636,11 @@ extern "C" void pc_frame_end()
                             probe_log(boot_log, "vita-all-native enabled=%d other_calls_per_frame=%.1f stage_resets=%u state_lists=%.1f state_rejected=%.1f patched=%.1f patch_bytes=%.0f full_resets=%u\n",
                                       tww_vita_all_native, tww_vita_all_native_calls / fr, unsigned(nm[7]), nm[8] / fr, nm[9] / fr, nm[10] / fr, nm[11] / fr, unsigned(nm[12]));
                             tww_vita_link_native_calls = tww_vita_all_native_calls = 0;
-                            uint32_t np[4];
+                            uint32_t np[14] = {};
                             GXVitaNativeParticleStats(np);
-                            probe_log(boot_log, "vita-native-particles enabled=%d game_quads_per_frame=%.1f native=%.1f gx=%.1f last_gx_reason=%u\n",
-                                      aurora_vita_native_particles, tww_vita_particle_quads / fr, np[0] / fr, np[1] / fr, unsigned(np[2]));
+                            probe_log(boot_log, "vita-native-particles enabled=%d game_quads_per_frame=%.1f native=%.1f gx=%.1f last_gx_reason=%u gx_by_reason(1stages/2order/3texgen/4fog/5alpha/6op/7colour/8alpha_args/9range)=%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f/%.1f\n",
+                                      aurora_vita_native_particles, tww_vita_particle_quads / fr, np[0] / fr, np[1] / fr, unsigned(np[2]),
+                                      np[5] / fr, np[6] / fr, np[7] / fr, np[8] / fr, np[9] / fr, np[10] / fr, np[11] / fr, np[12] / fr, np[13] / fr);
                             tww_vita_particle_quads = 0;
                             unsigned pu[4];
                             aurora_vita_patcher_usage(pu);

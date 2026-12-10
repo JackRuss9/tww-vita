@@ -1,0 +1,112 @@
+diff --git a/include/dolphin/gx/GXAurora.h b/include/dolphin/gx/GXAurora.h
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -172,7 +172,7 @@
+ int GXVitaNativeQuad(const GXVitaNativeQuadData* q);
+ // 03.22: q = 4 vertices of (x, y, z, s, t). 0: draw it with GX as usual.
+ int GXVitaNativeParticle(const f32* q);
+-void GXVitaNativeParticleStats(u32* out4);
++void GXVitaNativeParticleStats(u32* out14); // 03.30: 14 entries
+ /* Worker counters since the last call: quads, draw commands, quads joined to the previous draw,
+  * quads drawn while an alpha test was set (native 2D has none), quads without a texture. */
+ void GXVitaNative2DStats(u32* out5);
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -5242,6 +5242,7 @@
+ // second texture, the quad becomes a native one: black = a + d, white = b + d, joined with the
+ // next ones like the 2D quads. Otherwise the bytes are processed as the GX draw they are.
+ static std::atomic<u32> s_particleNative{0}, s_particleGx{0}, s_particleWhy{0};
++static std::atomic<u32> s_particleWhyCount[10]{}; // 03.30: GX particles per reason
+ 
+ static bool particle_const_color(GXTevColorArg arg, float out[3]) {
+   const auto reg = [&](int i, bool alpha) {
+@@ -5288,19 +5289,14 @@
+   const auto& tg = g_gxState.tcgs[0];
+   if (tg.type != GX_TG_MTX2x4 || tg.src != GX_TG_TEX0 || tg.postMtx != GX_PTIDENTITY || tg.normalize) { why = 3; return false; }
+   if (g_gxState.fog.type != GX_FOG_NONE) { why = 4; return false; }
+-  // 03.25: one comparison of the TEV alpha (the other side always passing, AND) goes to the
+-  // program; depth written before the texture with a test would differ, so that stays on GX.
++  // 03.30: the whole GX alpha compare goes to the program (two comparisons and their operation);
++  // depth written before the texture with a test would differ, so that stays on GX.
+   test = 0;
+   if (g_gxState.alphaCompare) {
+     const auto& ac = g_gxState.alphaCompare;
+-    GXCompare comp = GX_ALWAYS;
+-    u32 ref = 0;
+-    if (ac.op == GX_AOP_AND && ac.comp1 == GX_ALWAYS) { comp = ac.comp0; ref = ac.ref0; }
+-    else if (ac.op == GX_AOP_AND && ac.comp0 == GX_ALWAYS) { comp = ac.comp1; ref = ac.ref1; }
+-    else { why = 5; return false; }
+-    const u32 mode = comp == GX_GREATER ? 1 : comp == GX_GEQUAL ? 2 : comp == GX_LESS ? 3 : comp == GX_LEQUAL ? 4 : 0;
+-    if (mode == 0 || (g_gxState.zCompLocBeforeTex && g_gxState.depthUpdate)) { why = 5; return false; }
+-    test = (mode << 24) | ((ref & 0xFF) << 16);
++    if (g_gxState.zCompLocBeforeTex && g_gxState.depthUpdate) { why = 5; return false; }
++    test = ((0x80u | (u32(ac.op) & 3) << 3 | (u32(ac.comp0) & 7)) << 24) | ((ac.ref0 & 0xFF) << 16) |
++           ((u32(ac.comp1) & 7) << 8) | (ac.ref1 & 0xFF);
+   }
+   const auto plainOp = [](const TevOp& op) {
+     return op.op == GX_TEV_ADD && op.bias == GX_TB_ZERO && op.scale == GX_CS_SCALE_1;
+@@ -5392,8 +5388,10 @@
+     s_particleNative.fetch_add(1, std::memory_order_relaxed);
+     return DrawStep::Next;
+   }
+-  if (why)
++  if (why) {
+     s_particleWhy.store(why, std::memory_order_relaxed);
++    s_particleWhyCount[why < 10 ? why : 0].fetch_add(1, std::memory_order_relaxed);
++  }
+   gfx::ensure_staging_space({1024, 0, 256, 0});
+   if (process(draw, 83, true) < 83)
+     return DrawStep::BatchFull;
+@@ -5406,6 +5404,10 @@
+   out[1] = s_particleGx.exchange(0, std::memory_order_relaxed);
+   out[2] = s_particleWhy.exchange(0, std::memory_order_relaxed);
+   out[3] = 0;
++  // 03.30: out[4 + reason] for reasons 1..9 (out has 14 entries).
++  for (int r = 1; r < 10; ++r)
++    out[4 + r] = s_particleWhyCount[r].exchange(0, std::memory_order_relaxed);
++  out[4] = 0;
+ }
+ #endif
+ 
+diff --git a/lib/gxm/utility/0000000000000009-000000000000000a_f.cg b/lib/gxm/utility/0000000000000009-000000000000000a_f.cg
+--- a/lib/gxm/utility/0000000000000009-000000000000000a_f.cg
++++ b/lib/gxm/utility/0000000000000009-000000000000000a_f.cg
+@@ -1,7 +1,15 @@
+ // tww-vita 03.15 NATIVE 2D: J2DPicture::setTevMode as one expression.
+ // params: x = colour blend of texture 1 (KCOLOR0 a), y = alpha blend (KCOLOR2 a),
+ // z/w = texture 0/1 alpha used (transparent texture) instead of 1.
+-// 03.25: test (particles): GX alpha compare of the 8-bit result against the reference.
++// 03.25/03.30: test (particles): GX alpha compare of the 8-bit result. x = 128 | op << 3 | comp0,
++// y = ref0, z = comp1, w = ref1 (GXCompare 0 never .. 7 always; GXAlphaOp and/or/xor/xnor).
++float gxCompare(float comp, float a, float r)
++{
++    return comp < 0.5 ? 0.0 : comp < 1.5 ? (a < r ? 1.0 : 0.0) : comp < 2.5 ? (a == r ? 1.0 : 0.0) :
++           comp < 3.5 ? (a <= r ? 1.0 : 0.0) : comp < 4.5 ? (a > r ? 1.0 : 0.0) :
++           comp < 5.5 ? (a != r ? 1.0 : 0.0) : comp < 6.5 ? (a >= r ? 1.0 : 0.0) : 1.0;
++}
++
+ float4 main(float2 uv : TEXCOORD0, half4 color : COLOR0, float4 black : TEXCOORD1,
+             float4 white : TEXCOORD2, float4 params : TEXCOORD3, float4 test : TEXCOORD4,
+             uniform sampler2D tex0 : TEXUNIT0, uniform sampler2D tex1 : TEXUNIT1) : COLOR
+@@ -13,12 +21,15 @@
+     float4 c = float4(lerp(t0.rgb, t1.rgb, params.x), lerp(a0, a1, params.y));
+     c = lerp(black, white, c);
+     c = c * (float4)color;
+-    float mode = floor(test.x * 255.0 + 0.5);
+-    if (mode > 0.5) {
++    float code = floor(test.x * 255.0 + 0.5);
++    if (code > 127.5) {
+         float av = floor(saturate(c.a) * 255.0 + 0.5);
+-        float rv = floor(test.y * 255.0 + 0.5);
+-        bool alphaOk = mode < 1.5 ? av > rv : mode < 2.5 ? av >= rv : mode < 3.5 ? av < rv : av <= rv;
+-        if (!alphaOk)
++        float low = code - 128.0;
++        float op = floor(low / 8.0);
++        float r0 = gxCompare(low - op * 8.0, av, floor(test.y * 255.0 + 0.5));
++        float r1 = gxCompare(floor(test.z * 255.0 + 0.5), av, floor(test.w * 255.0 + 0.5));
++        float keep = op < 0.5 ? r0 * r1 : op < 1.5 ? max(r0, r1) : op < 2.5 ? abs(r0 - r1) : 1.0 - abs(r0 - r1);
++        if (keep < 0.5)
+             discard;
+     }
+     return c;
