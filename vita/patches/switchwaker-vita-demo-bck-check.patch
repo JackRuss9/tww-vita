@@ -1,0 +1,40 @@
+diff --git a/game/src/d/actor/d_a_player_dproc.inc b/game/src/d/actor/d_a_player_dproc.inc
+--- a/game/src/d/actor/d_a_player_dproc.inc
++++ b/game/src/d/actor/d_a_player_dproc.inc
+@@ -314,8 +314,23 @@
+             }
+         }
+         
++#ifdef __vita__
++        // 03.28: the body animation must be a bck. Teleporting to a cutscene of the second half
++        // (Puppet Ganon) with LkD00 mounted (event 2D01 unset) read another file under that id (a
++        // btk) and its object did not fit the anime heap: NULL written in J3DAnmKeyLoader_v15::load.
++        if (r29 != 0xFFFF && (anm_heap_under->field_0x4 != r29 || anm_heap_under->field_0x6 != r28) &&
++            (dComIfGp_getLkDemoAnmArchive() == NULL ||
++             JKRReadIdResource(anm_heap_under->m_buffer, 0xB400, r29, dComIfGp_getLkDemoAnmArchive()) == 0 ||
++             memcmp((const u8*)anm_heap_under->m_buffer + 4, "bck1", 4) != 0)) {
++            OSReport("vita-player-demo-bck-missing id=%u\n", (unsigned)r29);
++            anm_heap_under->field_0x4 = r29;
++            anm_heap_under->field_0x6 = r28;
++        } else
++#endif
+         if (r29 != 0xFFFF && (anm_heap_under->field_0x4 != r29 || anm_heap_under->field_0x6 != r28)) {
++#ifndef __vita__
+             JKRReadIdResource(anm_heap_under->m_buffer, 0xB400, r29, dComIfGp_getLkDemoAnmArchive());
++#endif
+             JKRHeap* oldHeap = setAnimeHeap(anm_heap_under->mpAnimeHeap);
+             J3DAnmTransform* r26 = (J3DAnmTransform*)J3DAnmLoaderDataBase::load(anm_heap_under->m_buffer);
+             mDoExt_setCurrentHeap(oldHeap);
+diff --git a/game/src/d/d_kankyo.cpp b/game/src/d/d_kankyo.cpp
+--- a/game/src/d/d_kankyo.cpp
++++ b/game/src/d/d_kankyo.cpp
+@@ -2256,6 +2256,9 @@
+             if (!dComIfGs_isTact(i))
+                 dComIfGs_onTact(i);
+         }
++        // 03.28: the second half's flag: with it the play scene mounts LkD01, Link's cutscene
++        // animations of Puppet Ganon and Ganondorf (taken on the next stage load).
++        dComIfGs_onEventBit(dSv_event_flag_c::UNK_2D01);
+         dComIfGs_setLife((dComIfGs_getMaxLife() / 4) * 4);
+         dComIfGs_setMagic(dComIfGs_getMaxMagic());
+         dComIfGs_setArrowNum(dComIfGs_getArrowMax());

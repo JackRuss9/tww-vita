@@ -564,3 +564,8 @@ ordenar, no para ms exactos):
 
 - 03.26 seguía cerrándose (fallo anotado de la 03.25). Probar lo mismo que la 03.25.
 
+## 03.28 (por probar)
+
+- Puppet Ganon / Ganondorf por teletransporte con FULL INVENTORY (activa 2D01; no guardar la
+  partida si no se quiere ese cambio de estado). Si aún falta algo: `vita-player-demo-*-missing`.
+
