@@ -628,8 +628,13 @@ ordenar, no para ms exactos):
 - 4 (entorno): mar y clima hechos; quedan hierba/árboles/flores (listas propias) y el cielo
   (101 dibujos, 7 nativos).
 
-## 03.34 (por probar)
+## 03.34 (se cerraba igual; causa: vértices nativos desalineados, ver 03.35)
 
 - Con el truco de lluvia: entrar al mar desde el título. Si se cierra, poner NATIVE QUAD CACHE OFF
   en el título y repetir (y después NATIVE WEATHER OFF) para separar la causa.
 - Las mismas pruebas de la 03.33 (caché ON/OFF, NATIVE WEATHER ON/OFF, mazmorra con 2D).
+
+## 03.35 (por probar)
+
+- Con el truco de lluvia: entrar al mar desde el título (antes se cerraba al cargar sea room 0).
+- Después, las pruebas de la 03.33 (NATIVE QUAD CACHE y NATIVE WEATHER ON/OFF con lluvia; mazmorra).

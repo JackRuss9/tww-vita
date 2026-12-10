@@ -1,0 +1,26 @@
+diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
+--- a/lib/gfx/common.cpp
++++ b/lib/gfx/common.cpp
+@@ -1862,6 +1862,10 @@
+ }
+ 
+ std::pair<ByteBuffer, Range> map_verts(size_t length) {
++  // tww-vita 03.35: the caller writes floats (VFP stores fault on CDRAM when unaligned); GX
++  // vertex pushes have any length, so the start is aligned to 4 first.
++  if (const size_t mis = g_verts().size() & 3u)
++    g_verts().append_zeroes(4 - mis);
+   const auto range = map(g_verts(), length, 4);
+   return {ByteBuffer{g_verts().data() + range.offset, range.size}, range};
+ }
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -5253,7 +5253,7 @@
+ 
+   constexpr size_t VertexBytes = 4 * sizeof(VitaN2dVertex);
+   constexpr size_t IndexBytes = 6 * sizeof(u16);
+-  gfx::ensure_staging_space({VertexBytes, 0, IndexBytes, 0});
++  gfx::ensure_staging_space({VertexBytes + 4, 0, IndexBytes + 4, 0});
+   auto [vbuf, vrange] = gfx::map_verts(VertexBytes);
+   auto [ibuf, irange] = gfx::map_indices(IndexBytes);
+   auto* out = reinterpret_cast<VitaN2dVertex*>(vbuf.data());
