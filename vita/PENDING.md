@@ -556,3 +556,7 @@ ordenar, no para ms exactos):
 - Molgera (intro) y Gohma: limitados por la GPU. Log con GPU HW PROFILE activado en la intro de
   Molgera para saber qué pasada se lleva los ~100 ms.
 
+## 03.26 (por probar)
+
+- 03.25 no arrancaba (palabra reservada de Cg en el programa nativo). Probar lo mismo que la 03.25.
+

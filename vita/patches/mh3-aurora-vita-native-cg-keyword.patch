@@ -1,0 +1,14 @@
+diff --git a/lib/gxm/utility/0000000000000009-000000000000000a_f.cg b/lib/gxm/utility/0000000000000009-000000000000000a_f.cg
+--- a/lib/gxm/utility/0000000000000009-000000000000000a_f.cg
++++ b/lib/gxm/utility/0000000000000009-000000000000000a_f.cg
+@@ -17,8 +17,8 @@
+     if (mode > 0.5) {
+         float av = floor(saturate(c.a) * 255.0 + 0.5);
+         float rv = floor(test.y * 255.0 + 0.5);
+-        bool pass = mode < 1.5 ? av > rv : mode < 2.5 ? av >= rv : mode < 3.5 ? av < rv : av <= rv;
+-        if (!pass)
++        bool alphaOk = mode < 1.5 ? av > rv : mode < 2.5 ? av >= rv : mode < 3.5 ? av < rv : av <= rv;
++        if (!alphaOk)
+             discard;
+     }
+     return c;
