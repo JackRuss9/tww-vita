@@ -1,0 +1,67 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -5124,10 +5124,12 @@
+ static void vita_native_quad_data(GXVitaNativeQuadData in, u32 test = 0);
+ extern "C" int aurora_vita_n2d_cache;
+ int aurora_vita_n2d_cache = 1; // 03.33 vita_menu.cpp NATIVE QUAD CACHE
+-static std::atomic<u32> s_n2dCacheHits{0}, s_n2dCacheMisses{0};
+-extern "C" void GXVitaNativeQuadCacheStats(u32* out2) {
+-  out2[0] = s_n2dCacheHits.exchange(0, std::memory_order_relaxed);
+-  out2[1] = s_n2dCacheMisses.exchange(0, std::memory_order_relaxed);
++static std::atomic<u32> s_n2dCacheHits{0}, s_n2dCacheMisses{0}, s_n2dCacheStale{0}, s_n2dBatchFull{0};
++extern "C" void GXVitaNativeQuadCacheStats(u32* out4) {
++  out4[0] = s_n2dCacheHits.exchange(0, std::memory_order_relaxed);
++  out4[1] = s_n2dCacheMisses.exchange(0, std::memory_order_relaxed);
++  out4[2] = s_n2dCacheStale.exchange(0, std::memory_order_relaxed); // 03.34
++  out4[3] = s_n2dBatchFull.exchange(0, std::memory_order_relaxed);  // 03.34
+ }
+ static void vita_native_quad(const u8* bytes) {
+   GXVitaNativeQuadData in;
+@@ -5166,6 +5168,7 @@
+   struct N2dCache {
+     u32 gen = 0;
+     uint64_t epoch = UINT64_MAX;
++    u32 frame = UINT32_MAX;
+     bool two = false, ok = false, noTex = false;
+     GXBindGroups groups{};
+     u32 dstAlpha = UINT32_MAX;
+@@ -5175,7 +5178,16 @@
+   };
+   static N2dCache cache;
+   const uint64_t cacheEpoch = gfx::staging_epoch();
+-  if (aurora_vita_n2d_cache && cache.gen == s_n2dStateGen && cache.epoch == cacheEpoch && cache.two == two) {
++  const u32 cacheFrame = gfx::current_frame();
++  // 03.34: a hit also needs the same frame and its texture bind group still registered.
++  bool hit = aurora_vita_n2d_cache && cache.gen == s_n2dStateGen && cache.epoch == cacheEpoch &&
++             cache.frame == cacheFrame && cache.two == two;
++  if (hit && cache.ok &&
++      gfx::find_bind_group(cache.groups.textureBindGroup) != cache.groups.resolvedTextureBindGroup) {
++    hit = false;
++    s_n2dCacheStale.fetch_add(1, std::memory_order_relaxed);
++  }
++  if (hit) {
+     s_n2dCacheHits.fetch_add(1, std::memory_order_relaxed);
+     if (cache.noTex) {
+       s_n2dNoTex.fetch_add(1, std::memory_order_relaxed);
+@@ -5189,6 +5201,7 @@
+     cache = N2dCache{};
+     cache.gen = s_n2dStateGen;
+     cache.epoch = cacheEpoch;
++    cache.frame = cacheFrame;
+     cache.two = two;
+     resolve_sampled_textures(info);
+     if (!g_gxState.textures[0] || (two && !g_gxState.textures[1])) {
+@@ -5425,6 +5438,12 @@
+ static DrawStep vita_native_particle(const u8* draw) {
+   u32 black = 0, white = 0, why = 0, test = 0;
+   bool texAlpha = false;
++  // 03.34: a full staging batch is split by the FIFO admission (the command is retried), never
++  // from inside the decoder: ensure_staging_space here swapped the staging set mid-drain.
++  if (!gfx::staging_has_space({4 * sizeof(VitaN2dVertex) + 1024, 0, 6 * sizeof(u16) + 256, 0})) {
++    s_n2dBatchFull.fetch_add(1, std::memory_order_relaxed);
++    return DrawStep::BatchFull;
++  }
+   if (aurora_vita_native_particles && particle_tev(black, white, texAlpha, why, test)) {
+     // 03.32 NO-OP ALPHA TEST: "alpha > 0" with SRC_ALPHA / INV_SRC_ALPHA blending and no depth
+     // write changes nothing (a zero-alpha fragment blends to the same colour and alpha), so the

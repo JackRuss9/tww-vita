@@ -612,7 +612,7 @@ ordenar, no para ms exactos):
   `begin_frame`/`game_wait` y el tiempo de `filter` del pintor.
 - Pendiente del punto 5: sombras (10-35 % de GPU), filtro de Molgera, motion blur, DoF, copias.
 
-## 03.33 (por probar)
+## 03.33 (se cerraba al entrar al mar con lluvia; ver 03.34)
 
 - Lluvia en el mar: NATIVE QUAD CACHE ON/OFF y NATIVE WEATHER ON/OFF. Con caché, el `filter` del
   worker debe bajar de 18 ms a ~2 ms y NATIVE WEATHER ON debe ganar a OFF.
@@ -627,3 +627,9 @@ ordenar, no para ms exactos):
 - 3 (partículas): 0 por GX salvo estelas/cintas/puntos (8 dibujos). Cerrable.
 - 4 (entorno): mar y clima hechos; quedan hierba/árboles/flores (listas propias) y el cielo
   (101 dibujos, 7 nativos).
+
+## 03.34 (por probar)
+
+- Con el truco de lluvia: entrar al mar desde el título. Si se cierra, poner NATIVE QUAD CACHE OFF
+  en el título y repetir (y después NATIVE WEATHER OFF) para separar la causa.
+- Las mismas pruebas de la 03.33 (caché ON/OFF, NATIVE WEATHER ON/OFF, mazmorra con 2D).
