@@ -1,11 +1,11 @@
 diff --git a/include/dolphin/gx/GXAurora.h b/include/dolphin/gx/GXAurora.h
 --- a/include/dolphin/gx/GXAurora.h
 +++ b/include/dolphin/gx/GXAurora.h
-@@ -150,6 +150,20 @@
+@@ -150,6 +150,26 @@
  /** Vita: alpha blended as coverage (ONE, INV_SRC_ALPHA) for GX_BM_BLEND draws (GXPixel.cpp). */
  void GXVitaSetCoverageAlpha(bool enabled);
  
-+/* tww-vita 03.13 NATIVE 2D: one textured quad (TEXMAP0 * vertex colour, current blend/z/cull state)
++/* tww-vita 03.13 NATIVE 2D: one textured quad (TEXMAP0/1, vertex colour, current blend/z/cull state)
 + * drawn by the worker without a GX pipeline: corners already in view space (the position matrix is
 + * not applied), a GX_QUADS order, colour 0xRRGGBBAA. Returns 0 (nothing written) inside a display
 + * list; the caller then draws it the GX way. */
@@ -14,7 +14,13 @@ diff --git a/include/dolphin/gx/GXAurora.h b/include/dolphin/gx/GXAurora.h
 +  f32 x, y, z, s, t;
 +  u32 color;
 +} GXVitaNativeVtx;
-+int GXVitaNativeQuad(const GXVitaNativeVtx* v);
++/* 03.15: plus J2DPicture's TEV: colour = lerp(black, white, lerp(tex0, tex1, k)) * vertex colour.
++ * params bytes (RGBA order): colour k, alpha k, tex0 alpha used, tex1 alpha used (0 or 255). */
++typedef struct GXVitaNativeQuadData {
++  GXVitaNativeVtx v[4];
++  u32 black, white, params, numTextures;
++} GXVitaNativeQuadData;
++int GXVitaNativeQuad(const GXVitaNativeQuadData* q);
 +/* Worker counters since the last call: quads, draw commands, quads joined to the previous draw,
 + * quads drawn while an alpha test was set (native 2D has none), quads without a texture. */
 +void GXVitaNative2DStats(u32* out5);
@@ -30,7 +36,7 @@ diff --git a/lib/dolphin/gx/GXVert.cpp b/lib/dolphin/gx/GXVert.cpp
  }
  
 +// 03.13 NATIVE 2D (GXAurora.h). The worker reads the vertices as raw bytes.
-+int GXVitaNativeQuad(const GXVitaNativeVtx* v) {
++int GXVitaNativeQuad(const GXVitaNativeQuadData* q) {
 +  if (sInBegin || aurora::gx::fifo::in_display_list())
 +    return 0;
 +  if (__gx->dirtyState != 0)
@@ -38,7 +44,7 @@ diff --git a/lib/dolphin/gx/GXVert.cpp b/lib/dolphin/gx/GXVert.cpp
 +  if (*reinterpret_cast<u32*>(&__gx->vNum) != 0)
 +    __GXSendFlushPrim();
 +  GX_WRITE_AURORA(GX_LOAD_AURORA_NATIVE_QUAD);
-+  aurora::gx::fifo::write_data(v, 4 * sizeof(GXVitaNativeVtx));
++  aurora::gx::fifo::write_data(q, sizeof(GXVitaNativeQuadData));
 +  if (aurora::gx::fifo::threaded())
 +    aurora::gx::fifo::publish_batched();
 +  else
@@ -49,7 +55,17 @@ diff --git a/lib/dolphin/gx/GXVert.cpp b/lib/dolphin/gx/GXVert.cpp
  void GXPosition3f32(f32 x, f32 y, f32 z) {
    write_numeric_attr(GX_VA_POS, std::array{scalar_f32(x), scalar_f32(y), scalar_f32(z)});
  }
-Only in a/lib: gfx
+diff --git a/lib/gl/gl.hpp b/lib/gl/gl.hpp
+--- a/lib/gl/gl.hpp
++++ b/lib/gl/gl.hpp
+@@ -408,6 +408,7 @@
+ // Direct interleaved attributes and U16 triangles. GXM consumes the admitted
+ // CDRAM allocation directly; GLES uploads the host allocation into VBOs.
+ void draw_native_geometry(const AuroraNativeGeometry& geometry, bool textured) noexcept;
++void draw_native_2d(const void* vertices, const void* indices, uint32_t indexCount) noexcept;
+ void draw_native_material_geometry(const AuroraNativeMaterialGeometry& geometry, GLuint program, const AuroraNativeUniforms& uniforms) noexcept;
+ 
+ // Immutable resident U16 triangle payload; only the small uniform block is
 diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
 --- a/lib/gx/command_processor.cpp
 +++ b/lib/gx/command_processor.cpp
@@ -70,7 +86,7 @@ diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
  #endif
          uint64_t(lastDraw->vtxCount) +
              vtxCount <= 65536u) LIKELY {
-@@ -4742,6 +4743,145 @@
+@@ -4742,6 +4743,176 @@
    return str;
  }
  
@@ -113,31 +129,67 @@ diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
 +  return last = int(count);
 +}
 +
++struct VitaN2dVertex {
++  float position[4];
++  float uv[2];
++  u8 color[4], black[4], white[4], params[4];
++};
++static_assert(sizeof(VitaN2dVertex) == 40);
++
++static void put_rgba(u8* out, u32 c) {
++  out[0] = u8(c >> 24);
++  out[1] = u8(c >> 16);
++  out[2] = u8(c >> 8);
++  out[3] = u8(c);
++}
++
 +static void vita_native_quad(const u8* bytes) {
-+  GXVitaNativeVtx in[4];
-+  std::memcpy(in, bytes, sizeof(in));
++  GXVitaNativeQuadData in;
++  std::memcpy(&in, bytes, sizeof(in));
 +  s_n2dQuads.fetch_add(1, std::memory_order_relaxed);
 +
-+  static const ShaderInfo info = [] {
-+    ShaderInfo i{};
-+    i.sampledTextures.set(0);
-+    return i;
-+  }();
++  static const ShaderInfo infos[2] = {[] {
++                                        ShaderInfo i{};
++                                        i.sampledTextures.set(0);
++                                        return i;
++                                      }(),
++                                      [] {
++                                        ShaderInfo i{};
++                                        i.sampledTextures.set(0);
++                                        i.sampledTextures.set(1);
++                                        return i;
++                                      }()};
++  const bool two = in.numTextures >= 2;
++  const ShaderInfo& info = infos[two];
 +  resolve_sampled_textures(info);
-+  if (!g_gxState.textures[0]) {
++  if (!g_gxState.textures[0] || (two && !g_gxState.textures[1])) {
 +    s_n2dNoTex.fetch_add(1, std::memory_order_relaxed);
 +    return;
 +  }
 +  if (g_gxState.alphaCompare)
 +    s_n2dAlphaTest.fetch_add(1, std::memory_order_relaxed);
-+  const GXBindGroups groups = build_bind_groups(info);
++  GXBindGroups groups = build_bind_groups(info);
++  if (!two) {
++    // The program always samples two units: a one-texture picture samples texture 0 twice.
++    const auto* src = groups.resolvedTextureBindGroup;
++    if (src == nullptr)
++      return;
++    gfx::TextureBindGroup group;
++    group.textures[0] = src->textures[0];
++    group.textures[1] = src->textures[0];
++    groups.textureBindGroup = gfx::bind_group_ref(std::move(group));
++    groups.resolvedTextureBindGroup = gfx::find_bind_group(groups.textureBindGroup);
++    if (groups.resolvedTextureBindGroup == nullptr)
++      return;
++  }
 +  u32 dstAlpha = UINT32_MAX;
 +  const int rasterIndex = n2d_raster_index(vita_current_raster(dstAlpha));
 +  if (rasterIndex < 0)
 +    return;
 +
-+  // GX output position: proj (with the depth correction effective_projection folds in), the
-+  // 7/12 pixel-centre offset, then aur_position.
++  // GX output position: proj (with the depth correction effective_projection folds in) and the
++  // 7/12 pixel-centre offset. 03.14: no Y flip; the native program's clip space is drawn upright
++  // by the backend (MH3 convention), unlike aur_position in the GX shaders.
 +  const auto& vp = g_gxState.renderViewport;
 +  const bool flip = (vp.znear <= vp.zfar) == UseReversedZ;
 +  Mat4x4<float> proj = g_gxState.proj;
@@ -146,33 +198,28 @@ diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
 +  const float cx = -1.f / (6.f * std::max(std::fabs(vp.width), 1.f));
 +  const float cy = 1.f / (6.f * std::max(std::fabs(vp.height), 1.f));
 +
-+  constexpr size_t VertexBytes = 4 * sizeof(AuroraNativeVertex);
++  constexpr size_t VertexBytes = 4 * sizeof(VitaN2dVertex);
 +  constexpr size_t IndexBytes = 6 * sizeof(u16);
 +  gfx::ensure_staging_space({VertexBytes, 0, IndexBytes, 0});
 +  auto [vbuf, vrange] = gfx::map_verts(VertexBytes);
 +  auto [ibuf, irange] = gfx::map_indices(IndexBytes);
-+  auto* out = reinterpret_cast<AuroraNativeVertex*>(vbuf.data());
++  auto* out = reinterpret_cast<VitaN2dVertex*>(vbuf.data());
 +  const auto dot = [](const Vec4<float>& r, const GXVitaNativeVtx& v) {
 +    return r.m[0] * v.x + r.m[1] * v.y + r.m[2] * v.z + r.m[3];
 +  };
 +  for (int k = 0; k < 4; ++k) {
-+    const auto& v = in[k];
++    const auto& v = in.v[k];
 +    const float w = dot(proj.m3, v);
-+    const float x = dot(proj.m0, v) + w * cx;
-+    const float y = dot(proj.m1, v) + w * cy;
-+    const float z = dot(proj.m2, v);
-+    out[k].position[0] = x;
-+    // 03.14: no Y flip. The native program's clip space is drawn upright by the backend
-+    // (MH3 convention); negating Y here as aur_position does mirrored the HUD vertically.
-+    out[k].position[1] = y;
-+    out[k].position[2] = 2.f * z - w;
++    out[k].position[0] = dot(proj.m0, v) + w * cx;
++    out[k].position[1] = dot(proj.m1, v) + w * cy;
++    out[k].position[2] = 2.f * dot(proj.m2, v) - w;
 +    out[k].position[3] = w;
 +    out[k].uv[0] = v.s;
 +    out[k].uv[1] = v.t;
-+    out[k].color[0] = u8(v.color >> 24);
-+    out[k].color[1] = u8(v.color >> 16);
-+    out[k].color[2] = u8(v.color >> 8);
-+    out[k].color[3] = u8(v.color);
++    put_rgba(out[k].color, v.color);
++    put_rgba(out[k].black, in.black);
++    put_rgba(out[k].white, in.white);
++    put_rgba(out[k].params, in.params);
 +  }
 +
 +  const uint64_t epoch = gfx::staging_epoch();
@@ -180,7 +227,7 @@ diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
 +  const bool join = last != nullptr && last->native2dVertices != nullptr && last->native2dEpoch == epoch &&
 +                    last->native2dRaster == u8(rasterIndex) && last->dstAlpha == dstAlpha &&
 +                    last->bindGroups.textureBindGroup == groups.textureBindGroup &&
-+                    static_cast<const u8*>(last->native2dVertices) + last->vtxCount * sizeof(AuroraNativeVertex) ==
++                    static_cast<const u8*>(last->native2dVertices) + last->vtxCount * sizeof(VitaN2dVertex) ==
 +                        vbuf.data() &&
 +                    static_cast<const u8*>(last->native2dIndices) + last->indexCount * sizeof(u16) == ibuf.data() &&
 +                    last->vtxCount + 4 <= 65536u;
@@ -216,15 +263,15 @@ diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
  bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
    if (pos + 2 > size) {
      return false;
-@@ -4920,6 +5060,12 @@
+@@ -4920,6 +5091,12 @@
      pos += 8;
    } else if (subCmd == GX_LOAD_AURORA_INVALIDATE_TEX_ALL) {
      invalidate_static_texture_cache();
 +#ifdef TWW_GXM_RUNTIME_SHADERS
 +  } else if (subCmd == GX_LOAD_AURORA_NATIVE_QUAD) {
-+    CHECK(pos + 4 * sizeof(GXVitaNativeVtx) <= size, "GX_LOAD_AURORA_NATIVE_QUAD read overrun");
++    CHECK(pos + sizeof(GXVitaNativeQuadData) <= size, "GX_LOAD_AURORA_NATIVE_QUAD read overrun");
 +    vita_native_quad(data + pos);
-+    pos += 4 * sizeof(GXVitaNativeVtx);
++    pos += sizeof(GXVitaNativeQuadData);
 +#endif
    } else if (subCmd == GX_LOAD_AURORA_RUN_TASK) {
      fifo::run_next_task();
@@ -293,7 +340,7 @@ diff --git a/lib/gx/pipeline.cpp b/lib/gx/pipeline.cpp
  #endif
  #ifdef TWW_GXM_TEV_SURVEY
  #include <psp2/kernel/threadmgr.h>
-@@ -197,8 +198,51 @@
+@@ -197,8 +198,47 @@
  }
  #endif
  
@@ -311,7 +358,7 @@ diff --git a/lib/gx/pipeline.cpp b/lib/gx/pipeline.cpp
 +  if (!aurora::native_frame_drawing_allowed() || data.native2dRaster >= g_vitaN2dRasterCount.load(std::memory_order_acquire))
 +    return;
 +  const auto* group = data.bindGroups.resolvedTextureBindGroup;
-+  if (group == nullptr || !group->textures[0].ref)
++  if (group == nullptr || !group->textures[0].ref || !group->textures[1].ref)
 +    return;
 +  if (!group->samplersResolved) {
 +    for (u32 i = 0; i < gfx::MaxBoundTextures; ++i)
@@ -319,15 +366,11 @@ diff --git a/lib/gx/pipeline.cpp b/lib/gx/pipeline.cpp
 +    group->samplersResolved = true;
 +  }
 +  gl::bind_texture(0, group->textures[0].ref->texture->gl(), group->glSamplers[0]);
++  gl::bind_texture(1, group->textures[1].ref->texture->gl(), group->glSamplers[1]);
 +  gl::apply_raster_state(g_vitaN2dRasters[data.native2dRaster]);
 +  if (data.dstAlpha <= 255)
 +    gl::set_blend_color(0.f, 0.f, 0.f, static_cast<float>(data.dstAlpha) / 255.f);
-+  AuroraNativeGeometry geometry{};
-+  geometry.vertices = static_cast<AuroraNativeVertex*>(const_cast<void*>(data.native2dVertices));
-+  geometry.indices = static_cast<uint16_t*>(const_cast<void*>(data.native2dIndices));
-+  geometry.vertex_count = data.vtxCount;
-+  geometry.index_count = data.indexCount;
-+  gl::draw_native_geometry(geometry, true);
++  gl::draw_native_2d(data.native2dVertices, data.native2dIndices, data.indexCount);
 +  state.currentPipeline = UINTPTR_MAX;
 +  state.boundFixed = 0;
 +  state.boundTextureBindGroup = nullptr;
@@ -360,3 +403,107 @@ diff --git a/lib/gx/pipeline.hpp b/lib/gx/pipeline.hpp
  #endif
  };
  
+diff --git a/lib/gxm/renderer.cpp b/lib/gxm/renderer.cpp
+--- a/lib/gxm/renderer.cpp
++++ b/lib/gxm/renderer.cpp
+@@ -1060,6 +1060,7 @@
+   PixelClip clip;
+   PatchedProgram clearProgram, presentProgram;
+   std::unique_ptr<PatchedProgram> nativeGeometryPrograms[2];
++  std::unique_ptr<PatchedProgram> native2dProgram; // 03.15 NATIVE 2D
+ 
+   // Utility block: quad vertex IDs at 0, quad indices at 64, the constant
+   // attribute defaults at DefaultAttributesOffset.
+@@ -2195,6 +2196,55 @@
+   });
+ }
+ 
++// 03.15 NATIVE 2D: J2DPicture quads (gx/command_processor.cpp vita_native_quad), textures at
++// units 0 and 1 (the same texture twice for one-texture pictures).
++void draw_native_2d(const void* vertices, const void* indices, uint32_t indexCount) noexcept {
++  if (!aurora::native_frame_drawing_allowed() || !indexCount)
++    return;
++
++  guarded([&] {
++    auto& r = renderer();
++    auto& program = r.native2dProgram;
++
++    if (!program) {
++      constexpr uint16_t Stride = 40;
++      const VertexInput inputs[]{{"position_in", SCE_GXM_ATTRIBUTE_FORMAT_F32, 4, 0, Stride, 0},
++                                 {"uv_in", SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, 16, Stride, 0},
++                                 {"color_in", SCE_GXM_ATTRIBUTE_FORMAT_U8N, 4, 24, Stride, 0},
++                                 {"black_in", SCE_GXM_ATTRIBUTE_FORMAT_U8N, 4, 28, Stride, 0},
++                                 {"white_in", SCE_GXM_ATTRIBUTE_FORMAT_U8N, 4, 32, Stride, 0},
++                                 {"params_in", SCE_GXM_ATTRIBUTE_FORMAT_U8N, 4, 36, Stride, 0}};
++      program = std::make_unique<PatchedProgram>(r.device, 9, 10, SCE_GXM_INDEX_FORMAT_U16, inputs);
++    }
++
++    r.scene();
++    r.viewport();
++    apply_raster(r.state.raster, r.device.context());
++    auto blend = blend_info(r.state.raster, r.state.blendColor);
++
++    if (!r.state.display && !r.state.color)
++      blend.colorMask = SCE_GXM_COLOR_MASK_NONE;
++
++    r.bind_program(*program, blend);
++
++    for (unsigned unit = 0; unit < 2; ++unit) {
++      const auto& binding = r.state.textures[unit];
++
++      if (!binding.texture)
++        AURORA_THROW(std::runtime_error("Native 2D draw has no texture binding"));
++
++      auto& texture = r.texture(binding.texture);
++      texture.note_gpu_use();
++      const auto sampled = sampling_view(texture, binding.sampler ? r.samplers.at(binding.sampler) : NearestClamp);
++      check(sceGxmSetFragmentTexture(r.device.context(), unit, &sampled), "bind native 2D texture");
++    }
++
++    check(sceGxmSetVertexStream(r.device.context(), 0, vertices), "bind native 2D vertices");
++    check(sceGxmDraw(r.device.context(), SCE_GXM_PRIMITIVE_TRIANGLES, SCE_GXM_INDEX_FORMAT_U16, indices, indexCount), "draw native 2D");
++    r.capture_draw("native-2d", 0, 0, indexCount);
++  });
++}
++
+ void draw_native_material_geometry(const AuroraNativeMaterialGeometry& geometry, GLuint program, const AuroraNativeUniforms& uniforms) noexcept {
+   if (!aurora::native_frame_drawing_allowed() || !geometry.index_count)
+     return;
+diff --git a/lib/gxm/utility/0000000000000009-0000000000000009_v.cg b/lib/gxm/utility/0000000000000009-0000000000000009_v.cg
+--- a/lib/gxm/utility/0000000000000009-0000000000000009_v.cg
++++ b/lib/gxm/utility/0000000000000009-0000000000000009_v.cg
+@@ -0,0 +1,14 @@
++// tww-vita 03.15 NATIVE 2D: J2DPicture quads, clip coordinates computed on the worker.
++// black/white/params are the same at the four corners of a quad.
++void main(float4 position_in : POSITION, float2 uv_in : TEXCOORD0, half4 color_in : COLOR0,
++          float4 black_in : TEXCOORD1, float4 white_in : TEXCOORD2, float4 params_in : TEXCOORD3,
++          out float4 position : POSITION, out float2 uv : TEXCOORD0, out half4 color : COLOR0,
++          out float4 black : TEXCOORD1, out float4 white : TEXCOORD2, out float4 params : TEXCOORD3)
++{
++    position = position_in;
++    uv = uv_in;
++    color = color_in;
++    black = black_in;
++    white = white_in;
++    params = params_in;
++}
+diff --git a/lib/gxm/utility/0000000000000009-000000000000000a_f.cg b/lib/gxm/utility/0000000000000009-000000000000000a_f.cg
+--- a/lib/gxm/utility/0000000000000009-000000000000000a_f.cg
++++ b/lib/gxm/utility/0000000000000009-000000000000000a_f.cg
+@@ -0,0 +1,15 @@
++// tww-vita 03.15 NATIVE 2D: J2DPicture::setTevMode as one expression.
++// params: x = colour blend of texture 1 (KCOLOR0 a), y = alpha blend (KCOLOR2 a),
++// z/w = texture 0/1 alpha used (transparent texture) instead of 1.
++float4 main(float2 uv : TEXCOORD0, half4 color : COLOR0, float4 black : TEXCOORD1,
++            float4 white : TEXCOORD2, float4 params : TEXCOORD3,
++            uniform sampler2D tex0 : TEXUNIT0, uniform sampler2D tex1 : TEXUNIT1) : COLOR
++{
++    float4 t0 = tex2D(tex0, uv);
++    float4 t1 = tex2D(tex1, uv);
++    float a0 = lerp(1.0, t0.a, params.z);
++    float a1 = lerp(1.0, t1.a, params.w);
++    float4 c = float4(lerp(t0.rgb, t1.rgb, params.x), lerp(a0, a1, params.y));
++    c = lerp(black, white, c);
++    return c * (float4)color;
++}

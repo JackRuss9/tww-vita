@@ -3336,3 +3336,21 @@ del título boca abajo. El programa nativo ya se dibuja derecho en Vita (convenc
 volteo de Y que hacen los shaders GX (`aur_position`) sobraba. Ahora la Y no se niega.
 
 Parche: `mh3-aurora-vita-native-2d.patch` (actualizado).
+
+## 03.15 — 2D nativo para casi todas las imágenes del HUD
+
+Log de la 03.14: el HUD nativo ya se ve bien, pero solo ~17 de ~80 imágenes por fotograma (172
+en la selección de partida) cumplían las condiciones (1 textura con alfa y colores negro/blanco
+por defecto).
+
+- Programa fijo propio para el 2D (`gxm/utility/...9_v.cg` y `...a_f.cg`): hace todo el TEV de
+  `J2DPicture::setTevMode` en una expresión: mezcla de 2 texturas con sus factores (KCOLOR0/2),
+  alfa de textura u opaca, `lerp(negro, blanco, ...)` y color de vértice. Negro, blanco y los
+  factores van en cada vértice (40 bytes), así que imágenes con colores distintos se siguen
+  uniendo en un dibujo si comparten textura.
+- Ahora va nativo todo `J2DPicture::drawTexCoord` con 1 o 2 texturas (iconos de objetos de 2
+  texturas incluidos). Las de 1 textura muestrean la misma en las dos unidades.
+- Build: `build-vita-gxm` se configura con `-DBUILD_SHARED_LIBS=OFF` (zlib compartida y estática
+  generaban el mismo `libz.a` al reconfigurar por los shaders nuevos).
+
+Parches: `switchwaker-vita-j2d-native.patch`, `mh3-aurora-vita-native-2d.patch` (actualizados).

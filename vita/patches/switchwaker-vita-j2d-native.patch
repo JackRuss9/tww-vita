@@ -1,7 +1,7 @@
 diff --git a/game/src/JSystem/J2DGraph/J2DPicture.cpp b/game/src/JSystem/J2DGraph/J2DPicture.cpp
 --- a/game/src/JSystem/J2DGraph/J2DPicture.cpp
 +++ b/game/src/JSystem/J2DGraph/J2DPicture.cpp
-@@ -451,6 +451,14 @@
+@@ -451,6 +451,18 @@
  }
  
  #ifdef __vita__
@@ -11,26 +11,25 @@ diff --git a/game/src/JSystem/J2DGraph/J2DPicture.cpp b/game/src/JSystem/J2DGrap
 +    f32 x, y, z, s, t;
 +    u32 color;
 +} GXVitaNativeVtx;
-+int GXVitaNativeQuad(const GXVitaNativeVtx* v);
++typedef struct GXVitaNativeQuadData {
++    GXVitaNativeVtx v[4];
++    u32 black, white, params, numTextures;
++} GXVitaNativeQuadData;
++int GXVitaNativeQuad(const GXVitaNativeQuadData* q);
 +}
  // 03.11 2D FLAT MATRIX: each picture of the HUD loaded its own position matrix before its quad,
  // and on the GX worker a matrix load ends the running draw: ~110 2D draws a frame, ~8 ms of the
  // worker in every scene of the 03.06/03.10 studies (vita-dirty 2d: the matrix the commonest
-@@ -496,6 +504,21 @@
+@@ -496,6 +508,16 @@
      (void)pic;
  }
  
-+// 03.13 NATIVE 2D: a single-texture picture whose texture has alpha, with the default black/white
-+// colours (TEV output = texture * vertex colour), is sent as one GXVitaNativeQuad: the worker
-+// skips the GX pipeline, uniforms and draw recording, and joins runs of same-texture quads.
++// 03.13 NATIVE 2D: a picture is sent as one GXVitaNativeQuad: the worker skips the GX pipeline,
++// uniforms and draw recording, and joins runs of same-texture quads.
 +extern "C" int tww_vita_j2d_native;
 +int tww_vita_j2d_native = 1; // vita_menu.cpp 2D NATIVE
 +extern "C" unsigned tww_vita_j2d_native_quads;
 +unsigned tww_vita_j2d_native_quads;
-+static bool vita_j2d_default_colors(const JUtility::TColor& black, const JUtility::TColor& white) {
-+    return black.r == 0 && black.g == 0 && black.b == 0 && black.a == 0 &&
-+           white.r == 0xFF && white.g == 0xFF && white.b == 0xFF && white.a == 0xFF;
-+}
 +static u32 vita_j2d_rgba(const JUtility::TColor& c) {
 +    return (u32(c.r) << 24) | (u32(c.g) << 16) | (u32(c.b) << 8) | u32(c.a);
 +}
@@ -38,19 +37,26 @@ diff --git a/game/src/JSystem/J2DGraph/J2DPicture.cpp b/game/src/JSystem/J2DGrap
  static void vita_j2d_load_identity() {
      static Mtx s_identity = {{1.0f, 0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 0.0f}};
      GXLoadPosMtxImm(s_identity, GX_PNMTX0);
-@@ -533,6 +556,19 @@
+@@ -533,6 +555,26 @@
          vita_j2d_xform(stack_108, x2, y, p[1]);
          vita_j2d_xform(stack_108, x2, y2, p[2]);
          vita_j2d_xform(stack_108, x, y2, p[3]);
-+        if (tww_vita_j2d_native && tww_vita_j2d_shared_tev && mNumTexture == 1 &&
-+            mpTexture[0]->getTransparency() && vita_j2d_default_colors(mColorBlack, mColorWhite)) {
-+            const GXVitaNativeVtx v[4] = {
-+                {p[0][0], p[0][1], p[0][2], s0, t0, vita_j2d_rgba(colors[0])},
-+                {p[1][0], p[1][1], p[1][2], s1, t1, vita_j2d_rgba(colors[1])},
-+                {p[2][0], p[2][1], p[2][2], s3, t3, vita_j2d_rgba(colors[3])},
-+                {p[3][0], p[3][1], p[3][2], s2, t2, vita_j2d_rgba(colors[2])},
++        // 03.15: any picture of 1 or 2 textures (J2DPicture::setTevMode in one fixed program).
++        if (tww_vita_j2d_native && (mNumTexture == 1 || mNumTexture == 2)) {
++            const bool two = mNumTexture == 2;
++            const u32 params = (two ? u32(mBlendKonstColor.a) << 24 : 0) | (two ? u32(mBlendKonstAlpha.a) << 16 : 0) |
++                               (mpTexture[0]->getTransparency() ? 0xFF00u : 0) |
++                               (two && mpTexture[1]->getTransparency() ? 0xFFu : 0);
++            const GXVitaNativeQuadData q = {
++                {
++                    {p[0][0], p[0][1], p[0][2], s0, t0, vita_j2d_rgba(colors[0])},
++                    {p[1][0], p[1][1], p[1][2], s1, t1, vita_j2d_rgba(colors[1])},
++                    {p[2][0], p[2][1], p[2][2], s3, t3, vita_j2d_rgba(colors[3])},
++                    {p[3][0], p[3][1], p[3][2], s2, t2, vita_j2d_rgba(colors[2])},
++                },
++                vita_j2d_rgba(mColorBlack), vita_j2d_rgba(mColorWhite), params, mNumTexture,
 +            };
-+            if (GXVitaNativeQuad(v)) {
++            if (GXVitaNativeQuad(&q)) {
 +                tww_vita_j2d_native_quads++;
 +                return;
 +            }

@@ -442,7 +442,16 @@ ordenar, no para ms exactos):
   fotograma cumplen las condiciones (textura con alfa y colores por defecto): fase 2d 6,5-7 ms,
   casi igual. Siguiente: ampliar a texturas opacas, colores negro/blanco no neutros y 2 texturas.
 
-## 03.14 (pendiente de prueba)
+## 03.14 (log del 10 dic)
+
+- HUD nativo correcto. Link: `opa_p` 9,5 ms con 54 de 56 formas ya nativas: lo que cuesta son
+  sus materiales (31 listas GX por fotograma, ~4200 BP y ~1100 XF). "Link nativo" = materiales
+  precompilados (ver 3a'), siguiente bloque.
+
+## 03.15 (pendiente de prueba)
+
+- HUD: todas las imágenes de 1-2 texturas nativas. Comprobar iconos de objetos (2 texturas),
+  botones con colores, mapas, menús, texto (sigue por GX). `vita-j2d-native` y fase 2d.
 
 - 2D NATIVE (HUD): ON/OFF con el HUD en pantalla y en menús (mapa, inventario, tienda). Ver que
   se ve igual (posiciones, transparencias, bordes, giros del icono del viento) y comparar
