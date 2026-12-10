@@ -272,6 +272,11 @@ extern "C" unsigned tww_vita_weather_batches, tww_vita_weather_batch_fallbacks;
 extern "C" void GXVitaWeatherBatchStats(uint32_t* out2);
 extern "C" unsigned aurora_vita_auto_list_stats[8];
 extern "C" uint32_t GXVitaBeginCensus(uintptr_t* callers, uint32_t* calls, uint32_t* verts, uint32_t max);
+extern "C" int aurora_vita_auto_immediate; // 03.38
+extern "C" unsigned aurora_vita_auto_immediate_stats[8];
+extern "C" void GXVitaAutoImmediateStats(uint32_t* out14);
+extern "C" void GXVitaNativeQuadTiming(uint32_t* out4);
+extern "C" void GXVitaPreparedRegStats(uint32_t* out6);
 extern "C" void GXVitaNativeQuadCacheStats(uint32_t* out4);
 extern "C" unsigned tww_vita_particle_quads;
 extern "C" int aurora_vita_native_particles;
@@ -677,11 +682,31 @@ extern "C" void pc_frame_end()
                                     uint32_t bn[10], bv[10];
                                     const uint32_t m = GXVitaBeginCensus(bc, bn, bv, 10);
                                     char line[640];
-                                    int len = snprintf(line, sizeof line, "vita-gx-begin(caller:calls/frame:verts/frame)");
+                                    int len = snprintf(line, sizeof line, "vita-gx-begin(caller:calls/frame:native_tokens/frame)");
                                     for (uint32_t k = 0; k < m && len < (int)sizeof line - 40; ++k)
-                                        len += snprintf(line + len, sizeof line - len, " %#x:%.1f:%.0f", unsigned(bc[k]), bn[k] / fr, bv[k] / fr);
+                                        len += snprintf(line + len, sizeof line - len, " %#x:%.1f:%.1f", unsigned(bc[k]), bn[k] / fr, bv[k] / fr);
                                     probe_log(boot_log, "%s\n", line);
                                 }
+                            }
+                            {
+                                // 03.38 AUTO NATIVE IMMEDIATE, native quad timing, prepared shapes.
+                                unsigned* ai = aurora_vita_auto_immediate_stats;
+                                uint32_t wi[14];
+                                GXVitaAutoImmediateStats(wi);
+                                probe_log(boot_log, "vita-auto-immediate enabled=%d converted_per_frame=%.1f quads_per_frame=%.1f rejected(prim/layout/list/size/published)=%u/%u/%u/%u/%u worker_native_per_frame=%.1f worker_gx_per_frame=%.1f worker_quads_per_frame=%.1f gx_why(1stages/2order/3texgen/4fog/5alpha/6op/7colour/8alpha_args/9range/10off)=%u/%u/%u/%u/%u/%u/%u/%u/%u/%u\n",
+                                          aurora_vita_auto_immediate, ai[0] / fr, ai[1] / fr, ai[2], ai[3], ai[4], ai[5], ai[6],
+                                          wi[0] / fr, wi[1] / fr, wi[2] / fr, wi[4], wi[5], wi[6], wi[7], wi[8], wi[9], wi[10], wi[11], wi[12], wi[13]);
+                                for (int k = 0; k < 8; ++k)
+                                    ai[k] = 0;
+                                uint32_t qt[4];
+                                GXVitaNativeQuadTiming(qt);
+                                const double n = qt[0] ? double(qt[0]) : 1.0;
+                                probe_log(boot_log, "vita-native-quad-timing samples=%u setup_us=%.2f vertices_us=%.2f record_us=%.2f\n",
+                                          unsigned(qt[0]), qt[1] / n, qt[2] / n, qt[3] / n);
+                                uint32_t pr[6];
+                                GXVitaPreparedRegStats(pr);
+                                probe_log(boot_log, "vita-prepared-register ok=%u failed_parse=%u already=%u over_budget=%u no_mapping=%u mode0_kb=%u/4096\n",
+                                          unsigned(pr[4]), unsigned(pr[0]), unsigned(pr[1]), unsigned(pr[2]), unsigned(pr[3]), unsigned(pr[5] / 1024));
                             }
                             probe_log(boot_log, "vita-native-quad-cache enabled=%d hits_per_frame=%.1f misses_per_frame=%.1f stale=%u batch_full=%u\n",
                                       aurora_vita_n2d_cache, qc[0] / fr, qc[1] / fr, unsigned(qc[2]), unsigned(qc[3]));

@@ -649,8 +649,28 @@ ordenar, no para ms exactos):
   `vita-auto-lists tokens_per_frame` > 0.
 - GXBEGIN CENSUS: pasar por menús, mapa, mar, islas: el log dirá qué dibuja aún por GX inmediato.
 
-## 03.37 (por probar)
+## 03.37 (probada: sin cierres; auto lists sin efecto; censo completo)
 
 - Las mismas pruebas de la 03.36. Además, `vita-auto-lists` dirá por qué se rechazan las listas.
 - Siguiente (según el censo GXBegin): nubes (`drawVrkumo`), destellos del mar (`drawWave`), líneas
   3D, telas (`dMCloth_c`), estelas JPA y `fillBox` 2D a dibujo nativo en bloque.
+
+## 03.38 (por probar)
+
+- AUTO NATIVE IMMEDIATE ON/OFF en: menú de pausa y mapa (2D), mar (nubes, destellos, sol),
+  partículas con estelas (espada, bumerán, humo, ondas en el agua), cuerdas/cadenas. Nada debe
+  cambiar de aspecto. `vita-auto-immediate worker_gx_per_frame` y `gx_why` dicen qué no cupo.
+- AUTO NATIVE LISTS + DIRECT ATTRS ON/OFF en isla con hierba, Omori, mazmorra con enemigos.
+- `vita-native-quad-timing`: dónde se van los ~7 µs por cuadro nativo.
+- `vita-prepared-register`: por qué no se dibujaban las listas automáticas.
+- Quedan para la siguiente: dibujos sin textura, dos texturas, telas (normales), líneas/puntos.
+
+## Después del dibujo nativo (para quedar como MH3)
+
+1. Coste por píxel en GPU: bloques de material (uniforms), shaders fijos para cielo, mar y
+   partículas, bind groups (hoja de ruta "al estilo MH3").
+2. Punto 5: sombras, filtros (Molgera), motion blur, DoF, copias de pantalla.
+3. Worker en general (hito acordado).
+4. Paso variable / sincronía de cinemáticas (barril a la Fortaleza, torre).
+5. Zonas concretas lentas (fuego de Ganondorf, Molgera) y memoria (revisión pendiente).
+6. Partida completa de principio a fin, guardado/carga.
