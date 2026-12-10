@@ -452,7 +452,15 @@ ordenar, no para ms exactos):
 
 - HUD nativo correcto. Fase 2d: 8,9 -> 6,1 ms (selección), 7,0 -> 5,6 ms (mar).
 
-## 03.16 (pendiente de prueba)
+## 03.16 (log del 10 dic)
+
+- Link 8-10 ms en todos los sitios; BP ~5 ms de eso, 62 % repetidos. Montar dibujos ~1,7 ms.
+
+## 03.17 (pendiente de prueba)
+
+- MATERIAL BP FILTER ON/OFF en el mar y en una mazmorra: que todo se vea igual (materiales,
+  colores, transparencias de Link y actores) y fases opa_p/opa/xlu_bg, fps. Siguiente si va bien:
+  lo mismo para CP/XF de los materiales y para las matrices de Link.
 
 - Solo medición para Link: `vita-worker-phase-kinds` y `vita-worker-phase-draw` en el mar con
   Link a la vista, en una isla y en una mazmorra.
