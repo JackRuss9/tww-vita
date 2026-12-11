@@ -290,6 +290,8 @@ extern "C" void tww_vita_log_stats_peek(uint32_t* backlog);
 extern "C" int tww_vita_log_thread_result();         // 03.50
 extern "C" unsigned aurora_vita_bank_installed_state(); // 03.51
 extern "C" uint32_t aurora_vita_carried_depth_scenes(); // 03.50
+extern "C" uint32_t aurora_vita_masked_no_fog_draws();  // 03.55
+extern "C" int aurora_vita_masked_no_fog;
 extern "C" int aurora_vita_carry_cleared_depth;
 extern "C" int tww_vita_async_log;
 namespace {
@@ -408,6 +410,8 @@ extern "C" void pc_frame_end()
                       unsigned(drops), unsigned(sync_drains), unsigned(backlog >> 10));
             probe_log(boot_log, "vita-carry-cleared-depth enabled=%d scenes_per_frame=%.2f\n", aurora_vita_carry_cleared_depth,
                       aurora_vita_carried_depth_scenes() / double(submitted ? submitted : 1));
+            probe_log(boot_log, "vita-masked-no-fog enabled=%d draws_per_frame=%.1f\n", aurora_vita_masked_no_fog,
+                      aurora_vita_masked_no_fog_draws() / double(submitted ? submitted : 1));
         }
         uint32_t shaders[4];
         aurora_vita_shader_seed_stats(shaders);

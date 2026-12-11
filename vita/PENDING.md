@@ -834,7 +834,18 @@ ordenar, no para ms exactos):
   `GX Shader bf025a13` (recortado: ~61 frente a ~75 ms en el mar; 44 frente a ~70 en Dragon Roost).
   `GX Shader b4a947ee` también baja en la mazmorra (55 ms) y es el que más dibuja (hasta 65/frame).
 
-## 03.54 (por probar)
+## 03.54 (probada) — volcado de los programas caros
 
-- Volcado del código de `bf025a13` y `b4a947ee` en `ux0:data/tww/vita-shader-dump.txt` (una vez).
-- Siguiente: shader fijo o simplificado para ellos según lo que hagan.
+- `bf025a13` (fase 4, shadow): volúmenes de sombra en tiempo real (`dDlst_shadowReal_c::draw`,
+  `l_shadowVolDL`, 4 pasadas por sombra: shadowVol, frontZ, frontNoZSub, clear). Vértice solo
+  posición; fragmento rgb 0, alfa = tevreg0.a + niebla. Coste = relleno/overdraw, no el shader.
+- `b4a947ee` (fase 8, opa): iluminación por vértice, textura × color, alpha compare `a>0` con
+  discard (recortes: vegetación/actores). El discard estorba al HSR. Sin cambio aún.
+
+## 03.55 (por probar) — MASKED NO FOG
+
+- Opción MASKED NO FOG (ON por defecto): si el dibujo no escribe color (`colorUpdate` off, las
+  pasadas de los volúmenes de sombra), el programa se crea sin niebla. Resultado idéntico.
+- Log `vita-masked-no-fog enabled= draws_per_frame=`.
+- A probar: A/B con GPU TIMING en el mar y en Dragon Roost; sombras iguales.
+- Siguiente: menos pasadas o volúmenes más baratos para las sombras; `b4a947ee`.

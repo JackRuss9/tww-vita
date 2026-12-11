@@ -1,0 +1,27 @@
+diff --git a/lib/gx/gx.cpp b/lib/gx/gx.cpp
+--- a/lib/gx/gx.cpp
++++ b/lib/gx/gx.cpp
+@@ -34,6 +34,10 @@
+ namespace aurora::gx {
+ // 02.44: see vitaBlendTest in ShaderConfig.
+ bool g_vitaBlendTest = true;
++extern "C" int aurora_vita_masked_no_fog;
++int aurora_vita_masked_no_fog = 1; // 03.55 vita_menu.cpp MASKED NO FOG
++static std::atomic<uint32_t> g_vitaMaskedNoFogDraws{0};
++extern "C" uint32_t aurora_vita_masked_no_fog_draws() { return g_vitaMaskedNoFogDraws.exchange(0); }
+ 
+ namespace {
+ 
+@@ -2141,6 +2145,12 @@
+   config.shaderConfig.fogType = effective_pipeline_fog_type(
+       g_gxState.fog.type, g_gxState.zTextureOp, g_gxState.zCompLocBeforeTex,
+       g_gxState.blendMode, g_gxState.blendOp);
++  // 03.55 MASKED NO FOG: fog only changes the colour, so a draw that writes no colour (the
++  // real-time shadow volumes write alpha only) leaves its fog out of the program.
++  if (aurora_vita_masked_no_fog && !g_gxState.colorUpdate && config.shaderConfig.fogType != GX_FOG_NONE) {
++    config.shaderConfig.fogType = GX_FOG_NONE;
++    g_vitaMaskedNoFogDraws.fetch_add(1, std::memory_order_relaxed);
++  }
+   config.shaderConfig.fogRangeAdjust =
+       config.shaderConfig.fogType != GX_FOG_NONE && (g_gxState.fogRange[0] & (1u << 10)) != 0;
+   u8 vtxOffset = 0;
