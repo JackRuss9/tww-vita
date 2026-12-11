@@ -1108,3 +1108,13 @@ Jugable de principio a fin:
 
 - Hyroom: `vita-imm-lit` light_ms/tev_ms/tev_fits_per_frame y fps (ON vs OFF). Después, si el
   worker baja de ~85 ms, el límite pasa al hilo del juego (72 ms en Hyroom).
+
+## 03.70 probada (11 dic): Hyroom ON 11,0 fps / OFF 7,5-7,9
+
+- Ajuste TEV 9,5 -> 2,2 ms; luz 12,4 ms; worker ~87 ms; juego 72 ms (siguiente límite).
+
+## 03.71 (por probar) — vértices repetidos (luz) y FAST WEATHER QUADS (mar)
+
+- Hyroom: `lit_reused_per_frame`, `light_ms`, fps. Mar con lluvia o tormenta: `vita-weather-fit`
+  y fps con FAST WEATHER QUADS ON/OFF. Con CPU PROFILE ON en ambos sitios para tener el
+  desglose del hilo del juego (siguiente objetivo en Hyroom).

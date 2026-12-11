@@ -1,0 +1,127 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -5981,15 +5981,38 @@
+ static std::atomic<u32> s_particleTestSkipped{0};
+ // 03.40: the native form of one particle quad (83-byte GX draw: fmt|prim, count, 4 x xyz st),
+ // or false with the reason when the TEV does not fit.
+-static bool particle_quad_prepare(const u8* draw, GXVitaNativeQuadData& in, u32& test, u32& why) {
++// 03.71 FAST WEATHER QUADS: the TEV fit of a particle quad depends only on the GX state, so in
++// a block a quad with no register writes before it reuses the previous quad's fit.
++struct VitaParticleFit { bool valid; u32 black, white, test; bool texAlpha; };
++extern "C" int aurora_vita_weather_fit_reuse;
++int aurora_vita_weather_fit_reuse = 1; // vita_menu.cpp FAST WEATHER QUADS
++static std::atomic<u32> s_weatherFitReused{0}, s_weatherFitCalls{0};
++extern "C" void GXVitaWeatherFitStats(u32* out2) {
++  out2[0] = s_weatherFitReused.exchange(0, std::memory_order_relaxed);
++  out2[1] = s_weatherFitCalls.exchange(0, std::memory_order_relaxed);
++}
++static bool particle_quad_prepare(const u8* draw, GXVitaNativeQuadData& in, u32& test, u32& why,
++                                  VitaParticleFit* fit = nullptr) {
+   u32 black = 0, white = 0;
+   bool texAlpha = false;
+   test = 0;
+-  s_tevAllowFog = true; // 03.41: the callers fold the fog per vertex
+-  const bool ok = aurora_vita_native_particles && particle_tev(black, white, texAlpha, why, test);
+-  s_tevAllowFog = false;
+-  if (!ok)
+-    return false;
++  if (fit && fit->valid) {
++    black = fit->black;
++    white = fit->white;
++    test = fit->test;
++    texAlpha = fit->texAlpha;
++    s_weatherFitReused.fetch_add(1, std::memory_order_relaxed);
++  } else {
++    s_tevAllowFog = true; // 03.41: the callers fold the fog per vertex
++    const bool ok = aurora_vita_native_particles && particle_tev(black, white, texAlpha, why, test);
++    s_tevAllowFog = false;
++    if (!ok)
++      return false;
++    if (fit) {
++      *fit = {true, black, white, test, texAlpha};
++      s_weatherFitCalls.fetch_add(1, std::memory_order_relaxed);
++    }
++  }
+   // 03.32 NO-OP ALPHA TEST: "alpha > 0" with SRC_ALPHA / INV_SRC_ALPHA blending and no depth
+   // write changes nothing (a zero-alpha fragment blends to the same colour and alpha), so the
+   // program draws without the discard. Rain, snow, dust and most particles use it.
+@@ -6074,16 +6097,19 @@
+       runN = 0;
+     }
+   };
++  VitaParticleFit fit{};
++  const bool reuseFit = aurora_vita_weather_fit_reuse != 0;
+   for (u32 quads = 0; p < end && quads < n; ++quads) {
+     const u32 words = *p++;
+     if (words) {
+       // A colour change: the quads before it keep their colours (computed already).
+       for (u32 w = 0; w < words; ++w, p += 4)
+         handle_bp(read_u32(p, true), bigEndian);
++      fit.valid = false;
+     }
+     u32 test = 0, why = 0;
+     GXVitaNativeQuadData in;
+-    if (particle_quad_prepare(p, in, test, why)) {
++    if (particle_quad_prepare(p, in, test, why, reuseFit ? &fit : nullptr)) {
+       if (runN && (test != runTest || runN == 128))
+         flush();
+       if (fog) {
+@@ -6107,6 +6133,7 @@
+         s_particleBatchLost.fetch_add(1, std::memory_order_relaxed);
+       else
+         s_particleGx.fetch_add(1, std::memory_order_relaxed);
++      fit.valid = false;
+     }
+     p += 83;
+   }
+@@ -6289,6 +6316,8 @@
+ // 03.69: lit/per-vertex immediate tokens, their vertices and the time spent on the per-vertex
+ // colours (lighting) and on the TEV fit (black/white per vertex), us.
+ static std::atomic<unsigned long long> s_immLitTokens{0}, s_immLitVerts{0}, s_immLightUs{0}, s_immTevUs{0}, s_immTevCalls{0};
++static std::atomic<unsigned long long> s_immLitReused{0}; // 03.71 vertices lit from an earlier copy
++extern "C" unsigned long long GXVitaImmLitReused() { return s_immLitReused.exchange(0, std::memory_order_relaxed); }
+ extern "C" void GXVitaImmLitStats(unsigned long long* out5) {
+   out5[0] = s_immLitTokens.exchange(0, std::memory_order_relaxed);
+   out5[1] = s_immLitVerts.exchange(0, std::memory_order_relaxed);
+@@ -6352,8 +6381,32 @@
+     const auto& sa = g_gxState.colorChannelState[GX_ALPHA0];
+     const auto& cur = g_gxState.pnMtx[g_gxState.currentPnMtx < MaxPnMtx ? g_gxState.currentPnMtx : 0];
+     const bool alphaShared = cc == ca && sc.lightMask == sa.lightMask;
++    // 03.71: the quads of a strip repeat vertices (two per quad). With FAST VERTEX LIGHTING a
++    // vertex whose position, colour, matrix index and normal bytes equal one of the last eight
++    // takes its lit colour (texture coordinates do not enter the lighting).
++    u32 ring[8];
++    u32 ringN = 0, reused = 0;
++    const auto sameVertex = [&](const u8* a, const u8* b) {
++      return std::memcmp(a, b, 12) == 0 && (per <= 20 || std::memcmp(a + 20, b + 20, per - 20) == 0);
++    };
+     for (u32 i = 0; i < nv; ++i) {
+       const u8* v = quads + i * per;
++      if (fastLight) {
++        bool hit = false;
++        for (u32 r = 0; r < ringN && r < 8; ++r) {
++          const u32 j = ring[r];
++          if (sameVertex(v, quads + j * per)) {
++            std::memcpy(rascAll[i], rascAll[j], sizeof rascAll[i]);
++            hit = true;
++            break;
++          }
++        }
++        ring[ringN++ & 7] = i;
++        if (hit) {
++          ++reused;
++          continue;
++        }
++      }
+       float vc[4] = {1.f, 1.f, 1.f, 1.f};
+       if (hasColor) {
+         const u32 c = read_u32(v + colorAt, true);
+@@ -6404,6 +6457,7 @@
+     }
+     if (lit)
+       s_litQuads.fetch_add(nv / 4, std::memory_order_relaxed);
++    s_immLitReused.fetch_add(reused, std::memory_order_relaxed);
+   }
+   static GXVitaNativeQuadData ins[1024];
+   static u32 allB[1024 * 4], allW[1024 * 4];

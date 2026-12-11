@@ -117,6 +117,7 @@ extern "C" int aurora_vita_native_range_fog; // 03.42 command_processor.cpp
 extern "C" int aurora_vita_native_stages; // 03.44 command_processor.cpp NATIVE TEV STAGES
 extern "C" int aurora_vita_native_lighting; // 03.45 command_processor.cpp NATIVE VERTEX LIGHTING
 extern "C" int aurora_vita_fast_imm_light; // 03.69 command_processor.cpp FAST VERTEX LIGHTING
+extern "C" int aurora_vita_weather_fit_reuse; // 03.71 command_processor.cpp FAST WEATHER QUADS
 extern "C" int aurora_vita_native_late_texture; // 03.47 command_processor.cpp NATIVE LATE TEXTURE
 extern "C" int aurora_vita_clear_depth_first;   // 03.47 aurora common.cpp CLEAR DEPTH FIRST
 extern "C" int tww_vita_async_log;              // 03.48 vita_game_entry.cpp ASYNC LOG
@@ -312,6 +313,7 @@ const Item kItems[] = {
     {"fast_tex", "FAST TEXCOORDS (NEXT START)", &g_fastTex, kGxThread, 3, FAST_TEX, 1, -1, -1, 0},
     {"fast_vertices", "FAST VERTICES", &aurora_vita_fast_vertices, kOnOff, 2, ON_OFF, 1},
     {"fast_imm_light", "FAST VERTEX LIGHTING", &aurora_vita_fast_imm_light, kOnOff, 2, ON_OFF, 1},
+    {"weather_fit", "FAST WEATHER QUADS", &aurora_vita_weather_fit_reuse, kOnOff, 2, ON_OFF, 1},
     {"fixed_world_tev", "FIXED WORLD SHADER", &g_fixedWorldTev, kOnOff, 2, ON_OFF, 0},
     {"float_indirect2", "FLOAT INDIRECT (NEXT START)", &g_floatIndirect, kFloatInd, 3, FLOAT_IND, 2},
     {"float_indirect_native", "FLOAT INDIRECT NATIVE (NEXT START)", &g_floatIndirectNative, kOnOff, 2, ON_OFF, 1},

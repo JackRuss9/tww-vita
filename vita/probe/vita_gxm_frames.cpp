@@ -333,6 +333,9 @@ extern "C" unsigned tww_vita_j2d_native_text_quads, tww_vita_j2d_native_window_q
 extern "C" void GXVitaNative2DStats(unsigned* out5);
 extern "C" void aurora_vita_worker_phase_kinds(unsigned long long* out);
 extern "C" void GXVitaImmLitStats(unsigned long long* out5); // 03.69
+extern "C" unsigned long long GXVitaImmLitReused(); // 03.71
+extern "C" void GXVitaWeatherFitStats(uint32_t* out2); // 03.71
+extern "C" int aurora_vita_weather_fit_reuse; // 03.71
 extern "C" int aurora_vita_fast_imm_light; // 03.69
 extern "C" void aurora_vita_worker_phase_tokens(unsigned long long* us, unsigned long long* n, unsigned long long* slow); // 03.68
 extern "C" void aurora_vita_worker_prepared_top(unsigned long long* out); // 03.68
@@ -895,8 +898,14 @@ extern "C" void pc_frame_end()
                                     // worker time on their per-vertex colours and TEV fit, and fits per frame.
                                     unsigned long long il[5];
                                     GXVitaImmLitStats(il);
-                                    probe_log(boot_log, "vita-imm-lit fast=%d tokens_per_frame=%.1f verts_per_frame=%.0f light_ms=%.2f tev_ms=%.2f tev_fits_per_frame=%.0f\n",
-                                              aurora_vita_fast_imm_light, il[0] / fr, il[1] / fr, il[2] / fr / 1000.0, il[3] / fr / 1000.0, il[4] / fr);
+                                    const unsigned long long reused = GXVitaImmLitReused();
+                                    probe_log(boot_log, "vita-imm-lit fast=%d tokens_per_frame=%.1f verts_per_frame=%.0f light_ms=%.2f tev_ms=%.2f tev_fits_per_frame=%.0f lit_reused_per_frame=%.0f\n",
+                                              aurora_vita_fast_imm_light, il[0] / fr, il[1] / fr, il[2] / fr / 1000.0, il[3] / fr / 1000.0, il[4] / fr, reused / fr);
+                                    // 03.71 FAST WEATHER QUADS: particle-block quads that reused the previous fit, and fits made.
+                                    uint32_t wf[2];
+                                    GXVitaWeatherFitStats(wf);
+                                    probe_log(boot_log, "vita-weather-fit reuse=%d reused_per_frame=%.0f fits_per_frame=%.0f\n",
+                                              aurora_vita_weather_fit_reuse, wf[0] / fr, wf[1] / fr);
                                 }
                                 unsigned* nb = aurora_vita_native_block_stats;
                                 probe_log(boot_log, "vita-native-blocks enabled=%d blocks_per_frame=%.1f quads_per_frame=%.1f joined_per_frame=%.1f moved_bp_per_frame=%.1f\n",
