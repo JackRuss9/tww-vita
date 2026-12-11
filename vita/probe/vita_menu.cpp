@@ -109,6 +109,7 @@ extern "C" int aurora_vita_auto_lists_direct; // 03.38 GXDispList.cpp AUTO LISTS
 extern "C" int aurora_vita_native_blocks; // 03.40 GXVert.cpp NATIVE BLOCKS
 extern "C" int aurora_vita_native_fog, aurora_vita_native_notex; // 03.41 command_processor.cpp
 extern "C" int aurora_vita_native_range_fog; // 03.42 command_processor.cpp
+extern "C" int aurora_vita_native_stages; // 03.44 command_processor.cpp NATIVE TEV STAGES
 extern "C" int tww_vita_j2d_native_text; // 03.19 JUTResFont.cpp/J2DWindow.cpp 2D NATIVE TEXT/WINDOWS
 extern "C" int tww_vita_shadow_offscreen; // d_drawlist.cpp (switchwaker-vita-shadow-offscreen.patch)
 extern "C" int tww_vita_shadow_half_rate; // d_drawlist.cpp (switchwaker-vita-shadow-half-rate.patch)
@@ -346,6 +347,7 @@ const Item kItems[] = {
     {"native_fog", "NATIVE FOG", &aurora_vita_native_fog, kOnOff, 2, ON_OFF, 1},
     {"native_notex", "NATIVE NO-TEXTURE QUADS", &aurora_vita_native_notex, kOnOff, 2, ON_OFF, 1},
     {"native_range_fog", "NATIVE RANGE FOG", &aurora_vita_native_range_fog, kOnOff, 2, ON_OFF, 1},
+    {"native_stages", "NATIVE TEV STAGES", &aurora_vita_native_stages, kOnOff, 2, ON_OFF, 1},
     {"auto_immediate", "AUTO NATIVE IMMEDIATE", &aurora_vita_auto_immediate, kOnOff, 2, ON_OFF, 1},
     {"begin_census", "GXBEGIN CENSUS (LOG)", &aurora_vita_begin_census, kOnOff, 2, ON_OFF, 1},
     {"material_bp_filter", "MATERIAL BP FILTER", &aurora_vita_material_bp_filter, kOnOff, 2, ON_OFF, 1},
@@ -816,7 +818,7 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_gpucap_enabled = g_gpuHwProfile;
     aurora_vita_param_buffer_mb = g_paramBuffer;
     pc::writef(2, "vita-settings-0299 gpu_hw_profile=%d param_buffer_mb=%d\n", g_gpuHwProfile, g_paramBuffer);
-    pc::writef(2, "vita-settings-0342 native_range_fog=%d native_fog=%d native_notex=%d native_blocks=%d auto_immediate=%d auto_lists_direct=%d auto_lists=%d weather_batch=%d n2d_same_skip=%d begin_census=%d n2d_cache=%d weather_native=%d noop_alpha_test=%d bulk_vertices=%d fast_vertices=%d native_particles=%d native_patches=%d native_state_lists=%d all_native=%d link_native=%d j2d_native_text=%d shadow_scissor=%d sky_alpha_skip=%d cloud_lowres=%d magma_batch=%d star_batch=%d j2d_flat=%d j2d_shared_tev=%d j2d_native=%d material_bp_filter=%d tex_swap_join=%d\n", aurora_vita_native_range_fog, aurora_vita_native_fog, aurora_vita_native_notex, aurora_vita_native_blocks, aurora_vita_auto_immediate, aurora_vita_auto_lists_direct, aurora_vita_auto_lists, tww_vita_weather_batch, aurora_vita_n2d_same_skip, aurora_vita_begin_census, aurora_vita_n2d_cache, tww_vita_weather_native, aurora_vita_noop_alpha_test, aurora_vita_bulk_vertices, aurora_vita_fast_vertices, aurora_vita_native_particles, aurora_vita_native_patches, aurora_vita_native_state_lists, tww_vita_all_native, tww_vita_link_native, tww_vita_j2d_native_text, tww_vita_shadow_scissor, tww_vita_sky_alpha_skip, tww_vita_cloud_lowres, tww_vita_magma_batch, tww_vita_star_batch, tww_vita_j2d_flat, tww_vita_j2d_shared_tev, tww_vita_j2d_native, aurora_vita_material_bp_filter, g_texSwapJoin);
+    pc::writef(2, "vita-settings-0344 native_stages=%d native_range_fog=%d native_fog=%d native_notex=%d native_blocks=%d auto_immediate=%d auto_lists_direct=%d auto_lists=%d weather_batch=%d n2d_same_skip=%d begin_census=%d n2d_cache=%d weather_native=%d noop_alpha_test=%d bulk_vertices=%d fast_vertices=%d native_particles=%d native_patches=%d native_state_lists=%d all_native=%d link_native=%d j2d_native_text=%d shadow_scissor=%d sky_alpha_skip=%d cloud_lowres=%d magma_batch=%d star_batch=%d j2d_flat=%d j2d_shared_tev=%d j2d_native=%d material_bp_filter=%d tex_swap_join=%d\n", aurora_vita_native_stages, aurora_vita_native_range_fog, aurora_vita_native_fog, aurora_vita_native_notex, aurora_vita_native_blocks, aurora_vita_auto_immediate, aurora_vita_auto_lists_direct, aurora_vita_auto_lists, tww_vita_weather_batch, aurora_vita_n2d_same_skip, aurora_vita_begin_census, aurora_vita_n2d_cache, tww_vita_weather_native, aurora_vita_noop_alpha_test, aurora_vita_bulk_vertices, aurora_vita_fast_vertices, aurora_vita_native_particles, aurora_vita_native_patches, aurora_vita_native_state_lists, tww_vita_all_native, tww_vita_link_native, tww_vita_j2d_native_text, tww_vita_shadow_scissor, tww_vita_sky_alpha_skip, tww_vita_cloud_lowres, tww_vita_magma_batch, tww_vita_star_batch, tww_vita_j2d_flat, tww_vita_j2d_shared_tev, tww_vita_j2d_native, aurora_vita_material_bp_filter, g_texSwapJoin);
     // 03.06: the run-time address of one function, to find the load offset of caller addresses
     // (vita-gx-lists, wait-stack) in the ELF.
     pc::writef(2, "vita-code-addr tww_vita_study_tick=%p\n", reinterpret_cast<void*>(&tww_vita_study_tick));

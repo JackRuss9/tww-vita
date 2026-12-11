@@ -1,0 +1,422 @@
+diff --git a/lib/dolphin/gx/GXDispList.cpp b/lib/dolphin/gx/GXDispList.cpp
+--- a/lib/dolphin/gx/GXDispList.cpp
++++ b/lib/dolphin/gx/GXDispList.cpp
+@@ -444,6 +444,11 @@
+ #endif
+ 
+ void GXCallDisplayList(const void* data, u32 nbytes) {
++  {
++    // 03.44: a list may set arrays; GXEnd's copy of them is no longer sure.
++    extern u8 g_vitaArrayValid[16];
++    std::memset(g_vitaArrayValid, 0, sizeof(g_vitaArrayValid));
++  }
+   call_display_list(data, nbytes, -1, __builtin_return_address(0));
+ }
+ 
+diff --git a/lib/dolphin/gx/GXGeometry.cpp b/lib/dolphin/gx/GXGeometry.cpp
+--- a/lib/dolphin/gx/GXGeometry.cpp
++++ b/lib/dolphin/gx/GXGeometry.cpp
+@@ -284,6 +284,16 @@
+   }
+ }
+ 
++// tww-vita 03.44: the game thread's copy of the arrays (outside display lists), so GXEnd can read
++// indexed vertices for AUTO NATIVE IMMEDIATE. A called display list may change them: forgotten
++// then (GXDispList.cpp).
++extern "C" {
++const void* g_vitaArrayBase[16];
++u32 g_vitaArraySize[16];
++u8 g_vitaArrayStride[16];
++u8 g_vitaArrayLe[16];
++u8 g_vitaArrayValid[16];
++}
+ void GXSetArray(GXAttr attr, const void* data, u32 size, u8 stride, bool le) {
+   GXAttr cpAttr = static_cast<GXAttr>(attr);
+   if (attr == GX_VA_NBT) {
+@@ -301,6 +311,15 @@
+ 
+   // Write array stride
+   GX_WRITE_CP_REG(CP_REG_ARRAYSTRIDE_ID | cpIdx, stride);
++  if (!aurora::gx::fifo::in_display_list()) {
++    g_vitaArrayBase[cpIdx] = data;
++    g_vitaArraySize[cpIdx] = size;
++    g_vitaArrayStride[cpIdx] = stride;
++    g_vitaArrayLe[cpIdx] = le ? 1 : 0;
++    g_vitaArrayValid[cpIdx] = 1;
++  } else {
++    g_vitaArrayValid[cpIdx] = 0;
++  }
+ }
+ 
+ void GXSetTexCoordGen2(GXTexCoordID dst, GXTexGenType type, GXTexGenSrc src, u32 mtx, GXBool normalize, u32 postMtx) {
+diff --git a/lib/dolphin/gx/GXVert.cpp b/lib/dolphin/gx/GXVert.cpp
+--- a/lib/dolphin/gx/GXVert.cpp
++++ b/lib/dolphin/gx/GXVert.cpp
+@@ -659,6 +659,26 @@
+ int aurora_vita_auto_immediate = 1;
+ unsigned aurora_vita_auto_immediate_stats[8]; // converted draws, quads, then rejected: 2 prim,
+                                               // 3 layout, 4 list/thread, 5 size, 6 published
++extern const void* g_vitaArrayBase[16]; // 03.44 GXGeometry.cpp
++extern u32 g_vitaArraySize[16];
++extern u8 g_vitaArrayStride[16];
++extern u8 g_vitaArrayLe[16];
++extern u8 g_vitaArrayValid[16];
++static float vita_le_comp(const u8* p, u32 type, u32 frac, u32& size) {
++  float v = 0.f;
++  switch (type) {
++  case GX_U8: v = p[0]; size = 1; break;
++  case GX_S8: v = s8(p[0]); size = 1; break;
++  case GX_U16: v = u16(p[0] | (p[1] << 8)); size = 2; break;
++  case GX_S16: v = s16(p[0] | (p[1] << 8)); size = 2; break;
++  default: {
++    std::memcpy(&v, p, 4);
++    size = 4;
++    return v;
++  }
++  }
++  return frac ? v / float(1u << frac) : v;
++}
+ static float vita_be_comp(const u8* p, u32 type, u32 frac, u32& size) {
+   float v = 0.f;
+   switch (type) {
+@@ -718,17 +738,21 @@
+     const auto type = active_attr_type(attr);
+     const bool allowed = attr == GX_VA_POS || attr == GX_VA_TEX0 || attr == GX_VA_CLR0 || attr == GX_VA_NRM ||
+                          attr == GX_VA_PNMTXIDX;
+-    if ((type != GX_NONE && !allowed) || (allowed && type != GX_DIRECT && type != GX_NONE) ||
+-        (attr == GX_VA_POS && type != GX_DIRECT)) {
++    // 03.44: indexed POS / NRM / CLR0 / TEX0 too, read from the game thread's copy of the array.
++    const bool indexed = (type == GX_INDEX8 || type == GX_INDEX16) && attr >= GX_VA_POS && attr != GX_VA_PNMTXIDX &&
++                         g_vitaArrayValid[attr - GX_VA_POS] && g_vitaArrayBase[attr - GX_VA_POS] != nullptr;
++    if ((type != GX_NONE && !allowed) || (allowed && type != GX_DIRECT && type != GX_NONE && !indexed) ||
++        (attr == GX_VA_POS && type != GX_DIRECT && !indexed)) {
+       ++st[3];
+       if (s_beginSlot < 128)
+         s_beginLayout[s_beginSlot] = u32(a) * 10u + u32(type);
+       return false;
+     }
+   }
+-  const bool hasTex = active_attr_type(GX_VA_TEX0) == GX_DIRECT;
++  const auto present = [](GXAttr a) { return active_attr_type(a) != GX_NONE; };
++  const bool hasTex = present(GX_VA_TEX0);
+   const bool hasMtx = active_attr_type(GX_VA_PNMTXIDX) == GX_DIRECT;
+-  const bool hasNrm = active_attr_type(GX_VA_NRM) == GX_DIRECT;
++  const bool hasNrm = present(GX_VA_NRM);
+   const auto nrmFmt = active_attr_fmt(sBeginVtxFmt, GX_VA_NRM);
+   if (hasNrm && nrmFmt.cnt != GX_NRM_XYZ) {
+     ++st[3];
+@@ -738,14 +762,14 @@
+   }
+   const auto posFmt = active_attr_fmt(sBeginVtxFmt, GX_VA_POS);
+   const auto texFmt = active_attr_fmt(sBeginVtxFmt, GX_VA_TEX0);
+-  const bool hasColor = active_attr_type(GX_VA_CLR0) == GX_DIRECT;
++  const bool hasColor = active_attr_type(GX_VA_CLR0) != GX_NONE;
+   const auto colFmt = active_attr_fmt(sBeginVtxFmt, GX_VA_CLR0);
+   const u32 posN = posFmt.cnt == GX_POS_XYZ ? 3 : 2;
+   const u32 texN = texFmt.cnt == GX_TEX_ST ? 2 : 1;
+   const u8* base = aurora::gx::fifo::get_buffer_data();
+   const u32 start = sBeginFifoSize;
+   const u32 bytes = aurora::gx::fifo::get_buffer_size() - start;
+-  if (n == 0 || n > 256 || bytes == 0 || start < 3) {
++  if (n == 0 || n > 1024 || bytes == 0 || start < 3) {
+     ++st[5];
+     return false;
+   }
+@@ -753,9 +777,38 @@
+     float x, y, z, s, t;
+     u32 c, m;
+   };
+-  V v[256];
++  static V v[1024];
+   const u8* p = base + start;
+   const u8* end = p + bytes;
++  // Reads one attribute's data: in the vertex (direct) or in the array at the vertex's index.
++  bool bad = false;
++  const auto source = [&](GXAttr attr, u32 elemBytes, const u8*& data, bool& le) {
++    const auto type = active_attr_type(attr);
++    if (type == GX_DIRECT) {
++      data = p;
++      le = false;
++      return;
++    }
++    u32 idx;
++    if (type == GX_INDEX8) {
++      if (p >= end) { bad = true; return; }
++      idx = *p++;
++    } else {
++      if (end - p < 2) { bad = true; return; }
++      idx = (u32(p[0]) << 8) | p[1];
++      p += 2;
++    }
++    const u32 a = attr - GX_VA_POS;
++    const u32 off = idx * g_vitaArrayStride[a];
++    if (g_vitaArraySize[a] && off + elemBytes > g_vitaArraySize[a]) { bad = true; return; }
++    data = static_cast<const u8*>(g_vitaArrayBase[a]) + off;
++    le = g_vitaArrayLe[a] != 0;
++  };
++  const auto compBytes = [](u32 type) { return type <= GX_S8 ? 1u : type <= GX_S16 ? 2u : 4u; };
++  const auto colorBytes = [](u32 type) {
++    static const u8 b[6] = {2, 3, 4, 2, 3, 4};
++    return u32(b[type < 6 ? type : 5]);
++  };
+   for (u32 i = 0; i < n; ++i) {
+     u32 sz = 0;
+     float c3[3] = {0.f, 0.f, 0.f};
+@@ -764,32 +817,61 @@
+       if (p >= end) { ++st[5]; return false; }
+       v[i].m = *p++;
+     }
+-    for (u32 k = 0; k < posN; ++k) {
+-      if (p >= end) { ++st[5]; return false; }
+-      c3[k] = vita_be_comp(p, posFmt.type, posFmt.frac, sz);
+-      p += sz;
++    {
++      const u8* d = nullptr;
++      bool le = false;
++      source(GX_VA_POS, posN * compBytes(posFmt.type), d, le);
++      if (bad || (d == p && end - p < int(posN * compBytes(posFmt.type)))) { ++st[5]; return false; }
++      const bool direct = d == p;
++      for (u32 k = 0; k < posN; ++k) {
++        c3[k] = le ? vita_le_comp(d, posFmt.type, posFmt.frac, sz) : vita_be_comp(d, posFmt.type, posFmt.frac, sz);
++        d += sz;
++      }
++      if (direct)
++        p = d;
+     }
+     v[i].x = c3[0];
+     v[i].y = c3[1];
+     v[i].z = c3[2];
+     if (hasNrm) {
+-      for (u32 k = 0; k < 3; ++k) {
+-        if (p >= end) { ++st[5]; return false; }
+-        vita_be_comp(p, nrmFmt.type, 0, sz);
+-        p += sz;
+-      }
++      const u8* d = nullptr;
++      bool le = false;
++      source(GX_VA_NRM, 3 * compBytes(nrmFmt.type), d, le);
++      if (bad || (d == p && end - p < int(3 * compBytes(nrmFmt.type)))) { ++st[5]; return false; }
++      if (d == p)
++        p += 3 * compBytes(nrmFmt.type);
+     }
+     v[i].c = 0xFFFFFFFFu;
+     if (hasColor) {
+-      if (p >= end) { ++st[5]; return false; }
+-      v[i].c = vita_be_color(p, colFmt.type, sz);
+-      p += sz;
++      const u8* d = nullptr;
++      bool le = false;
++      source(GX_VA_CLR0, colorBytes(colFmt.type), d, le);
++      if (bad || (d == p && end - p < int(colorBytes(colFmt.type)))) { ++st[5]; return false; }
++      u8 tmp[4];
++      const u32 cb = colorBytes(colFmt.type);
++      if (le && cb == 2) { // a 16-bit colour stored little-endian: swap for the reader
++        tmp[0] = d[1];
++        tmp[1] = d[0];
++        v[i].c = vita_be_color(tmp, colFmt.type, sz);
++      } else {
++        v[i].c = vita_be_color(d, colFmt.type, sz);
++      }
++      if (d == p)
++        p += cb;
+     }
+     float t2[2] = {0.f, 0.f};
+-    for (u32 k = 0; hasTex && k < texN; ++k) {
+-      if (p >= end) { ++st[5]; return false; }
+-      t2[k] = vita_be_comp(p, texFmt.type, texFmt.frac, sz);
+-      p += sz;
++    if (hasTex) {
++      const u8* d = nullptr;
++      bool le = false;
++      source(GX_VA_TEX0, texN * compBytes(texFmt.type), d, le);
++      if (bad || (d == p && end - p < int(texN * compBytes(texFmt.type)))) { ++st[5]; return false; }
++      const bool direct = d == p;
++      for (u32 k = 0; k < texN; ++k) {
++        t2[k] = le ? vita_le_comp(d, texFmt.type, texFmt.frac, sz) : vita_be_comp(d, texFmt.type, texFmt.frac, sz);
++        d += sz;
++      }
++      if (direct)
++        p = d;
+     }
+     v[i].s = t2[0];
+     v[i].t = t2[1];
+@@ -799,7 +881,7 @@
+     return false;
+   }
+   // Quads with the GX triangles: the native quad is drawn as (0,1,2) and (0,2,3).
+-  u16 q[256][4];
++  static u16 q[1024][4];
+   u32 nq = 0;
+   const auto quad = [&](u32 a, u32 b, u32 c, u32 d) {
+     q[nq][0] = u16(a);
+@@ -839,7 +921,7 @@
+   const u32 headerStart = start - 3;
+   const u32 origLen = bytes + 3;
+   const u32 per = 20 + (hasColor ? 4 : 0) + (hasMtx ? 4 : 0);
+-  static u8 packet[15 + 256 * 4 * 28 + 3 + 256 * 64];
++  static u8 packet[15 + 1024 * 4 * 28 + 3 + 1024 * 64];
+   if (15 + nq * 4 * per + origLen > sizeof(packet)) {
+     ++st[5];
+     return false;
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -5634,7 +5634,10 @@
+     vw[k] = mixc(vw[k]);
+   }
+ }
+-// 03.43: a konstant colour or alpha (GXSetTevKColorSel / KAlphaSel of stage 0).
++// 03.43: a konstant colour or alpha (GXSetTevKColorSel / KAlphaSel of the stage evaluated).
++static u32 s_tevStage = 0; // 03.44
++extern "C" int aurora_vita_native_stages;
++int aurora_vita_native_stages = 1; // 03.44 vita_menu.cpp NATIVE TEV STAGES
+ static float konst_fraction(u32 sel) { return float(8u - (sel & 7u)) / 8.f; }
+ static bool konst_component(u32 sel, int component, float& out) {
+   if (sel <= 7u) { out = konst_fraction(sel); return true; }
+@@ -5651,7 +5654,7 @@
+ }
+ static bool particle_const_color(GXTevColorArg arg, float out[3]) {
+   if (arg == GX_CC_KONST) {
+-    const u32 sel = u32(g_gxState.tevStages[0].kcSel);
++    const u32 sel = u32(g_gxState.tevStages[s_tevStage].kcSel);
+     for (int k = 0; k < 3; ++k)
+       if (!konst_component(sel, k, out[k]))
+         return false;
+@@ -5694,7 +5697,7 @@
+     out = s_tevRasc[3];
+     return true;
+   case GX_CA_KONST: {
+-    const u32 sel = u32(g_gxState.tevStages[0].kaSel);
++    const u32 sel = u32(g_gxState.tevStages[s_tevStage].kaSel);
+     return (sel <= 7u || (sel >= 0x10u && sel <= 0x1Fu)) && konst_component(sel, -1, out);
+   }
+   case GX_CA_APREV: out = g_gxState.colorRegs[0][3]; return true;
+@@ -5712,7 +5715,8 @@
+ static bool particle_tev(u32& black, u32& white, bool& texAlpha, u32& why, u32& test) {
+   const auto& st = g_gxState.tevStages[0];
+   // 03.41: reasons 11-14 split reason 1 (stages, indirect, texture coordinates) for the log.
+-  if (g_gxState.numTevStages != 1) { why = 11; return false; }
++  // 03.44: up to 4 stages, the later ones affine in the previous one (see below).
++  if (g_gxState.numTevStages < 1 || g_gxState.numTevStages > 4 || (g_gxState.numTevStages > 1 && !aurora_vita_native_stages)) { why = 11; return false; }
+   if (g_gxState.numIndStages != 0) { why = 12; return false; }
+   // 03.41 NO TEXTURE: a stage without texture (fillBox, map triangles, stars) is a constant;
+   // the program still samples texture 0, so some texture must be loaded there (its value is
+@@ -5795,6 +5799,77 @@
+     texAlpha = tex >= 0;
+     if (!particle_unit(alo) || !particle_unit(ahi)) { why = 9; return false; }
+   }
++  // 03.44 NATIVE TEV STAGES: each later stage d + a*(1-c) + b*c with at most one argument from
++  // the previous stage (CPREV / APREV) and the rest constants is affine in it, so the result
++  // stays lerp(lo, hi, texture): lo and hi go through the stage. No new texture; every stage
++  // writes PREV; the colour may follow the previous alpha only when that alpha is constant.
++  if (st.colorOp.outReg != GX_TEVPREV || st.alphaOp.outReg != GX_TEVPREV) { why = 11; return false; }
++  for (u32 si = 1; si < g_gxState.numTevStages; ++si) {
++    const auto& sx = g_gxState.tevStages[si];
++    if (!plainOp(sx.colorOp) || !plainOp(sx.alphaOp) || sx.colorOp.outReg != GX_TEVPREV ||
++        sx.alphaOp.outReg != GX_TEVPREV || sx.indTexMtxId != GX_ITM_OFF) { why = 11; return false; }
++    s_tevStage = si;
++    // Alpha first (the colour may read the previous alpha, the alpha never the colour).
++    const GXTevAlphaArg aargs[4] = {sx.alphaPass.a, sx.alphaPass.b, sx.alphaPass.c, sx.alphaPass.d};
++    float av[2][4];
++    int aprev = 0;
++    for (int n = 0; n < 4; ++n) {
++      if (aargs[n] == GX_CA_APREV) {
++        ++aprev;
++        av[0][n] = alo;
++        av[1][n] = ahi;
++      } else if (aargs[n] == GX_CA_TEXA || !particle_const_alpha(aargs[n], av[0][n])) {
++        s_tevStage = 0;
++        why = 11;
++        return false;
++      } else {
++        av[1][n] = av[0][n];
++      }
++    }
++    if (aprev > 1) { s_tevStage = 0; why = 11; return false; }
++    const GXTevColorArg cargs[4] = {sx.colorPass.a, sx.colorPass.b, sx.colorPass.c, sx.colorPass.d};
++    float cv[2][4][3];
++    int cprev = 0;
++    for (int n = 0; n < 4; ++n) {
++      if (cargs[n] == GX_CC_CPREV) {
++        ++cprev;
++        for (int k = 0; k < 3; ++k) {
++          cv[0][n][k] = lo[k];
++          cv[1][n][k] = hi[k];
++        }
++      } else if (cargs[n] == GX_CC_APREV) {
++        ++cprev;
++        if (texAlpha && alo != ahi) { s_tevStage = 0; why = 11; return false; }
++        for (int k = 0; k < 3; ++k) {
++          cv[0][n][k] = alo;
++          cv[1][n][k] = ahi;
++        }
++      } else if (cargs[n] == GX_CC_TEXC || cargs[n] == GX_CC_TEXA || !particle_const_color(cargs[n], cv[0][n])) {
++        s_tevStage = 0;
++        why = 11;
++        return false;
++      } else {
++        for (int k = 0; k < 3; ++k)
++          cv[1][n][k] = cv[0][n][k];
++      }
++    }
++    if (cprev > 1) { s_tevStage = 0; why = 11; return false; }
++    for (int h = 0; h < 2; ++h) {
++      float* outc = h ? hi : lo;
++      for (int k = 0; k < 3; ++k) {
++        outc[k] = cv[h][3][k] + cv[h][0][k] * (1.f - cv[h][2][k]) + cv[h][1][k] * cv[h][2][k];
++        if (!particle_unit(outc[k])) { s_tevStage = 0; why = 9; return false; }
++      }
++    }
++    const float nalo = av[0][3] + av[0][0] * (1.f - av[0][2]) + av[0][1] * av[0][2];
++    const float nahi = av[1][3] + av[1][0] * (1.f - av[1][2]) + av[1][1] * av[1][2];
++    if (!particle_unit(nalo) || !particle_unit(nahi)) { s_tevStage = 0; why = 9; return false; }
++    alo = nalo;
++    ahi = nahi;
++    if (alo == ahi)
++      texAlpha = false;
++    s_tevStage = 0;
++  }
+   black = (particle_byte(lo[0]) << 24) | (particle_byte(lo[1]) << 16) | (particle_byte(lo[2]) << 8) | particle_byte(alo);
+   white = (particle_byte(hi[0]) << 24) | (particle_byte(hi[1]) << 16) | (particle_byte(hi[2]) << 8) | particle_byte(ahi);
+   return true;
+@@ -5953,14 +6028,19 @@
+   for (int r = 16; r < 20; ++r)
+     out25[21 + r - 16] = s_immWhy[r].exchange(0, std::memory_order_relaxed);
+ }
++// 03.44: the most uses of the rasterised colour in one pass of any stage (colour and alpha
++// are separate: RASC in the colour and RASA in the alpha is 1, linear per vertex).
+ static int tev_ras_uses() {
+-  const auto& st = g_gxState.tevStages[0];
+-  int n = 0;
+-  for (const auto a : {st.colorPass.a, st.colorPass.b, st.colorPass.c, st.colorPass.d})
+-    n += a == GX_CC_RASC || a == GX_CC_RASA;
+-  for (const auto a : {st.alphaPass.a, st.alphaPass.b, st.alphaPass.c, st.alphaPass.d})
+-    n += a == GX_CA_RASA;
+-  return n;
++  // Summed over the stages: two uses anywhere in the colour (or the alpha) make it quadratic.
++  int c = 0, a = 0;
++  for (u32 si = 0; si < g_gxState.numTevStages && si < 4; ++si) {
++    const auto& st = g_gxState.tevStages[si];
++    for (const auto x : {st.colorPass.a, st.colorPass.b, st.colorPass.c, st.colorPass.d})
++      c += x == GX_CC_RASC || x == GX_CC_RASA;
++    for (const auto x : {st.alphaPass.a, st.alphaPass.b, st.alphaPass.c, st.alphaPass.d})
++      a += x == GX_CA_RASA;
++  }
++  return std::max(c, a);
+ }
+ static bool vita_noop_test(u32 test) {
+   if (!test || !aurora_vita_noop_alpha_test || g_gxState.depthUpdate || g_gxState.blendMode != GX_BM_BLEND ||
+@@ -6038,10 +6118,10 @@
+   const Mat3x4<float>* tm = nullptr;
+   if (!noTex && tg.mtx != GX_IDENTITY && tg.mtx >= GX_TEXMTX0 && (tg.mtx - GX_TEXMTX0) / 3 < MaxTexMtx)
+     tm = &g_gxState.texMtxs[(tg.mtx - GX_TEXMTX0) / 3];
+-  static GXVitaNativeQuadData ins[256];
+-  static u32 allB[256 * 4], allW[256 * 4];
++  static GXVitaNativeQuadData ins[1024];
++  static u32 allB[1024 * 4], allW[1024 * 4];
+   const bool perVertex = (ras && rasVertex) || fog;
+-  const u32 count = nq < 256 ? nq : 256;
++  const u32 count = nq < 1024 ? nq : 1024; // 03.44: up to 1024 vertices per draw
+   for (u32 i = 0; i < count; ++i) {
+     GXVitaNativeQuadData& in = ins[i];
+     in = GXVitaNativeQuadData{};

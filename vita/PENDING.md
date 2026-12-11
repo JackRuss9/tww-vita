@@ -717,9 +717,15 @@ ordenar, no para ms exactos):
   `vita-auto-immediate-gx-why` (4fog debe ir a ~0) y `vita-auto-immediate-gx-callers` (qué sitios
   quedan por GX y por qué) para cerrar el punto 1 y el resto del 4.
 
-## 03.43 (por probar)
+## 03.43 (probada: destellos del mar nativos; ver README 03.44)
 
 - Jugar normal: mar (destellos `drawWave`), Isla Initia, una mazmorra, menús y mapa. Mirar
   `vita-auto-immediate-gx-callers`, `-gx-why` y `vita-gx-begin` (atributo que rechaza el formato).
 - Siguiente: 03.44 cerrar puntos 1 y 3 (canal/etapas/formato de esos llamadores) y el resto del 4
   (líneas, telas, bordes del mar); después punto 2.
+
+## 03.44 (por probar)
+
+- Jugar normal: mar (estela del barco = `dPa_trackEcallBack`, bordes del mar, ondas), cuerdas y
+  velas/banderas (líneas y telas), menús y ventanas, mapa. NATIVE TEV STAGES ON/OFF si algo cambia.
+- En el log: `vita-auto-immediate-gx-callers` debería quedar casi vacío salvo sombras y `dDlst_2Dm`.
