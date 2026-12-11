@@ -1,0 +1,181 @@
+diff --git a/include/dolphin/gx/GXAurora.h b/include/dolphin/gx/GXAurora.h
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -180,8 +180,9 @@
+   u8 color[2][4]; // GXColor r, g, b, a
+ } GXVitaQuadColors;
+ #define GX_LOAD_AURORA_NATIVE_PARTICLES 0x003C
+-// 03.38 AUTO NATIVE IMMEDIATE (GXVert.cpp GXEnd): [u16 quads][u8 flags: 1 colour][u32 original
+-// bytes] quads * 4 * (x, y, z, s, t[, rgba]) then the original GX draw.
++// 03.38 AUTO NATIVE IMMEDIATE (GXVert.cpp GXEnd): [u16 quads][u8 flags: 1 colour, 2 matrix
++// index][u32 original bytes][u32 caller (03.42)] quads * 4 * (x, y, z, s, t[, rgba][, matrix])
++// then the original GX draw.
+ #define GX_LOAD_AURORA_NATIVE_IMMEDIATE 0x003D
+ int GXVitaNativeParticles(const f32* q, const GXVitaQuadColors* colours, u32 n);
+ // 03.31 BULK VERTICES: whole GX draw commands (big-endian bytes) in one write. layout:
+diff --git a/lib/dolphin/gx/GXVert.cpp b/lib/dolphin/gx/GXVert.cpp
+--- a/lib/dolphin/gx/GXVert.cpp
++++ b/lib/dolphin/gx/GXVert.cpp
+@@ -828,8 +828,8 @@
+   const u32 headerStart = start - 3;
+   const u32 origLen = bytes + 3;
+   const u32 per = 20 + (hasColor ? 4 : 0) + (hasMtx ? 4 : 0);
+-  static u8 packet[11 + 256 * 4 * 28 + 3 + 256 * 64];
+-  if (11 + nq * 4 * per + origLen > sizeof(packet)) {
++  static u8 packet[15 + 256 * 4 * 28 + 3 + 256 * 64];
++  if (15 + nq * 4 * per + origLen > sizeof(packet)) {
+     ++st[5];
+     return false;
+   }
+@@ -853,6 +853,8 @@
+   packet[o++] = u8(nq);
+   packet[o++] = u8((hasColor ? 1 : 0) | (hasMtx ? 2 : 0));
+   put32(origLen);
++  // 03.42: the GXBegin caller (census), so the worker can say who still goes by GX.
++  put32(s_beginSlot < 128 ? u32(s_beginCaller[s_beginSlot]) : 0u);
+   for (u32 i = 0; i < nq; ++i)
+     for (u32 k = 0; k < 4; ++k) {
+       const V& x = v[q[i][k]];
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -43,6 +43,7 @@
+ // 19 frame render, 20 present (every frame, aurora.cpp).
+ namespace aurora::gx {
+ Fog vita_fog_uniform(); // 03.41 shader_info.cpp
++extern int g_vitaFog;   // shader.cpp FOG setting: 0 full, 1 no range adjustment, 2 off
+ }
+ 
+ namespace aurora::gx { int g_vitaWorkerProf = 0; unsigned long long g_vitaWorkerProfUs[32]; }
+@@ -668,6 +669,37 @@
+ // (textures, raster, matrices); TEV colour registers (BP 0xE0-0xE7) and native quads do not.
+ static u32 s_n2dStateGen = 1;
+ static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why); // 03.38, 03.41 flags
++// 03.42: AUTO NATIVE IMMEDIATE draws that went by GX, by GXBegin caller (worker thread only).
++static u32 s_immGxCaller[64], s_immGxCount[64], s_immGxWhy[64];
++static void vita_imm_note_gx(u32 caller, u32 why) {
++  u32 h = (caller >> 1) * 2654435761u >> 26;
++  for (u32 i = 0; i < 64; ++i, h = (h + 1) & 63) {
++    if (s_immGxCaller[h] == caller || s_immGxCount[h] == 0) {
++      s_immGxCaller[h] = caller;
++      ++s_immGxCount[h];
++      s_immGxWhy[h] = why;
++      return;
++    }
++  }
++}
++extern "C" u32 GXVitaAutoImmediateGxCallers(u32* callers, u32* counts, u32* whys, u32 max) {
++  u32 n = 0;
++  for (; n < max; ++n) {
++    u32 best = 64;
++    for (u32 i = 0; i < 64; ++i)
++      if (s_immGxCount[i] && (best == 64 || s_immGxCount[i] > s_immGxCount[best]))
++        best = i;
++    if (best == 64)
++      break;
++    callers[n] = s_immGxCaller[best];
++    counts[n] = s_immGxCount[best];
++    whys[n] = s_immGxWhy[best];
++    s_immGxCount[best] = 0;
++  }
++  for (u32 i = 0; i < 64; ++i)
++    s_immGxCount[i] = 0;
++  return n;
++}
+ static void vita_native_particle_block(const u8* p, const u8* end, u32 n, bool bigEndian); // 03.40
+ static bool vita_noop_test(u32 test);
+ static std::atomic<u32> s_immNative{0}, s_immGx{0}, s_immQuads{0}, s_immWhy[16];
+@@ -852,28 +884,30 @@
+         continue;
+       }
+       // 03.38 AUTO NATIVE IMMEDIATE: native quads, or the original GX draw.
+-      if (size - pos >= 9 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_NATIVE_IMMEDIATE) {
++      if (size - pos >= 13 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_NATIVE_IMMEDIATE) {
+         const u32 nq = read_u16(data + pos + 2, bigEndian);
+         const u32 flags = data[pos + 4];
+         const u32 origLen = read_u32(data + pos + 5, bigEndian);
++        const u32 caller = read_u32(data + pos + 9, bigEndian);
+         const u32 quadBytes = nq * 4 * (20u + ((flags & 1u) ? 4u : 0u) + ((flags & 2u) ? 4u : 0u));
+-        CHECK(size - pos >= 9 + quadBytes + origLen, "GX_LOAD_AURORA_NATIVE_IMMEDIATE read overrun");
++        CHECK(size - pos >= 13 + quadBytes + origLen, "GX_LOAD_AURORA_NATIVE_IMMEDIATE read overrun");
+         if (!gfx::staging_has_space({nq * 200u + origLen * 4u + 4096u, 0, nq * 16u + origLen * 2u + 1024u, 0}))
+           return commandStart;
+         u32 why = 0;
+-        if (vita_native_immediate(data + pos + 9, nq, flags, why)) {
++        if (vita_native_immediate(data + pos + 13, nq, flags, why)) {
+           s_immNative.fetch_add(1, std::memory_order_relaxed);
+           s_immQuads.fetch_add(nq, std::memory_order_relaxed);
+         } else {
+           s_immWhy[why < 16 ? why : 0].fetch_add(1, std::memory_order_relaxed);
+           s_immGx.fetch_add(1, std::memory_order_relaxed);
+-          const u8* orig = data + pos + 9 + quadBytes;
++          vita_imm_note_gx(caller, why);
++          const u8* orig = data + pos + 13 + quadBytes;
+           if (process(orig, origLen, true) < origLen) {
+             s_immGx.fetch_sub(1, std::memory_order_relaxed);
+             return commandStart; // nothing drawn yet (a full batch): the whole token again
+           }
+         }
+-        pos += 9 + quadBytes + origLen;
++        pos += 13 + quadBytes + origLen;
+         continue;
+       }
+       // 03.36 WEATHER BATCH: n quads, each with its TEV colour writes (see GXVitaNativeParticles).
+@@ -5519,6 +5553,9 @@
+ extern "C" int aurora_vita_native_fog, aurora_vita_native_notex;
+ int aurora_vita_native_fog = 1;   // vita_menu.cpp NATIVE FOG
+ int aurora_vita_native_notex = 1; // vita_menu.cpp NATIVE NO-TEXTURE
++extern "C" int aurora_vita_native_range_fog;
++int aurora_vita_native_range_fog = 1; // 03.42 vita_menu.cpp NATIVE RANGE FOG
++static std::atomic<u32> s_rangeFogQuads{0};
+ static std::atomic<u32> s_fogQuads{0}, s_noTexQuads{0};
+ // 03.41 NATIVE FOG: GX fog on each vertex (the fog factor from the vertex's clip z and w, as the
+ // GX shaders' fog varying: perspective a*2^24*w/(P*w + Q*z), orthographic R + S*z/w), folded into
+@@ -5533,6 +5570,20 @@
+     proj.m2.m[i] = flip ? -proj.m2.m[i] : (proj.m2.m[i] + proj.m3.m[i]);
+   const auto& m = g_gxState.pnMtx[g_gxState.currentPnMtx < MaxPnMtx ? g_gxState.currentPnMtx : 0].pos;
+   const u32 type = u32(fogState.type);
++  // 03.42 range adjustment (GX fog grows towards the screen sides): the shaders' formula with
++  // the vertex's window x (render target pixels) instead of the fragment's.
++  // As the GX shaders: FOG OFF draws no fog, and the range only with the full fog setting.
++  if (::aurora::gx::g_vitaFog == 2)
++    return;
++  const bool range = ::aurora::gx::g_vitaFog == 0 && (g_gxState.fogRange[0] & (1u << 10)) != 0;
++  float rangeK[12] = {};
++  if (range) {
++    for (int i = 0; i < 3; ++i)
++      for (int j = 0; j < 4; ++j)
++        rangeK[i * 4 + j] = f.rangeK[i].m[j];
++    s_rangeFogQuads.fetch_add(1, std::memory_order_relaxed);
++  }
++  const float rx = proj.m0.m[0], ry = proj.m0.m[1], rz = proj.m0.m[2], rw = proj.m0.m[3];
+   for (int k = 0; k < 4; ++k) {
+     float x = v[k].x, y = v[k].y, z = v[k].z;
+     if (applyPn) {
+@@ -5552,6 +5603,16 @@
+     } else {
+       ze = f.vitaDepth.m[2] + f.vitaDepth.m[3] * (cw != 0.f ? cz / cw : 0.f);
+     }
++    if (range && cw != 0.f) {
++      const float cx = rx * x + ry * y + rz * z + rw;
++      const float px = vp.left + (cx / cw * 0.5f + 0.5f) * vp.width;
++      const float off = 2.f * (px / f.rangeBase.m[1]) - 1.f - f.rangeBase.m[0];
++      const float fi = std::clamp(9.f - std::fabs(off) * 9.f, 0.f, 9.f);
++      const u32 lo = u32(fi), hi = std::min(lo + 1u, 9u);
++      const float k = rangeK[lo] + (rangeK[hi] - rangeK[lo]) * (fi - float(lo));
++      if (k != 0.f)
++        ze *= std::sqrt(off * off + k * k) / k;
++    }
+     float ff = std::clamp(ze - f.c, 0.f, 1.f), fz;
+     switch (type & 7u) {
+     case GX_FOG_PERSP_EXP & 7u: fz = 1.f - std::exp2(-8.f * ff); break;
+@@ -5645,7 +5706,8 @@
+   // 03.41 NATIVE FOG: the callers that can fold the fog into each vertex's colours allow it
+   // (no range adjustment).
+   if (g_gxState.fog.type != GX_FOG_NONE &&
+-      (!s_tevAllowFog || !aurora_vita_native_fog || (g_gxState.fogRange[0] & (1u << 10)) != 0)) { why = 4; return false; }
++      (!s_tevAllowFog || !aurora_vita_native_fog ||
++       (!aurora_vita_native_range_fog && (g_gxState.fogRange[0] & (1u << 10)) != 0))) { why = 4; return false; }
+   // 03.30: the whole GX alpha compare goes to the program (two comparisons and their operation);
+   // depth written before the texture with a test would differ, so that stays on GX.
+   test = 0;

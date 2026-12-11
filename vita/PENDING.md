@@ -702,7 +702,7 @@ ordenar, no para ms exactos):
   11-20 µs y `quads_per_block` subir; comparar fps y `worker`.
 - Después, con NATIVE BLOCKS ON: NATIVE WEATHER y AUTO NATIVE IMMEDIATE ON/OFF para ver si ya ganan.
 
-## 03.41 (por probar)
+## 03.41 (probada: partículas 100 % nativas; niebla nativa salvo con rango)
 
 - Mar (nubes, sol, destellos), Isla Initia (2D, partículas, humo), menús y mapa (fillBox,
   triángulos del mapa), zonas con niebla (Omori, Forest Haven, mar de noche):
@@ -710,3 +710,9 @@ ordenar, no para ms exactos):
   de la niebla en partículas lejanas y nubes).
 - Log: `vita-auto-immediate` (fog/notex por fotograma, worker_gx_per_frame debe bajar) y
   `vita-auto-immediate-gx-why` (qué queda: etapas, canal...), `vita-native-particles gx`.
+
+## 03.42 (por probar)
+
+- Jugar normal por mar (día y noche), Isla Initia, una mazmorra, menús y mapa. Mirar en el log
+  `vita-auto-immediate-gx-why` (4fog debe ir a ~0) y `vita-auto-immediate-gx-callers` (qué sitios
+  quedan por GX y por qué) para cerrar el punto 1 y el resto del 4.

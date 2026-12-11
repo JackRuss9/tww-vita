@@ -275,6 +275,7 @@ extern "C" uint32_t GXVitaBeginCensus(uintptr_t* callers, uint32_t* calls, uint3
 extern "C" int aurora_vita_auto_immediate; // 03.38
 extern "C" unsigned aurora_vita_auto_immediate_stats[8];
 extern "C" void GXVitaAutoImmediateStats(uint32_t* out21);
+extern "C" uint32_t GXVitaAutoImmediateGxCallers(uint32_t* callers, uint32_t* counts, uint32_t* whys, uint32_t max);
 extern "C" void GXVitaNativeQuadTiming(uint32_t* out6);
 extern "C" int aurora_vita_native_blocks; // 03.40
 extern "C" unsigned aurora_vita_native_block_stats[4];
@@ -698,6 +699,15 @@ extern "C" void pc_frame_end()
                                 probe_log(boot_log, "vita-auto-immediate enabled=%d converted_per_frame=%.1f quads_per_frame=%.1f rejected(prim/layout/list/size/published)=%u/%u/%u/%u/%u worker_native_per_frame=%.1f worker_gx_per_frame=%.1f worker_quads_per_frame=%.1f fog_quads_per_frame=%.1f notex_quads_per_frame=%.1f\n",
                                           aurora_vita_auto_immediate, ai[0] / fr, ai[1] / fr, ai[2], ai[3], ai[4], ai[5], ai[6],
                                           wi[0] / fr, wi[1] / fr, wi[2] / fr, wi[19] / fr, wi[20] / fr);
+                                {
+                                    uint32_t gc[8], gn[8], gw[8];
+                                    const uint32_t m = GXVitaAutoImmediateGxCallers(gc, gn, gw, 8);
+                                    char line[512];
+                                    int len = snprintf(line, sizeof line, "vita-auto-immediate-gx-callers(caller:draws/frame:why)");
+                                    for (uint32_t k = 0; k < m && len < (int)sizeof line - 40; ++k)
+                                        len += snprintf(line + len, sizeof line - len, " %#x:%.1f:%u", unsigned(gc[k]), gn[k] / fr, unsigned(gw[k]));
+                                    probe_log(boot_log, "%s\n", line);
+                                }
                                 probe_log(boot_log, "vita-auto-immediate-gx-why 2order=%u 3texgen=%u 4fog=%u 5alpha=%u 6op=%u 7colour=%u 8alpha_args=%u 9range=%u 10off=%u 11stages=%u 12indirect=%u 13texgens=%u 14channel=%u\n",
                                           wi[5], wi[6], wi[7], wi[8], wi[9], wi[10], wi[11], wi[12], wi[13], wi[14], wi[15], wi[16], wi[17]);
                                 for (int k = 0; k < 8; ++k)
