@@ -259,6 +259,7 @@ extern "C" unsigned long long tww_vita_vrkumo_area_milli[2];
 extern "C" int tww_vita_cloud_lowres;
 extern "C" unsigned tww_vita_cloud_lowres_frames, tww_vita_cloud_lowres_skipped;
 extern "C" int tww_vita_cloud_fit; // 03.67
+extern "C" unsigned long long tww_vita_sky_cpu_us[4]; // 03.68 d_kankyo_wether.cpp
 extern "C" unsigned tww_vita_cloud_fit_frames, tww_vita_cloud_fit_full, tww_vita_cloud_fit_empty;
 extern "C" unsigned long long tww_vita_cloud_fit_area_milli;
 extern "C" int tww_vita_magma_batch;
@@ -331,6 +332,8 @@ extern "C" int aurora_vita_native_particles;
 extern "C" unsigned tww_vita_j2d_native_text_quads, tww_vita_j2d_native_window_quads;
 extern "C" void GXVitaNative2DStats(unsigned* out5);
 extern "C" void aurora_vita_worker_phase_kinds(unsigned long long* out);
+extern "C" void aurora_vita_worker_phase_tokens(unsigned long long* us, unsigned long long* n, unsigned long long* slow); // 03.68
+extern "C" void aurora_vita_worker_prepared_top(unsigned long long* out); // 03.68
 extern "C" int aurora_vita_material_bp_filter;
 extern "C" void aurora_vita_material_bp_filter_stats(unsigned* out);
 extern "C" void aurora_vita_worker_phase_draw_parts(unsigned long long* out);
@@ -649,6 +652,37 @@ extern "C" void pc_frame_end()
                                                    static_cast<unsigned long>(c[j] * 8 / submitted / 100));
                         }
                         probe_log(boot_log, "%s\n", line);
+                        // 03.68 WORKER TOKENS: native tokens timed one by one (0.1 ms per frame and
+                        // count per frame), prepared shapes over 1 ms per frame, and the slowest
+                        // prepared shapes of the window (us:vertices:indices:mode:phase:fallback).
+                        static unsigned long long tokUs[24 * 4], tokN[24 * 4], tokSlow[24];
+                        aurora_vita_worker_phase_tokens(tokUs, tokN, tokSlow);
+                        k = std::snprintf(line, sizeof line, "vita-worker-tokens-0.1ms(particle/immediate/weather/prepared us;n;slow)");
+                        for (int i = 0; i < 24 && k < 820; ++i) {
+                            const unsigned long long *c = tokUs + i * 4, *m = tokN + i * 4;
+                            if ((c[0] + c[1] + c[2] + c[3]) / submitted < 30)
+                                continue;
+                            k += std::snprintf(line + k, sizeof line - k, " %s=%lu/%lu/%lu/%lu;%lu/%lu/%lu/%lu;%lu", names[i],
+                                               static_cast<unsigned long>(c[0] / submitted / 100), static_cast<unsigned long>(c[1] / submitted / 100),
+                                               static_cast<unsigned long>(c[2] / submitted / 100), static_cast<unsigned long>(c[3] / submitted / 100),
+                                               static_cast<unsigned long>(m[0] / submitted), static_cast<unsigned long>(m[1] / submitted),
+                                               static_cast<unsigned long>(m[2] / submitted), static_cast<unsigned long>(m[3] / submitted),
+                                               static_cast<unsigned long>(tokSlow[i] / submitted));
+                        }
+                        probe_log(boot_log, "%s\n", line);
+                        static unsigned long long top[8 * 6];
+                        aurora_vita_worker_prepared_top(top);
+                        k = std::snprintf(line, sizeof line, "vita-worker-prepared-top(us:verts:indices:mode:phase:fallback)");
+                        for (int i = 0; i < 8 && k < 820; ++i) {
+                            const unsigned long long *t = top + i * 6;
+                            if (!t[0])
+                                continue;
+                            k += std::snprintf(line + k, sizeof line - k, " %lu:%lu:%lu:%lu:%s:%lu", static_cast<unsigned long>(t[0]),
+                                               static_cast<unsigned long>(t[1]), static_cast<unsigned long>(t[2]),
+                                               static_cast<unsigned long>(t[3]), names[t[4] < 24 ? t[4] : 23],
+                                               static_cast<unsigned long>(t[5]));
+                        }
+                        probe_log(boot_log, "%s\n", line);
                     }
                     // 02.51: register commands per phase and frame (bp/bp_same/cp/cp_same/xf/aurora).
                     static unsigned long long cmds[24 * 6];
@@ -761,6 +795,14 @@ extern "C" void pc_frame_end()
                         tww_vita_cloud_fit_frames = tww_vita_cloud_fit_full = tww_vita_cloud_fit_empty = 0;
                         tww_vita_cloud_fit_area_milli = 0;
                     }
+                    // 03.68 SKY CPU: game-thread time of the sky packets, 0.01 ms per frame.
+                    probe_log(boot_log, "vita-sky-cpu-0.01ms sun=%lu lensflare=%lu stars=%lu clouds=%lu\n",
+                              static_cast<unsigned long>(tww_vita_sky_cpu_us[0] / (submitted ? submitted : 1) / 10),
+                              static_cast<unsigned long>(tww_vita_sky_cpu_us[1] / (submitted ? submitted : 1) / 10),
+                              static_cast<unsigned long>(tww_vita_sky_cpu_us[2] / (submitted ? submitted : 1) / 10),
+                              static_cast<unsigned long>(tww_vita_sky_cpu_us[3] / (submitted ? submitted : 1) / 10));
+                    for (int i = 0; i < 4; ++i)
+                        tww_vita_sky_cpu_us[i] = 0;
                     probe_log(boot_log, "vita-j2d-flat enabled=%d quads_per_frame=%.1f shared_tev=%d shared_per_frame=%.1f\n", tww_vita_j2d_flat,
                               double(tww_vita_j2d_flat_quads) / (submitted ? submitted : 1), tww_vita_j2d_shared_tev,
                               double(tww_vita_j2d_shared_quads) / (submitted ? submitted : 1));

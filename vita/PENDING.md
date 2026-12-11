@@ -867,7 +867,7 @@ ordenar, no para ms exactos):
 - Hecho: dibujo nativo (2D, modelos, partículas, mar/clima/cielo); banco de shaders en la VPK sin
   compilar en partida; log asíncrono; profundidad y destello del sol sin copias de más.
 - A medias: coste de GPU por píxel (sombras en curso; recortes, cielo, mar, partículas con shaders
-  fijos); punto 5 (filtro de Molgera, motion blur, DoF, copias); cuerdas sin probar.
+  fijos); punto 5 (filtro de Molgera, motion blur, DoF, copias); cuerdas comprobadas (casa de la abuela, 11 dic: bien).
 - Falta: worker en general, paso variable / sincronía de cinemáticas, fotos de la Cámara
   Luminográfica, memoria en sesiones largas, zonas lentas (Molgera, Ganondorf), partida completa.
 
@@ -1036,3 +1036,51 @@ ordenar, no para ms exactos):
 - En el mar la GPU apenas espera: recortar cielo/2D no subirá allí los fps. Hay que bajar CPU:
   partículas del pintor (10-12 ms), `xlu_bg` (4-5 ms), `opa_p` (5 ms), y el worker.
 - Siguiente: worker de Hyroom (fase `opa`, 97 ms), CPU del mar (partículas), DoF de Hyrule.
+
+## 03.67 probada (11 dic): sin ganancia
+
+- Sin GPU HW PROFILE la GPU apenas espera (<1 ms por fotograma) en la Isla del Bosque y el
+  Bosque Prohibido: CLOUD COMPOSITE FIT ON/OFF da 20,4/20,5 y 25,4/25,0 fps. Además casi siempre
+  cae en pantalla completa (alguna nube detrás de la cámara). Se deja en ON; no rompe nada.
+- Bosque Prohibido salas 0-1: no se ve el cielo. Isla del Bosque: sí, muy arriba.
+- Cuerdas comprobadas (casa de la abuela): bien. Punto cerrado.
+
+## LISTA ÚNICA DE PENDIENTES (11 dic) — la que manda
+
+Límite actual en todas partes: CPU (hilo del juego o worker GX). Para 30 fps, los dos < 33 ms.
+
+Worker GX:
+1. **Fase `opa` del worker** (en curso, 03.68 mide): Hyroom 97 ms con 277 dibujos nativos,
+   Bosque Prohibido sala 1 36 ms con 47. Los tokens nativos no se medían (salían del bucle con
+   `continue`).
+2. Bloques de material (uniforms, bind groups): a medias.
+3. Sustituir la emulación GX ("GX replacement" de MH3): a medias (escenarios, modelos, 2D y
+   partículas ya nativos, pero aún pasan por la FIFO).
+
+Hilo del juego:
+4. CPU del cielo (6-7 ms en la fase `sky` del pintor; 03.68 mide por paquete). Saltarlo en
+   salas cerradas.
+5. Partículas del mar (10-12 ms): productor nativo de JPA.
+6. Modelos (`opa`, `opa_bg`, `xlu_bg`, 3-7 ms cada una).
+7. Paso variable.
+
+GPU (solo donde limita):
+8. DoF de Hyrule a media resolución (y copia Z16).
+9. 2D del Templo del Viento.
+10. Sombras / `alpha_model` / `maskoff` (Caverna del Dragón).
+11. Shaders fijos (poco margen según el diccionario).
+
+Jugable de principio a fin:
+12. Objetos invisibles por shaders de vértice GX que no compilan (Templo del Viento).
+13. Fotos de la Cámara Luminográfica.
+14. Sincronía de cinemáticas.
+15. Memoria en sesiones largas.
+16. Partida completa.
+
+## 03.68 (por probar) — medir la fase `opa` del worker y la CPU del cielo
+
+- Con CPU PROFILE: `vita-worker-tokens-0.1ms` (tiempo y número por fase de partículas nativas,
+  quads inmediatos, lotes de clima y formas preparadas; y formas de más de 1 ms) y
+  `vita-worker-prepared-top` (las 8 formas preparadas más lentas: us, vértices, índices, modo,
+  fase, si cayeron a GX). El muestreo 1 de 8 por tipo de comando pasa a ser aleatorio.
+- `vita-sky-cpu-0.01ms sun lensflare stars clouds`: CPU del juego por paquete del cielo.

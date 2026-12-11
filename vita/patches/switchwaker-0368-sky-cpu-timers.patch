@@ -1,0 +1,59 @@
+diff --git a/game/src/d/d_kankyo_wether.cpp b/game/src/d/d_kankyo_wether.cpp
+--- a/game/src/d/d_kankyo_wether.cpp
++++ b/game/src/d/d_kankyo_wether.cpp
+@@ -25,6 +25,23 @@
+ #define PC_SKY_END()
+ #endif
+ 
++#ifdef __vita__
++#include <psp2/kernel/processmgr.h>
++// 03.68 SKY CPU: game-thread time of the sky packets (sun, lens flare, stars, clouds), in us,
++// for vita-sky-cpu (the painter's sky phase was 6-7 ms a frame in the 03.67 log).
++extern "C" unsigned long long tww_vita_sky_cpu_us[4];
++unsigned long long tww_vita_sky_cpu_us[4];
++struct VitaSkyTimer {
++    int slot;
++    unsigned long long t0;
++    explicit VitaSkyTimer(int s) : slot(s), t0(sceKernelGetProcessTimeWide()) {}
++    ~VitaSkyTimer() { tww_vita_sky_cpu_us[slot] += sceKernelGetProcessTimeWide() - t0; }
++};
++#define VITA_SKY_TIMER(slot) VitaSkyTimer vitaSkyTimer(slot)
++#else
++#define VITA_SKY_TIMER(slot)
++#endif
++
+ /* 80086F74-80086FC4       .text dKyw_setDrawPacketList__FP9J3DPacketi */
+ J3DPacket* dKyw_setDrawPacketList(J3DPacket* i_packet, int) {
+     if (i_packet == NULL) {
+@@ -71,6 +88,7 @@
+ 
+ /* 80087130-80087168       .text draw__18dKankyo_sun_PacketFv */
+ void dKankyo_sun_Packet::draw() {
++    VITA_SKY_TIMER(0);
+     PC_SKY_BEGIN();
+     dKyr_drawSun(j3dSys.getViewMtx(), mPos, mColor, mpTextureData);
+     PC_SKY_END();
+@@ -78,6 +96,7 @@
+ 
+ /* 80087168-800871A0       .text draw__22dKankyo_sunlenz_PacketFv */
+ void dKankyo_sunlenz_Packet::draw() {
++    VITA_SKY_TIMER(1);
+     PC_SKY_BEGIN();
+     dKyr_drawLenzflare(j3dSys.getViewMtx(), mPositions, mColorTmp, &mpTexSnow01);
+     PC_SKY_END();
+@@ -114,6 +133,7 @@
+ 
+ /* 800872D8-80087308       .text draw__19dKankyo_star_PacketFv */
+ void dKankyo_star_Packet::draw() {
++    VITA_SKY_TIMER(2);
+     PC_SKY_BEGIN();
+     dKyr_drawStar(j3dSys.getViewMtx(), &mpTexture);
+     PC_SKY_END();
+@@ -160,6 +180,7 @@
+ 
+ /* 8008749C-800874D0       .text draw__21dKankyo_vrkumo_PacketFv */
+ void dKankyo_vrkumo_Packet::draw() {
++    VITA_SKY_TIMER(3);
+     PC_SKY_BEGIN();
+     drawVrkumo(j3dSys.getViewMtx(), mColorTmp, &mpCloudTx1);
+     PC_SKY_END();

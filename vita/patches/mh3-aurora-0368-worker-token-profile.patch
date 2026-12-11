@@ -1,0 +1,125 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -63,6 +63,38 @@
+ }
+ static bool s_vprofUnmerged = false;
+ static unsigned s_vprofIndex = 0;
++// 03.68 WORKER TOKENS: the native tokens (particles, immediate quads, weather batches, prepared
++// shapes) leave the command loop with `continue`, so the sampled kinds above never timed them.
++// With CPU PROFILE on, every one is timed, by painter phase: [phase][particle, immediate,
++// weather, prepared] (us, count). The slowest prepared shapes of the window are kept too.
++static unsigned long long s_vprofTokUs[24][4], s_vprofTokN[24][4];
++struct VitaPreparedTop { unsigned long long us; u32 verts, indices, mode, phase, fallback; };
++static VitaPreparedTop s_vprofPreparedTop[8];
++static unsigned long long s_vprofPreparedSlow[24]; // prepared shapes over 1 ms, by phase
++static u32 s_vprofRandom = 0x9E3779B9u; // 03.68: the 1-in-8 sample is random (a fixed stride aliased)
++static inline void vita_vprof_token(int type, unsigned long long t0) {
++  if (!t0) return;
++  const unsigned p = s_vprofPhase < 24 ? s_vprofPhase : 23;
++  s_vprofTokUs[p][type] += sceKernelGetProcessTimeWide() - t0;
++  ++s_vprofTokN[p][type];
++}
++extern "C" void aurora_vita_worker_phase_tokens(unsigned long long* us, unsigned long long* n, unsigned long long* slow) {
++  std::memcpy(us, s_vprofTokUs, sizeof(s_vprofTokUs));
++  std::memcpy(n, s_vprofTokN, sizeof(s_vprofTokN));
++  std::memcpy(slow, s_vprofPreparedSlow, sizeof(s_vprofPreparedSlow));
++  std::memset(s_vprofTokUs, 0, sizeof(s_vprofTokUs));
++  std::memset(s_vprofTokN, 0, sizeof(s_vprofTokN));
++  std::memset(s_vprofPreparedSlow, 0, sizeof(s_vprofPreparedSlow));
++}
++// out: 8 x {us, verts, indices, mode, phase, fallback}
++extern "C" void aurora_vita_worker_prepared_top(unsigned long long* out) {
++  for (int i = 0; i < 8; ++i) {
++    const auto& t = s_vprofPreparedTop[i];
++    out[i * 6 + 0] = t.us; out[i * 6 + 1] = t.verts; out[i * 6 + 2] = t.indices;
++    out[i * 6 + 3] = t.mode; out[i * 6 + 4] = t.phase; out[i * 6 + 5] = t.fallback;
++  }
++  std::memset(s_vprofPreparedTop, 0, sizeof(s_vprofPreparedTop));
++}
+ #define VPROF_NOW() (s_vprofSampled ? sceKernelGetProcessTimeWide() : 0ull)
+ #define VPROF_ADD(slot, start) do { if (s_vprofSampled) { const unsigned long long vprofDt = sceKernelGetProcessTimeWide() - (start); \
+     ::aurora::gx::g_vitaWorkerProfUs[slot] += vprofDt; \
+@@ -774,7 +806,9 @@
+ #ifdef __vita__
+     unsigned long long vprofCmd = 0;
+     if (::aurora::gx::g_vitaWorkerProf && opcode != CP_CMD_NOP) {
+-      s_vprofSampled = (++s_vprofIndex & 7) == 0;
++      s_vprofRandom ^= s_vprofRandom << 13; s_vprofRandom ^= s_vprofRandom >> 17; s_vprofRandom ^= s_vprofRandom << 5;
++      s_vprofSampled = (s_vprofRandom & 7) == 0;
++      ++s_vprofIndex;
+       s_vprofUnmerged = false;
+       if (s_vprofSampled) vprofCmd = sceKernelGetProcessTimeWide();
+     }
+@@ -877,11 +911,13 @@
+ 
+     case GX_LOAD_AURORA: {
+ #ifdef TWW_GXM_RUNTIME_SHADERS
++      const unsigned long long tokT0 = ::aurora::gx::g_vitaWorkerProf ? sceKernelGetProcessTimeWide() : 0ull;
+       // 03.22 NATIVE PARTICLES: handled here so a full batch can retry the whole command.
+       if (size - pos >= 85 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_NATIVE_PARTICLE) {
+         if (vita_native_particle(data + pos + 2) == DrawStep::BatchFull)
+           return commandStart;
+         pos += 85;
++        vita_vprof_token(0, tokT0);
+         continue;
+       }
+       // 03.38 AUTO NATIVE IMMEDIATE: native quads, or the original GX draw.
+@@ -909,6 +945,7 @@
+           }
+         }
+         pos += 13 + quadBytes + origLen;
++        vita_vprof_token(1, tokT0);
+         continue;
+       }
+       // 03.36 WEATHER BATCH: n quads, each with its TEV colour writes (see GXVitaNativeParticles).
+@@ -921,6 +958,7 @@
+         vita_native_particle_block(data + pos + 8, data + pos + 8 + body, n, bigEndian);
+         s_particleBatches.fetch_add(1, std::memory_order_relaxed);
+         pos += 8 + body;
++        vita_vprof_token(2, tokT0);
+         continue;
+       }
+       if (size - pos >= 10 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_PREPARED_SHAPE) {
+@@ -929,6 +967,7 @@
+         if (handle_prepared_shape(reinterpret_cast<const void*>(address)) == DrawStep::BatchFull)
+           return commandStart;
+         pos += 10;
++        vita_vprof_token(3, tokT0);
+         continue;
+       }
+       if (size - pos >= 2 + 34 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_TEXOBJ) {
+@@ -4890,8 +4929,25 @@
+     stats[8 + i] = s_nativeRoomRejects[i].exchange(0, std::memory_order_relaxed);
+ }
+ 
++static DrawStep handle_prepared_shape_body(const void* original, std::shared_ptr<PreparedShape>& shape, bool& fellBack);
+ static DrawStep handle_prepared_shape(const void* original) {
++  const unsigned long long t0 = ::aurora::gx::g_vitaWorkerProf ? sceKernelGetProcessTimeWide() : 0ull;
+   std::shared_ptr<PreparedShape> shape;
++  bool fellBack = false;
++  const DrawStep step = handle_prepared_shape_body(original, shape, fellBack);
++  if (t0 && shape) {
++    const unsigned long long us = sceKernelGetProcessTimeWide() - t0;
++    const unsigned p = s_vprofPhase < 24 ? s_vprofPhase : 23;
++    if (us >= 1000) ++s_vprofPreparedSlow[p];
++    int lo = 0;
++    for (int i = 1; i < 8; ++i)
++      if (s_vprofPreparedTop[i].us < s_vprofPreparedTop[lo].us) lo = i;
++    if (us > s_vprofPreparedTop[lo].us)
++      s_vprofPreparedTop[lo] = {us, shape->vertexCount, shape->indexCount, shape->nativeMode, p, fellBack ? 1u : 0u};
++  }
++  return step;
++}
++static DrawStep handle_prepared_shape_body(const void* original, std::shared_ptr<PreparedShape>& shape, bool& fellBack) {
+   {
+     std::lock_guard lock(s_preparedShapeMutex);
+     const auto it = s_preparedShapes.find(original);
+@@ -4932,6 +4988,7 @@
+       return DrawStep::BatchFull;
+     shape->fallbackOffset = 0;
+     s_preparedFallbacks.fetch_add(1, std::memory_order_relaxed);
++    fellBack = true;
+     return DrawStep::Next;
+   }
+ 
