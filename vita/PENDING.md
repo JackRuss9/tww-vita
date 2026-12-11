@@ -1015,3 +1015,24 @@ ordenar, no para ms exactos):
   Log `kept_kb=` en `Compiler returned`.
 - Siguen sin dibujarse objetos cuyos shaders de vértice GX no compilan (`37c32d3e`, `55238c6d`,
   y los de la 03.64): pendiente hacer más pequeños esos shaders.
+
+## 03.67 (por probar) — nubes: composición ajustada
+
+- La composición de LOW-RES CLOUDS era el dibujo más caro de las capturas (4,5-5,8 ms por
+  fotograma en el mar, Isla del Bosque y Bosque Prohibido). CLOUD COMPOSITE FIT (ON) la limita
+  al rectángulo de las nubes y le quita la prueba de alfa. Log `vita-cloud-fit`.
+
+## Qué limita cada zona (log de la 03.65, informes de 10 s)
+
+| Zona | fps | Espera a la GPU / fotograma | Hilo de juego | Hilo GX (worker) | Límite |
+|---|---|---|---|---|---|
+| Mar | 17 | 1,6-2,9 ms | 47 ms | 50 ms | CPU (los dos hilos) |
+| Hyroom (sala del castillo) | 7-10 | ~0 | 73 ms | 132 ms (núcleo 1 al 99 %) | worker: fase `opa` 97 ms con 277 dibujos nativos |
+| Hyrule | 16 | 24 ms | 32 ms | 35 ms | GPU (DoF) |
+| Templo del Viento (kaze/kazeB) | 9-15 | 20-74 ms | 38-46 ms | 38-46 ms | GPU |
+| Isla del Bosque / Bosque Prohibido | 14-17 | 8-12 ms | 38-59 ms | 49-55 ms | mixto |
+| Caverna del Dragón sala 2 | 13 | 18-20 ms | 51 ms | 56 ms | GPU |
+
+- En el mar la GPU apenas espera: recortar cielo/2D no subirá allí los fps. Hay que bajar CPU:
+  partículas del pintor (10-12 ms), `xlu_bg` (4-5 ms), `opa_p` (5 ms), y el worker.
+- Siguiente: worker de Hyroom (fase `opa`, 97 ms), CPU del mar (partículas), DoF de Hyrule.

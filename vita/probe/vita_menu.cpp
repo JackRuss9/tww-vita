@@ -87,6 +87,7 @@ extern "C" int tww_vita_shadow_clear_rect; // 03.56 d_drawlist.cpp
 extern "C" int tww_vita_shadow_merge_front; // 03.58 d_drawlist.cpp
 extern "C" int tww_vita_sky_alpha_skip; // 03.02 d_kankyo_rain.cpp
 extern "C" int tww_vita_cloud_lowres; // 03.04 d_kankyo_rain.cpp LOW-RES CLOUDS
+extern "C" int tww_vita_cloud_fit; // 03.67 d_kankyo_rain.cpp CLOUD COMPOSITE FIT
 extern "C" int tww_vita_magma_batch; // 03.05 d_magma.cpp MAGMA BATCH
 extern "C" int tww_vita_star_batch; // 03.07 d_kankyo_rain.cpp STAR BATCH
 extern "C" int tww_vita_j2d_flat; // 03.11 J2DPicture.cpp 2D FLAT MATRIX
@@ -294,6 +295,7 @@ const Item kItems[] = {
     {"shader_seed", "BUNDLED SHADER BANK (NEXT START)", &g_shaderSeed, kOnOff, 2, ON_OFF, 1},
     {"carry_cleared_depth", "CARRY CLEARED DEPTH", &aurora_vita_carry_cleared_depth, kOnOff, 2, ON_OFF, 1},
     {"clear_depth_first", "CLEAR DEPTH FIRST", &aurora_vita_clear_depth_first, kOnOff, 2, ON_OFF, 1},
+    {"cloud_fit", "CLOUD COMPOSITE FIT", &tww_vita_cloud_fit, kOnOff, 2, ON_OFF, 1},
     {"cmpr_bc1", "CMPR AS DXT1 (NEXT START)", &g_cmprBc1, kOnOff, 2, ON_OFF, 1, -1, -1, 0, 0},
     {"core_layout", "CORE LAYOUT (NEXT START)", &tww_vita_core_layout, kOnOff, 2, CORES, 1},
     {"cpu_profile", "CPU PROFILE (LOG)", &tww_vita_cpu_profile, kOnOff, 2, ON_OFF, 0},

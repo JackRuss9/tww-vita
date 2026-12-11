@@ -258,6 +258,9 @@ extern "C" unsigned tww_vita_vrkumo_frames, tww_vita_vrkumo_sprites[2], tww_vita
 extern "C" unsigned long long tww_vita_vrkumo_area_milli[2];
 extern "C" int tww_vita_cloud_lowres;
 extern "C" unsigned tww_vita_cloud_lowres_frames, tww_vita_cloud_lowres_skipped;
+extern "C" int tww_vita_cloud_fit; // 03.67
+extern "C" unsigned tww_vita_cloud_fit_frames, tww_vita_cloud_fit_full, tww_vita_cloud_fit_empty;
+extern "C" unsigned long long tww_vita_cloud_fit_area_milli;
 extern "C" int tww_vita_magma_batch;
 extern "C" unsigned tww_vita_magma_frames, tww_vita_magma_batched, tww_vita_magma_single;
 extern "C" int tww_vita_star_batch;
@@ -748,6 +751,16 @@ extern "C" void pc_frame_end()
                     probe_log(boot_log, "vita-cloud-lowres enabled=%d lowres_frames=%u fullres_frames=%u\n", tww_vita_cloud_lowres,
                               tww_vita_cloud_lowres_frames, tww_vita_cloud_lowres_skipped);
                     tww_vita_cloud_lowres_frames = tww_vita_cloud_lowres_skipped = 0;
+                    // 03.67 CLOUD COMPOSITE FIT: composites, of them full-screen fallbacks and empty
+                    // (skipped), and the average share of the screen the composite quad covered.
+                    {
+                        const unsigned fitted = tww_vita_cloud_fit_frames - tww_vita_cloud_fit_empty;
+                        probe_log(boot_log, "vita-cloud-fit enabled=%d composites=%u full=%u empty=%u avg_rect_pct=%.1f\n",
+                                  tww_vita_cloud_fit, tww_vita_cloud_fit_frames, tww_vita_cloud_fit_full, tww_vita_cloud_fit_empty,
+                                  fitted ? double(tww_vita_cloud_fit_area_milli) / 10.0 / fitted : 0.0);
+                        tww_vita_cloud_fit_frames = tww_vita_cloud_fit_full = tww_vita_cloud_fit_empty = 0;
+                        tww_vita_cloud_fit_area_milli = 0;
+                    }
                     probe_log(boot_log, "vita-j2d-flat enabled=%d quads_per_frame=%.1f shared_tev=%d shared_per_frame=%.1f\n", tww_vita_j2d_flat,
                               double(tww_vita_j2d_flat_quads) / (submitted ? submitted : 1), tww_vita_j2d_shared_tev,
                               double(tww_vita_j2d_shared_quads) / (submitted ? submitted : 1));

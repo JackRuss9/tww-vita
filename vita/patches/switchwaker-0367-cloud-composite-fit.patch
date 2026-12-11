@@ -1,0 +1,143 @@
+diff --git a/game/src/d/d_kankyo_rain.cpp b/game/src/d/d_kankyo_rain.cpp
+--- a/game/src/d/d_kankyo_rain.cpp
++++ b/game/src/d/d_kankyo_rain.cpp
+@@ -5958,6 +5958,58 @@
+     u32 scissor[4];
+ };
+ 
++// 03.67 CLOUD COMPOSITE FIT: in the 03.65 GPU captures the composite quad of LOW-RES CLOUDS was
++// the single most expensive draw (4.5-5.8 ms a frame at sea, Outset and the Forbidden Woods): a
++// full-screen quad with an alpha test (discard) for pixels the clouds mostly leave empty. With
++// FIT on, the quad covers only the screen rectangle of the cloud sprites drawn this frame (from
++// the projection in use, plus a margin of two low-res texels), and without the alpha test: the
++// target is premultiplied and cleared to 0, so a texel of alpha 0 adds nothing under
++// ONE / INV_SRC_ALPHA. A sprite with a corner at or behind the eye falls back to the full quad.
++extern "C" int tww_vita_cloud_fit;
++int tww_vita_cloud_fit = 1; // vita_menu.cpp CLOUD COMPOSITE FIT
++extern "C" unsigned tww_vita_cloud_fit_frames, tww_vita_cloud_fit_full, tww_vita_cloud_fit_empty;
++extern "C" unsigned long long tww_vita_cloud_fit_area_milli;
++unsigned tww_vita_cloud_fit_frames, tww_vita_cloud_fit_full, tww_vita_cloud_fit_empty;
++unsigned long long tww_vita_cloud_fit_area_milli;
++static struct {
++    f32 proj[7];
++    f32 x0, y0, x1, y1; // 0..1, top left origin
++    bool any, full;
++} s_cloudFit;
++
++static void vita_cloud_fit_reset() {
++    GXGetProjectionv(s_cloudFit.proj);
++    s_cloudFit.x0 = s_cloudFit.y0 = 1.0f;
++    s_cloudFit.x1 = s_cloudFit.y1 = 0.0f;
++    s_cloudFit.any = false;
++    // Only a perspective projection is understood; anything else keeps the full quad.
++    s_cloudFit.full = s_cloudFit.proj[0] != (f32)GX_PERSPECTIVE;
++}
++
++static void vita_cloud_fit_add(Mtx drawMtx, const cXyz* pos) {
++    if (s_cloudFit.full)
++        return;
++    const f32* p = s_cloudFit.proj;
++    for (int i = 0; i < 4; i++) {
++        cXyz e;
++        MTXMultVec(drawMtx, &pos[i], &e);
++        const f32 w = -e.z;
++        if (!(w > 1.0f)) {
++            s_cloudFit.full = true;
++            return;
++        }
++        const f32 nx = (p[1] * e.x + p[2] * e.z) / w;
++        const f32 ny = (p[3] * e.y + p[4] * e.z) / w;
++        const f32 u = 0.5f * (nx + 1.0f);
++        const f32 v = 0.5f * (1.0f - ny);
++        if (u < s_cloudFit.x0) s_cloudFit.x0 = u;
++        if (u > s_cloudFit.x1) s_cloudFit.x1 = u;
++        if (v < s_cloudFit.y0) s_cloudFit.y0 = v;
++        if (v > s_cloudFit.y1) s_cloudFit.y1 = v;
++    }
++    s_cloudFit.any = true;
++}
++
+ static bool vita_cloud_lowres_begin(VitaCloudLowres& s, dKankyo_vrkumo_Packet* packet) {
+     if (!tww_vita_cloud_lowres)
+         return false;
+@@ -5989,6 +6041,7 @@
+     GXSetAlphaUpdate(GX_TRUE);
+     GXVitaSetCoverageAlpha(GX_TRUE);
+     tww_vita_cloud_lowres_frames++;
++    vita_cloud_fit_reset();
+     return true;
+ }
+ 
+@@ -6020,7 +6073,34 @@
+     GXSetTevAlphaIn(GX_TEVSTAGE0, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_TEXA);
+     GXSetTevAlphaOp(GX_TEVSTAGE0, GX_TEV_ADD, GX_TB_ZERO, GX_CS_SCALE_1, GX_TRUE, GX_TEVPREV);
+     GXSetBlendMode(GX_BM_BLEND, GX_BL_ONE, GX_BL_INVSRCALPHA, GX_LO_SET);
+-    GXSetAlphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
++    f32 x0 = 0.0f, y0 = 0.0f, x1 = 1.0f, y1 = 1.0f;
++    if (tww_vita_cloud_fit) {
++        tww_vita_cloud_fit_frames++;
++        if (!s_cloudFit.any && !s_cloudFit.full) {
++            // No sprite reached the target: it holds only the clear, nothing to blend.
++            tww_vita_cloud_fit_empty++;
++            GXSetCurrentMtx(GX_PNMTX0);
++            return;
++        }
++        if (s_cloudFit.full) {
++            tww_vita_cloud_fit_full++;
++        } else {
++            const f32 mx = 2.0f / (f32)s.w, my = 2.0f / (f32)s.h;
++            x0 = s_cloudFit.x0 - mx; x1 = s_cloudFit.x1 + mx;
++            y0 = s_cloudFit.y0 - my; y1 = s_cloudFit.y1 + my;
++            x0 = x0 < 0.0f ? 0.0f : x0; y0 = y0 < 0.0f ? 0.0f : y0;
++            x1 = x1 > 1.0f ? 1.0f : x1; y1 = y1 > 1.0f ? 1.0f : y1;
++            if (!(x1 > x0 && y1 > y0)) {
++                tww_vita_cloud_fit_empty++;
++                GXSetCurrentMtx(GX_PNMTX0);
++                return;
++            }
++        }
++        tww_vita_cloud_fit_area_milli += (unsigned long long)(1000.0f * (x1 - x0) * (y1 - y0));
++        GXSetAlphaCompare(GX_ALWAYS, 0, GX_AOP_OR, GX_ALWAYS, 0);
++    } else {
++        GXSetAlphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
++    }
+     GXSetZMode(GX_FALSE, GX_ALWAYS, GX_FALSE);
+     GXSetCullMode(GX_CULL_NONE);
+     Mtx44 ortho;
+@@ -6031,17 +6111,17 @@
+     GXClearVtxDesc();
+     GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
+     GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
+-    GXSetVtxAttrFmt(GX_VTXFMT1, GX_VA_POS, GX_POS_XYZ, GX_S8, 0);
+-    GXSetVtxAttrFmt(GX_VTXFMT1, GX_VA_TEX0, GX_TEX_ST, GX_S8, 0);
++    GXSetVtxAttrFmt(GX_VTXFMT1, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
++    GXSetVtxAttrFmt(GX_VTXFMT1, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
+     GXBegin(GX_QUADS, GX_VTXFMT1, 4);
+-    GXPosition3s8(0, 0, -5);
+-    GXTexCoord2s8(0, 0);
+-    GXPosition3s8(1, 0, -5);
+-    GXTexCoord2s8(1, 0);
+-    GXPosition3s8(1, 1, -5);
+-    GXTexCoord2s8(1, 1);
+-    GXPosition3s8(0, 1, -5);
+-    GXTexCoord2s8(0, 1);
++    GXPosition3f32(x0, y0, -5.0f);
++    GXTexCoord2f32(x0, y0);
++    GXPosition3f32(x1, y0, -5.0f);
++    GXTexCoord2f32(x1, y0);
++    GXPosition3f32(x1, y1, -5.0f);
++    GXTexCoord2f32(x1, y1);
++    GXPosition3f32(x0, y1, -5.0f);
++    GXTexCoord2f32(x0, y1);
+     GXEnd();
+     GXSetCurrentMtx(GX_PNMTX0);
+     GXSetProjectionv(projection);
+@@ -6392,6 +6472,8 @@
+                 pos[3] += camera->view.mLookat.mEye;
+ #ifdef __vita__
+                 vita_vrkumo_count(pass, pos);
++                if (cloudLowresActive && pass == 1)
++                    vita_cloud_fit_add(drawMtx, pos);
+ #endif
+ 
+                 GXBegin(GX_QUADS, GX_VTXFMT0, 4);
