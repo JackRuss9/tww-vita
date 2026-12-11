@@ -274,7 +274,8 @@ extern "C" unsigned aurora_vita_auto_list_stats[8];
 extern "C" uint32_t GXVitaBeginCensus(uintptr_t* callers, uint32_t* calls, uint32_t* verts, uint32_t max);
 extern "C" int aurora_vita_auto_immediate; // 03.38
 extern "C" unsigned aurora_vita_auto_immediate_stats[8];
-extern "C" void GXVitaAutoImmediateStats(uint32_t* out21);
+extern "C" void GXVitaAutoImmediateStats(uint32_t* out25);
+extern "C" uint32_t GXVitaBeginCensus2(uintptr_t* callers, uint32_t* calls, uint32_t* verts, uint32_t* layout, uint32_t max);
 extern "C" uint32_t GXVitaAutoImmediateGxCallers(uint32_t* callers, uint32_t* counts, uint32_t* whys, uint32_t max);
 extern "C" void GXVitaNativeQuadTiming(uint32_t* out6);
 extern "C" int aurora_vita_native_blocks; // 03.40
@@ -681,20 +682,20 @@ extern "C" void pc_frame_end()
                                           aurora_vita_auto_list_stats[5], aurora_vita_auto_list_stats[6]);
                                 aurora_vita_auto_list_stats[0] = 0;
                                 if (aurora_vita_begin_census) {
-                                    uintptr_t bc[10];
-                                    uint32_t bn[10], bv[10];
-                                    const uint32_t m = GXVitaBeginCensus(bc, bn, bv, 10);
-                                    char line[640];
-                                    int len = snprintf(line, sizeof line, "vita-gx-begin(caller:calls/frame:native_tokens/frame)");
-                                    for (uint32_t k = 0; k < m && len < (int)sizeof line - 40; ++k)
-                                        len += snprintf(line + len, sizeof line - len, " %#x:%.1f:%.1f", unsigned(bc[k]), bn[k] / fr, bv[k] / fr);
+                                    uintptr_t bc[12];
+                                    uint32_t bn[12], bv[12], bl[12];
+                                    const uint32_t m = GXVitaBeginCensus2(bc, bn, bv, bl, 12);
+                                    char line[768];
+                                    int len = snprintf(line, sizeof line, "vita-gx-begin(caller:calls/frame:native_tokens/frame:layout_attr*10+type)");
+                                    for (uint32_t k = 0; k < m && len < (int)sizeof line - 48; ++k)
+                                        len += snprintf(line + len, sizeof line - len, " %#x:%.1f:%.1f:%u", unsigned(bc[k]), bn[k] / fr, bv[k] / fr, unsigned(bl[k]));
                                     probe_log(boot_log, "%s\n", line);
                                 }
                             }
                             {
                                 // 03.38 AUTO NATIVE IMMEDIATE, native quad timing, prepared shapes.
                                 unsigned* ai = aurora_vita_auto_immediate_stats;
-                                uint32_t wi[21];
+                                uint32_t wi[25];
                                 GXVitaAutoImmediateStats(wi);
                                 probe_log(boot_log, "vita-auto-immediate enabled=%d converted_per_frame=%.1f quads_per_frame=%.1f rejected(prim/layout/list/size/published)=%u/%u/%u/%u/%u worker_native_per_frame=%.1f worker_gx_per_frame=%.1f worker_quads_per_frame=%.1f fog_quads_per_frame=%.1f notex_quads_per_frame=%.1f\n",
                                           aurora_vita_auto_immediate, ai[0] / fr, ai[1] / fr, ai[2], ai[3], ai[4], ai[5], ai[6],
@@ -708,8 +709,8 @@ extern "C" void pc_frame_end()
                                         len += snprintf(line + len, sizeof line - len, " %#x:%.1f:%u", unsigned(gc[k]), gn[k] / fr, unsigned(gw[k]));
                                     probe_log(boot_log, "%s\n", line);
                                 }
-                                probe_log(boot_log, "vita-auto-immediate-gx-why 2order=%u 3texgen=%u 4fog=%u 5alpha=%u 6op=%u 7colour=%u 8alpha_args=%u 9range=%u 10off=%u 11stages=%u 12indirect=%u 13texgens=%u 14channel=%u\n",
-                                          wi[5], wi[6], wi[7], wi[8], wi[9], wi[10], wi[11], wi[12], wi[13], wi[14], wi[15], wi[16], wi[17]);
+                                probe_log(boot_log, "vita-auto-immediate-gx-why 2order=%u 3texgen=%u 4fog=%u 5alpha=%u 6op=%u 7colour=%u 8alpha_args=%u 9range=%u 10off=%u 11stages=%u 12indirect=%u 13texgens=%u 14ras_twice=%u 15chan_id=%u 16lighting=%u 17mat_src=%u 18no_vtx_colour=%u\n",
+                                          wi[5], wi[6], wi[7], wi[8], wi[9], wi[10], wi[11], wi[12], wi[13], wi[14], wi[15], wi[16], wi[17], wi[18], wi[21], wi[22], wi[23]);
                                 for (int k = 0; k < 8; ++k)
                                     ai[k] = 0;
                                 uint32_t qt[6];

@@ -711,8 +711,15 @@ ordenar, no para ms exactos):
 - Log: `vita-auto-immediate` (fog/notex por fotograma, worker_gx_per_frame debe bajar) y
   `vita-auto-immediate-gx-why` (qué queda: etapas, canal...), `vita-native-particles gx`.
 
-## 03.42 (por probar)
+## 03.42 (probada: ver README 03.43, lista de lo que queda por GX por llamador)
 
 - Jugar normal por mar (día y noche), Isla Initia, una mazmorra, menús y mapa. Mirar en el log
   `vita-auto-immediate-gx-why` (4fog debe ir a ~0) y `vita-auto-immediate-gx-callers` (qué sitios
   quedan por GX y por qué) para cerrar el punto 1 y el resto del 4.
+
+## 03.43 (por probar)
+
+- Jugar normal: mar (destellos `drawWave`), Isla Initia, una mazmorra, menús y mapa. Mirar
+  `vita-auto-immediate-gx-callers`, `-gx-why` y `vita-gx-begin` (atributo que rechaza el formato).
+- Siguiente: 03.44 cerrar puntos 1 y 3 (canal/etapas/formato de esos llamadores) y el resto del 4
+  (líneas, telas, bordes del mar); después punto 2.
