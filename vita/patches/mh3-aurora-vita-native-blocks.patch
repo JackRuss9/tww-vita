@@ -1,0 +1,780 @@
+diff --git a/lib/dolphin/gx/GXDispList.cpp b/lib/dolphin/gx/GXDispList.cpp
+--- a/lib/dolphin/gx/GXDispList.cpp
++++ b/lib/dolphin/gx/GXDispList.cpp
+@@ -25,7 +25,7 @@
+ // and the room models, mode 0: current state and arrays) and then sent as a token. The list is
+ // hashed on each call; one that changes is dropped and stays a GX list.
+ extern "C" int aurora_vita_auto_lists;
+-int aurora_vita_auto_lists = 1;
++int aurora_vita_auto_lists = 0; // 03.40: off and out of the menu (no list was geometry only, 03.38)
+ // tokens, registered, rejected, changed, then rejected because: 4 direct/NBT attributes,
+ // 5 not geometry only, 6 table or budget full (03.37)
+ extern "C" unsigned aurora_vita_auto_list_stats[8];
+diff --git a/lib/dolphin/gx/GXVert.cpp b/lib/dolphin/gx/GXVert.cpp
+--- a/lib/dolphin/gx/GXVert.cpp
++++ b/lib/dolphin/gx/GXVert.cpp
+@@ -956,9 +956,105 @@
+ // position and a direct F32 st texture coordinate, so the bytes below are the ones
+ // GXBegin/GXPosition3f32/GXTexCoord2f32/GXEnd would write; the worker draws them natively or
+ // processes them as that GX draw.
+-int GXVitaNativeParticle(const f32* q) {
++// tww-vita 03.40 NATIVE BLOCKS: every native particle quad goes into a block token (0x003C:
++// [aurora][u16 sub][u16 n][u32 body], per quad [u8 bp words][words][83-byte quad]). While the
++// block is still unpublished and only TEV colour writes (BP 0xE0-0xE7, as JPA and the weather
++// write between quads) follow it in the FIFO, the next quad joins it: those writes move into the
++// quad's record and the header grows. The worker then resolves the state once per block.
++int aurora_vita_native_blocks = 1;
++unsigned aurora_vita_native_block_stats[4]; // blocks, quads, quads joined to an open block, moved BP
++static struct {
++  bool open;
++  u32 gen, start, end, n;
++} s_nb;
++static void vita_put32(u8* p, u32 v) {
++  p[0] = u8(v >> 24);
++  p[1] = u8(v >> 16);
++  p[2] = u8(v >> 8);
++  p[3] = u8(v);
++}
++static u32 vita_be32(const u8* p) { return (u32(p[0]) << 24) | (u32(p[1]) << 16) | (u32(p[2]) << 8) | p[3]; }
++static u32 vita_quad_record(u8* rec, const u32* words, u32 nwords, const f32* q) {
++  u32 o = 0;
++  rec[o++] = u8(nwords);
++  for (u32 w = 0; w < nwords; ++w, o += 4)
++    vita_put32(rec + o, words[w]);
++  rec[o++] = u8(GX_VTXFMT0 | GX_QUADS);
++  rec[o++] = 0;
++  rec[o++] = 4;
++  for (int i = 0; i < 20; ++i, o += 4) {
++    u32 bits;
++    std::memcpy(&bits, &q[i], 4);
++    vita_put32(rec + o, bits);
++  }
++  return o;
++}
++static void vita_block_quad(const u32* words, u32 nwords, const f32* q) {
++  namespace fifo = aurora::gx::fifo;
++  auto& st = aurora_vita_native_block_stats;
++  ++st[1];
++  u8 rec[1 + 8 * 4 + 83];
++  const u32 size = fifo::get_buffer_size();
++  if (aurora_vita_native_blocks && s_nb.open && s_nb.gen == fifo::vita_buffer_generation() && s_nb.end <= size &&
++      s_nb.n < 128 && fifo::vita_unpublished(s_nb.start)) {
++    const u8* d = fifo::get_buffer_data();
++    u32 moved[8];
++    u32 nm = 0, o = s_nb.end;
++    bool ok = true;
++    while (o < size) {
++      if (size - o >= 5 && d[o] == 0x61 && d[o + 1] >= 0xE0 && d[o + 1] <= 0xE7 && nm < 8) {
++        moved[nm++] = vita_be32(d + o + 1);
++        o += 5;
++      } else {
++        ok = false;
++        break;
++      }
++    }
++    if (ok && nm + nwords <= 8) {
++      u32 all[8];
++      for (u32 i = 0; i < nm; ++i)
++        all[i] = moved[i];
++      for (u32 i = 0; i < nwords; ++i)
++        all[nm + i] = words[i];
++      const u32 len = vita_quad_record(rec, all, nm + nwords, q);
++      // Never grow or compact the buffer here: the header is patched first.
++      if (s_nb.end + len <= fifo::vita_buffer_capacity() && fifo::vita_truncate_buffer(s_nb.end)) {
++        u8* m = fifo::vita_buffer_data_mut() + s_nb.start;
++        const u32 n = s_nb.n + 1;
++        const u32 body = s_nb.end + len - (s_nb.start + 9);
++        m[3] = u8(n >> 8);
++        m[4] = u8(n);
++        vita_put32(m + 5, body);
++        fifo::write_data(rec, len);
++        s_nb.n = n;
++        s_nb.end = fifo::get_buffer_size();
++        ++st[2];
++        st[3] += nm;
++        return;
++      }
++    }
++  }
++  // A new block.
++  u8 packet[9 + sizeof(rec)];
++  const u32 len = vita_quad_record(packet + 9, words, nwords, q);
++  packet[0] = GX_LOAD_AURORA;
++  packet[1] = u8(GX_LOAD_AURORA_NATIVE_PARTICLES >> 8);
++  packet[2] = u8(GX_LOAD_AURORA_NATIVE_PARTICLES);
++  packet[3] = 0;
++  packet[4] = 1;
++  vita_put32(packet + 5, len);
++  fifo::write_data(packet, 9 + len);
++  s_nb.open = true;
++  s_nb.gen = fifo::vita_buffer_generation();
++  s_nb.end = fifo::get_buffer_size();
++  s_nb.start = s_nb.end - (9 + len);
++  s_nb.n = 1;
++  ++st[0];
++}
++
++static bool vita_particle_format_ok() {
+   if (sInBegin || aurora::gx::fifo::in_display_list() || !aurora::gx::fifo::threaded())
+-    return 0;
++    return false;
+   if (__gx->dirtyState != 0)
+     __GXSetDirtyState();
+   if (*reinterpret_cast<u32*>(&__gx->vNum) != 0)
+@@ -966,94 +1062,43 @@
+   ensure_vtx_cache(GX_VTXFMT0);
+   const auto& pos = attr_cache(GX_VA_POS);
+   const auto& tex = attr_cache(GX_VA_TEX0);
+-  if (sVtxCache.first != GX_VA_POS || pos.type != GX_DIRECT || pos.fmt.type != GX_F32 || pos.expected != 3 ||
+-      pos.next != GX_VA_TEX0 || tex.type != GX_DIRECT || tex.fmt.type != GX_F32 || tex.expected != 2 ||
+-      tex.next != GX_VA_NULL)
++  return sVtxCache.first == GX_VA_POS && pos.type == GX_DIRECT && pos.fmt.type == GX_F32 && pos.expected == 3 &&
++         pos.next == GX_VA_TEX0 && tex.type == GX_DIRECT && tex.fmt.type == GX_F32 && tex.expected == 2 &&
++         tex.next == GX_VA_NULL;
++}
++
++int GXVitaNativeParticle(const f32* q) {
++  if (!vita_particle_format_ok())
+     return 0;
+-  u8 packet[3 + 3 + 80];
+-  packet[0] = GX_LOAD_AURORA;
+-  packet[1] = u8(GX_LOAD_AURORA_NATIVE_PARTICLE >> 8);
+-  packet[2] = u8(GX_LOAD_AURORA_NATIVE_PARTICLE);
+-  packet[3] = u8(GX_VTXFMT0 | GX_QUADS);
+-  packet[4] = 0;
+-  packet[5] = 4;
+-  for (int i = 0; i < 20; ++i) {
+-    u32 bits;
+-    std::memcpy(&bits, &q[i], 4);
+-    packet[6 + i * 4] = u8(bits >> 24);
+-    packet[7 + i * 4] = u8(bits >> 16);
+-    packet[8 + i * 4] = u8(bits >> 8);
+-    packet[9 + i * 4] = u8(bits);
+-  }
+-  aurora::gx::fifo::write_data(packet, sizeof(packet));
++  vita_block_quad(nullptr, 0, q);
+   aurora::gx::fifo::publish_batched();
+   return 1;
+ }
+ 
+-// tww-vita 03.36 WEATHER BATCH: header [aurora][u16 sub][u16 n][u32 body bytes], then per quad
+-// [u8 bp count][bp words][83-byte quad draw as GXVitaNativeParticle sends it].
++// tww-vita 03.36 WEATHER BATCH: the quads and their colour writes, as blocks (03.40).
+ static u32 vita_tev_color_bp(u32 id, const u8* c, bool bg) {
+   return bg ? ((0xE1u + id * 2u) << 24) | (u32(c[1]) << 12) | c[2] : ((0xE0u + id * 2u) << 24) | (u32(c[3]) << 12) | c[0];
+ }
+ int GXVitaNativeParticles(const f32* q, const GXVitaQuadColors* colours, u32 n) {
+   if (n == 0)
+     return 1;
+-  if (n > 64 || sInBegin || aurora::gx::fifo::in_display_list() || !aurora::gx::fifo::threaded())
+-    return 0;
+-  if (__gx->dirtyState != 0)
+-    __GXSetDirtyState();
+-  if (*reinterpret_cast<u32*>(&__gx->vNum) != 0)
+-    __GXSendFlushPrim();
+-  ensure_vtx_cache(GX_VTXFMT0);
+-  const auto& pos = attr_cache(GX_VA_POS);
+-  const auto& tex = attr_cache(GX_VA_TEX0);
+-  if (sVtxCache.first != GX_VA_POS || pos.type != GX_DIRECT || pos.fmt.type != GX_F32 || pos.expected != 3 ||
+-      pos.next != GX_VA_TEX0 || tex.type != GX_DIRECT || tex.fmt.type != GX_F32 || tex.expected != 2 ||
+-      tex.next != GX_VA_NULL)
++  if (n > 64 || !vita_particle_format_ok())
+     return 0;
+-  static u8 packet[9 + 64 * (1 + 4 * 4 + 83)];
+-  u32 out = 9;
+-  const auto put32 = [&](u32 v) {
+-    packet[out] = u8(v >> 24);
+-    packet[out + 1] = u8(v >> 16);
+-    packet[out + 2] = u8(v >> 8);
+-    packet[out + 3] = u8(v);
+-    out += 4;
+-  };
+   for (u32 i = 0; i < n; ++i) {
+     const auto& c = colours[i];
+     const u32 count = c.count > 2 ? 2 : c.count;
+-    packet[out++] = u8(count * 2);
++    u32 words[4];
+     for (u32 k = 0; k < count; ++k) {
+-      const u32 ra = vita_tev_color_bp(c.id[k], c.color[k], false), bg = vita_tev_color_bp(c.id[k], c.color[k], true);
+-      put32(ra);
+-      put32(bg);
++      words[k * 2] = vita_tev_color_bp(c.id[k], c.color[k], false);
++      words[k * 2 + 1] = vita_tev_color_bp(c.id[k], c.color[k], true);
+       // The game thread's BP filter must know what the worker now holds.
+-      aurora::gx::fifo::shadow_bp(ra);
+-      aurora::gx::fifo::shadow_bp(bg);
+-    }
+-    packet[out++] = u8(GX_VTXFMT0 | GX_QUADS);
+-    packet[out++] = 0;
+-    packet[out++] = 4;
+-    for (int k = 0; k < 20; ++k) {
+-      u32 bits;
+-      std::memcpy(&bits, &q[i * 20 + k], 4);
+-      put32(bits);
++      aurora::gx::fifo::shadow_bp(words[k * 2]);
++      aurora::gx::fifo::shadow_bp(words[k * 2 + 1]);
+     }
++    vita_block_quad(words, count * 2, q + i * 20);
+   }
+-  const u32 body = out - 9;
+-  packet[0] = GX_LOAD_AURORA;
+-  packet[1] = u8(GX_LOAD_AURORA_NATIVE_PARTICLES >> 8);
+-  packet[2] = u8(GX_LOAD_AURORA_NATIVE_PARTICLES);
+-  packet[3] = u8(n >> 8);
+-  packet[4] = u8(n);
+-  packet[5] = u8(body >> 24);
+-  packet[6] = u8(body >> 16);
+-  packet[7] = u8(body >> 8);
+-  packet[8] = u8(body);
+-  aurora::gx::fifo::write_data(packet, out);
+-  aurora::gx::fifo::publish_batched();
+   __gx->bpSent = 1;
++  aurora::gx::fifo::publish_batched();
+   return 1;
+ }
+ 
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -664,6 +664,8 @@
+ // (textures, raster, matrices); TEV colour registers (BP 0xE0-0xE7) and native quads do not.
+ static u32 s_n2dStateGen = 1;
+ static bool vita_native_immediate(const u8* quads, u32 nq, bool hasColor, u32& why); // 03.38
++static void vita_native_particle_block(const u8* p, const u8* end, u32 n, bool bigEndian); // 03.40
++static bool vita_noop_test(u32 test);
+ static std::atomic<u32> s_immNative{0}, s_immGx{0}, s_immQuads{0}, s_immWhy[12];
+ // 03.36: a BP write that repeats the register's last value (a texture loaded again per quad) does
+ // not change the state either. Mask writes (0xFE) and the action registers always count.
+@@ -877,18 +879,7 @@
+         CHECK(size - pos >= 8 + body, "GX_LOAD_AURORA_NATIVE_PARTICLES read overrun");
+         if (!gfx::staging_has_space({n * (1024u + 8u) + 2048u, 0, n * (256u + 8u) + 512u, 0}))
+           return commandStart;
+-        const u8* p = data + pos + 8;
+-        const u8* end = p + body;
+-        u32 quads = 0;
+-        while (p < end && quads < n) {
+-          const u32 words = *p++;
+-          for (u32 w = 0; w < words; ++w, p += 4)
+-            handle_bp(read_u32(p, true), bigEndian);
+-          if (vita_native_particle(p) == DrawStep::BatchFull)
+-            s_particleBatchLost.fetch_add(1, std::memory_order_relaxed);
+-          p += 83;
+-          ++quads;
+-        }
++        vita_native_particle_block(data + pos + 8, data + pos + 8 + body, n, bigEndian);
+         s_particleBatches.fetch_add(1, std::memory_order_relaxed);
+         pos += 8 + body;
+         continue;
+@@ -5262,13 +5253,18 @@
+ int aurora_vita_native_particles = 1; // 03.22 vita_menu.cpp NATIVE PARTICLES
+ static void vita_native_quad_data(GXVitaNativeQuadData in, u32 test = 0);
+ static u32 s_n2dTimeUs[3], s_n2dTimeSamples; // 03.38 (worker thread only)
+-extern "C" void GXVitaNativeQuadTiming(u32* out4) {
+-  out4[0] = s_n2dTimeSamples;
++static u32 s_n2dBlocks, s_n2dBlockQuads;       // 03.40 NATIVE BLOCKS
++// 03.40: samples are quads in the timed blocks (the times are per block, divided per quad).
++extern "C" void GXVitaNativeQuadTiming(u32* out6) {
++  out6[0] = s_n2dTimeSamples;
+   for (int i = 0; i < 3; ++i) {
+-    out4[1 + i] = s_n2dTimeUs[i];
++    out6[1 + i] = s_n2dTimeUs[i];
+     s_n2dTimeUs[i] = 0;
+   }
+   s_n2dTimeSamples = 0;
++  out6[4] = s_n2dBlocks;
++  out6[5] = s_n2dBlockQuads;
++  s_n2dBlocks = s_n2dBlockQuads = 0;
+ }
+ // 03.38: per-vertex black and white (AUTO NATIVE IMMEDIATE with the rasterised colour), or null.
+ static const u32* s_n2dVertexBlack = nullptr;
+@@ -5289,11 +5285,14 @@
+   vita_native_quad_data(in);
+ }
+ 
+-static void vita_native_quad_data(GXVitaNativeQuadData in, u32 test) {
+-  // 03.38 timing (1 call in 8): setup (cache/textures/raster), vertices (staging + transform),
+-  // record (join or new draw command).
++// 03.40 NATIVE BLOCKS: n quads with the same state in one go: the state (textures, bind groups,
++// raster, projection) is looked at once, the vertices and indices of all quads are reserved and
++// written together, and one draw command is recorded (or the last one grows).
++static void vita_native_quads(GXVitaNativeQuadData* ins, u32 n, u32 test, const u32* vb, const u32* vw) {
++  if (n == 0)
++    return;
+   static u32 timingTick = 0;
+-  const bool timed = (++timingTick & 7u) == 0;
++  const bool timed = (++timingTick & 15u) == 0;
+   const unsigned long long t0 = timed ? sceKernelGetProcessTimeWide() : 0ull;
+ 
+   static const ShaderInfo infos[2] = {[] {
+@@ -5307,16 +5306,17 @@
+                                         i.sampledTextures.set(1);
+                                         return i;
+                                       }()};
+-  const bool two = (in.numTextures & 0xFFu) >= 2;
++  const bool two = (ins[0].numTextures & 0xFFu) >= 2;
+   // 03.19: text and window quads come in their pane's space: apply the current position matrix.
+-  if (in.numTextures & 0x100u) {
++  if (ins[0].numTextures & 0x100u) {
+     const auto& m = g_gxState.pnMtx[g_gxState.currentPnMtx < MaxPnMtx ? g_gxState.currentPnMtx : 0].pos;
+-    for (auto& v : in.v) {
+-      const float x = v.x, y = v.y, z = v.z;
+-      v.x = m.m0.m[0] * x + m.m0.m[1] * y + m.m0.m[2] * z + m.m0.m[3];
+-      v.y = m.m1.m[0] * x + m.m1.m[1] * y + m.m1.m[2] * z + m.m1.m[3];
+-      v.z = m.m2.m[0] * x + m.m2.m[1] * y + m.m2.m[2] * z + m.m2.m[3];
+-    }
++    for (u32 q = 0; q < n; ++q)
++      for (auto& v : ins[q].v) {
++        const float x = v.x, y = v.y, z = v.z;
++        v.x = m.m0.m[0] * x + m.m0.m[1] * y + m.m0.m[2] * z + m.m0.m[3];
++        v.y = m.m1.m[0] * x + m.m1.m[1] * y + m.m1.m[2] * z + m.m1.m[3];
++        v.z = m.m2.m[0] * x + m.m2.m[1] * y + m.m2.m[2] * z + m.m2.m[3];
++      }
+   }
+   const ShaderInfo& info = infos[two];
+   // 03.33 NATIVE QUAD CACHE: textures, bind groups, raster and projection are the same as the
+@@ -5335,21 +5335,16 @@
+   static N2dCache cache;
+   const uint64_t cacheEpoch = gfx::staging_epoch();
+   const u32 cacheFrame = gfx::current_frame();
+-  // 03.34: a hit also needs the same frame and its texture bind group still registered.
+-  bool hit = aurora_vita_n2d_cache && cache.gen == s_n2dStateGen && cache.epoch == cacheEpoch &&
+-             cache.frame == cacheFrame && cache.two == two;
+-  // 03.36: no bind-group lookup on a hit (03.34 added it while hunting the crash that 03.35
+-  // traced to unaligned vertices); the frame key keeps the groups of this frame.
++  const bool hit = aurora_vita_n2d_cache && cache.gen == s_n2dStateGen && cache.epoch == cacheEpoch &&
++                   cache.frame == cacheFrame && cache.two == two;
+   if (hit) {
+-    s_n2dCacheHits.fetch_add(1, std::memory_order_relaxed);
++    s_n2dCacheHits.fetch_add(n, std::memory_order_relaxed);
+     if (cache.noTex) {
+-      s_n2dNoTex.fetch_add(1, std::memory_order_relaxed);
++      s_n2dNoTex.fetch_add(n, std::memory_order_relaxed);
+       return;
+     }
+     if (!cache.ok)
+       return;
+-    if (g_gxState.alphaCompare)
+-      s_n2dAlphaTest.fetch_add(1, std::memory_order_relaxed);
+   } else {
+     cache = N2dCache{};
+     cache.gen = s_n2dStateGen;
+@@ -5359,11 +5354,9 @@
+     resolve_sampled_textures(info);
+     if (!g_gxState.textures[0] || (two && !g_gxState.textures[1])) {
+       cache.noTex = true;
+-      s_n2dNoTex.fetch_add(1, std::memory_order_relaxed);
++      s_n2dNoTex.fetch_add(n, std::memory_order_relaxed);
+       return;
+     }
+-    if (g_gxState.alphaCompare)
+-      s_n2dAlphaTest.fetch_add(1, std::memory_order_relaxed);
+     GXBindGroups groups = build_bind_groups(info);
+     if (!two) {
+       // The program always samples two units: a one-texture picture samples texture 0 twice.
+@@ -5398,36 +5391,57 @@
+     cache.ok = true;
+     s_n2dCacheMisses.fetch_add(1, std::memory_order_relaxed);
+   }
++  if (g_gxState.alphaCompare)
++    s_n2dAlphaTest.fetch_add(n, std::memory_order_relaxed);
+   const GXBindGroups& groups = cache.groups;
+   const u32 dstAlpha = cache.dstAlpha;
+   const int rasterIndex = cache.rasterIndex;
+   const Mat4x4<float>& proj = cache.proj;
+   const float cx = cache.cx, cy = cache.cy;
+ 
+-  constexpr size_t VertexBytes = 4 * sizeof(VitaN2dVertex);
+-  constexpr size_t IndexBytes = 6 * sizeof(u16);
++  const size_t vertexBytes = size_t(n) * 4 * sizeof(VitaN2dVertex);
++  const size_t indexBytes = size_t(n) * 6 * sizeof(u16);
+   const unsigned long long t1 = timed ? sceKernelGetProcessTimeWide() : 0ull;
+-  gfx::ensure_staging_space({VertexBytes + 4, 0, IndexBytes + 4, 0});
+-  auto [vbuf, vrange] = gfx::map_verts(VertexBytes);
+-  auto [ibuf, irange] = gfx::map_indices(IndexBytes);
++  gfx::ensure_staging_space({vertexBytes + 4, 0, indexBytes + 4, 0});
++  auto [vbuf, vrange] = gfx::map_verts(vertexBytes);
++  auto [ibuf, irange] = gfx::map_indices(indexBytes);
+   auto* out = reinterpret_cast<VitaN2dVertex*>(vbuf.data());
+   const auto dot = [](const Vec4<float>& r, const GXVitaNativeVtx& v) {
+     return r.m[0] * v.x + r.m[1] * v.y + r.m[2] * v.z + r.m[3];
+   };
+-  for (int k = 0; k < 4; ++k) {
+-    const auto& v = in.v[k];
+-    const float w = dot(proj.m3, v);
+-    out[k].position[0] = dot(proj.m0, v) + w * cx;
+-    out[k].position[1] = dot(proj.m1, v) + w * cy;
+-    out[k].position[2] = 2.f * dot(proj.m2, v) - w;
+-    out[k].position[3] = w;
+-    out[k].uv[0] = v.s;
+-    out[k].uv[1] = v.t;
+-    put_rgba(out[k].color, v.color);
+-    put_rgba(out[k].black, s_n2dVertexBlack ? s_n2dVertexBlack[k] : in.black);
+-    put_rgba(out[k].white, s_n2dVertexWhite ? s_n2dVertexWhite[k] : in.white);
+-    put_rgba(out[k].params, in.params);
+-    put_rgba(out[k].test, test);
++  u8 testBytes[4];
++  put_rgba(testBytes, test);
++  // Each quad is built in cached memory and copied in one go: the staging memory is
++  // write-combined, where byte stores are slow.
++  for (u32 q = 0; q < n; ++q, out += 4) {
++    const auto& in = ins[q];
++    VitaN2dVertex tmp[4];
++    u8 black[4], white[4], params[4];
++    put_rgba(black, in.black);
++    put_rgba(white, in.white);
++    put_rgba(params, in.params);
++    for (int k = 0; k < 4; ++k) {
++      const auto& v = in.v[k];
++      auto& o = tmp[k];
++      const float w = dot(proj.m3, v);
++      o.position[0] = dot(proj.m0, v) + w * cx;
++      o.position[1] = dot(proj.m1, v) + w * cy;
++      o.position[2] = 2.f * dot(proj.m2, v) - w;
++      o.position[3] = w;
++      o.uv[0] = v.s;
++      o.uv[1] = v.t;
++      put_rgba(o.color, v.color);
++      if (vb) {
++        put_rgba(o.black, vb[q * 4 + k]);
++        put_rgba(o.white, vw[q * 4 + k]);
++      } else {
++        std::memcpy(o.black, black, 4);
++        std::memcpy(o.white, white, 4);
++      }
++      std::memcpy(o.params, params, 4);
++      std::memcpy(o.test, testBytes, 4);
++    }
++    std::memcpy(out, tmp, sizeof(tmp));
+   }
+ 
+   const unsigned long long t2 = timed ? sceKernelGetProcessTimeWide() : 0ull;
+@@ -5439,21 +5453,24 @@
+                     static_cast<const u8*>(last->native2dVertices) + last->vtxCount * sizeof(VitaN2dVertex) ==
+                         vbuf.data() &&
+                     static_cast<const u8*>(last->native2dIndices) + last->indexCount * sizeof(u16) == ibuf.data() &&
+-                    last->vtxCount + 4 <= 65536u;
+-  const u16 base = join ? u16(last->vtxCount) : 0;
+-  const u16 idx[6]{u16(base), u16(base + 1), u16(base + 2), u16(base), u16(base + 2), u16(base + 3)};
+-  std::memcpy(ibuf.data(), idx, sizeof(idx));
++                    last->vtxCount + 4 * n <= 65536u;
++  const u32 base = join ? last->vtxCount : 0;
++  for (u32 q = 0; q < n; ++q) {
++    const u16 b = u16(base + q * 4);
++    const u16 idx[6]{b, u16(b + 1), u16(b + 2), b, u16(b + 2), u16(b + 3)};
++    std::memcpy(ibuf.data() + q * sizeof(idx), idx, sizeof(idx));
++  }
+ 
+   if (join) {
+-    last->vtxCount += 4;
+-    last->indexCount += 6;
+-    s_n2dJoined.fetch_add(1, std::memory_order_relaxed);
++    last->vtxCount += 4 * n;
++    last->indexCount += 6 * n;
++    s_n2dJoined.fetch_add(n, std::memory_order_relaxed);
+   } else {
+     DrawData draw{};
+     draw.vertRange = vrange;
+     draw.idxRange = irange;
+-    draw.vtxCount = 4;
+-    draw.indexCount = 6;
++    draw.vtxCount = 4 * n;
++    draw.indexCount = 6 * n;
+     draw.instanceCount = 1;
+     draw.bindGroups = groups;
+     draw.dstAlpha = dstAlpha;
+@@ -5463,18 +5480,26 @@
+     draw.native2dRaster = u8(rasterIndex);
+     gfx::push_draw_command(draw);
+     s_n2dDraws.fetch_add(1, std::memory_order_relaxed);
++    if (n > 1)
++      s_n2dJoined.fetch_add(n - 1, std::memory_order_relaxed);
+   }
+   // The next GX draw must not merge into this one, and resolves its own state.
+   VITA_STATE_DIRTY();
++  s_n2dBlockQuads += n;
++  ++s_n2dBlocks;
+   if (timed) {
+     const unsigned long long t3 = sceKernelGetProcessTimeWide();
+     s_n2dTimeUs[0] += u32(t1 - t0);
+     s_n2dTimeUs[1] += u32(t2 - t1);
+     s_n2dTimeUs[2] += u32(t3 - t2);
+-    ++s_n2dTimeSamples;
++    s_n2dTimeSamples += n; // per quad
+   }
+ }
+ 
++static void vita_native_quad_data(GXVitaNativeQuadData in, u32 test) {
++  vita_native_quads(&in, 1, test, s_n2dVertexBlack, s_n2dVertexWhite);
++}
++
+ // 03.22 NATIVE PARTICLES. JPA particle quads (JPADrawVisitor.cpp) come with their GX draw
+ // bytes. When the TEV is one stage of the form d + lerp(a, b, c), c the texture (or a constant)
+ // and a, b, d constants (TEV registers, 0, 1, 1/2), with no fog, alpha test, indirect stage or
+@@ -5611,56 +5636,60 @@
+ extern "C" int aurora_vita_noop_alpha_test;
+ int aurora_vita_noop_alpha_test = 1; // 03.32 vita_menu.cpp NO-OP ALPHA TEST
+ static std::atomic<u32> s_particleTestSkipped{0};
+-static DrawStep vita_native_particle(const u8* draw) {
+-  u32 black = 0, white = 0, why = 0, test = 0;
++// 03.40: the native form of one particle quad (83-byte GX draw: fmt|prim, count, 4 x xyz st),
++// or false with the reason when the TEV does not fit.
++static bool particle_quad_prepare(const u8* draw, GXVitaNativeQuadData& in, u32& test, u32& why) {
++  u32 black = 0, white = 0;
+   bool texAlpha = false;
++  test = 0;
++  if (!aurora_vita_native_particles || !particle_tev(black, white, texAlpha, why, test))
++    return false;
++  // 03.32 NO-OP ALPHA TEST: "alpha > 0" with SRC_ALPHA / INV_SRC_ALPHA blending and no depth
++  // write changes nothing (a zero-alpha fragment blends to the same colour and alpha), so the
++  // program draws without the discard. Rain, snow, dust and most particles use it.
++  if (vita_noop_test(test)) {
++    test = 0;
++    s_particleTestSkipped.fetch_add(1, std::memory_order_relaxed);
++  }
++  in = GXVitaNativeQuadData{};
++  const auto& tg = g_gxState.tcgs[0];
++  const Mat3x4<float>* tm = nullptr;
++  if (tg.mtx != GX_IDENTITY && tg.mtx >= GX_TEXMTX0 && (tg.mtx - GX_TEXMTX0) / 3 < MaxTexMtx)
++    tm = &g_gxState.texMtxs[(tg.mtx - GX_TEXMTX0) / 3];
++  for (int k = 0; k < 4; ++k) {
++    const u8* v = draw + 3 + k * 20;
++    in.v[k].x = read_f32(v, true);
++    in.v[k].y = read_f32(v + 4, true);
++    in.v[k].z = read_f32(v + 8, true);
++    float sc = read_f32(v + 12, true), tc = read_f32(v + 16, true);
++    if (tm) {
++      const float s2 = tm->m0.m[0] * sc + tm->m0.m[1] * tc + tm->m0.m[2] + tm->m0.m[3];
++      const float t2 = tm->m1.m[0] * sc + tm->m1.m[1] * tc + tm->m1.m[2] + tm->m1.m[3];
++      sc = s2;
++      tc = t2;
++    }
++    in.v[k].s = sc;
++    in.v[k].t = tc;
++    in.v[k].color = 0xFFFFFFFFu;
++  }
++  in.black = black;
++  in.white = white;
++  in.params = texAlpha ? 0xFF00u : 0u;
++  in.numTextures = 1u | 0x100u;
++  return true;
++}
++
++static DrawStep vita_native_particle(const u8* draw) {
+   // 03.34: a full staging batch is split by the FIFO admission (the command is retried), never
+   // from inside the decoder: ensure_staging_space here swapped the staging set mid-drain.
+   if (!gfx::staging_has_space({4 * sizeof(VitaN2dVertex) + 1024, 0, 6 * sizeof(u16) + 256, 0})) {
+     s_n2dBatchFull.fetch_add(1, std::memory_order_relaxed);
+     return DrawStep::BatchFull;
+   }
+-  if (aurora_vita_native_particles && particle_tev(black, white, texAlpha, why, test)) {
+-    // 03.32 NO-OP ALPHA TEST: "alpha > 0" with SRC_ALPHA / INV_SRC_ALPHA blending and no depth
+-    // write changes nothing (a zero-alpha fragment blends to the same colour and alpha), so the
+-    // program draws without the discard. Rain, snow, dust and most particles use it.
+-    if (test && aurora_vita_noop_alpha_test && !g_gxState.depthUpdate && g_gxState.blendMode == GX_BM_BLEND &&
+-        g_gxState.blendFacSrc == GX_BL_SRCALPHA && g_gxState.blendFacDst == GX_BL_INVSRCALPHA) {
+-      const auto& ac = g_gxState.alphaCompare;
+-      const bool gt0 = ac.comp0 == GX_GREATER && ac.ref0 == 0;
+-      const bool gt1 = ac.comp1 == GX_GREATER && ac.ref1 == 0;
+-      if ((ac.op == GX_AOP_OR && ((gt0 && (gt1 || ac.comp1 == GX_NEVER)) || (gt1 && ac.comp0 == GX_NEVER))) ||
+-          (ac.op == GX_AOP_AND && ((gt0 && (gt1 || ac.comp1 == GX_ALWAYS)) || (gt1 && ac.comp0 == GX_ALWAYS)))) {
+-        test = 0;
+-        s_particleTestSkipped.fetch_add(1, std::memory_order_relaxed);
+-      }
+-    }
+-    GXVitaNativeQuadData in{};
+-    const auto& tg = g_gxState.tcgs[0];
+-    const Mat3x4<float>* tm = nullptr;
+-    if (tg.mtx != GX_IDENTITY && tg.mtx >= GX_TEXMTX0 && (tg.mtx - GX_TEXMTX0) / 3 < MaxTexMtx)
+-      tm = &g_gxState.texMtxs[(tg.mtx - GX_TEXMTX0) / 3];
+-    for (int k = 0; k < 4; ++k) {
+-      const u8* v = draw + 3 + k * 20;
+-      in.v[k].x = read_f32(v, true);
+-      in.v[k].y = read_f32(v + 4, true);
+-      in.v[k].z = read_f32(v + 8, true);
+-      float sc = read_f32(v + 12, true), tc = read_f32(v + 16, true);
+-      if (tm) {
+-        const float s2 = tm->m0.m[0] * sc + tm->m0.m[1] * tc + tm->m0.m[2] + tm->m0.m[3];
+-        const float t2 = tm->m1.m[0] * sc + tm->m1.m[1] * tc + tm->m1.m[2] + tm->m1.m[3];
+-        sc = s2;
+-        tc = t2;
+-      }
+-      in.v[k].s = sc;
+-      in.v[k].t = tc;
+-      in.v[k].color = 0xFFFFFFFFu;
+-    }
+-    in.black = black;
+-    in.white = white;
+-    in.params = texAlpha ? 0xFF00u : 0u;
+-    in.numTextures = 1u | 0x100u;
+-    vita_native_quad_data(in, test);
++  GXVitaNativeQuadData in;
++  u32 test = 0, why = 0;
++  if (particle_quad_prepare(draw, in, test, why)) {
++    vita_native_quads(&in, 1, test, nullptr, nullptr);
+     s_particleNative.fetch_add(1, std::memory_order_relaxed);
+     return DrawStep::Next;
+   }
+@@ -5675,6 +5704,49 @@
+   return DrawStep::Next;
+ }
+ 
++// 03.40 NATIVE BLOCKS: a block of particle quads (0x003C), each with its TEV colour writes. The
++// quads that fit go out as runs of one native draw; a quad that does not fit is drawn by GX
++// between the runs, in order.
++static void vita_native_particle_block(const u8* p, const u8* end, u32 n, bool bigEndian) {
++  static GXVitaNativeQuadData run[128];
++  u32 runN = 0, runTest = 0;
++  const auto flush = [&] {
++    if (runN) {
++      vita_native_quads(run, runN, runTest, nullptr, nullptr);
++      s_particleNative.fetch_add(runN, std::memory_order_relaxed);
++      runN = 0;
++    }
++  };
++  for (u32 quads = 0; p < end && quads < n; ++quads) {
++    const u32 words = *p++;
++    if (words) {
++      // A colour change: the quads before it keep their colours (computed already).
++      for (u32 w = 0; w < words; ++w, p += 4)
++        handle_bp(read_u32(p, true), bigEndian);
++    }
++    u32 test = 0, why = 0;
++    GXVitaNativeQuadData in;
++    if (particle_quad_prepare(p, in, test, why)) {
++      if (runN && (test != runTest || runN == 128))
++        flush();
++      run[runN++] = in;
++      runTest = test;
++    } else {
++      flush();
++      if (why) {
++        s_particleWhy.store(why, std::memory_order_relaxed);
++        s_particleWhyCount[why < 10 ? why : 0].fetch_add(1, std::memory_order_relaxed);
++      }
++      if (process(p, 83, true) < 83)
++        s_particleBatchLost.fetch_add(1, std::memory_order_relaxed);
++      else
++        s_particleGx.fetch_add(1, std::memory_order_relaxed);
++    }
++    p += 83;
++  }
++  flush();
++}
++
+ // 03.38 AUTO NATIVE IMMEDIATE (see GXVert.cpp GXEnd).
+ extern "C" int aurora_vita_auto_immediate_worker;
+ int aurora_vita_auto_immediate_worker = 1;
+@@ -5766,9 +5838,13 @@
+   const Mat3x4<float>* tm = nullptr;
+   if (tg.mtx != GX_IDENTITY && tg.mtx >= GX_TEXMTX0 && (tg.mtx - GX_TEXMTX0) / 3 < MaxTexMtx)
+     tm = &g_gxState.texMtxs[(tg.mtx - GX_TEXMTX0) / 3];
+-  for (u32 i = 0; i < nq; ++i) {
+-    GXVitaNativeQuadData in{};
+-    u32 vb[4], vw[4];
++  static GXVitaNativeQuadData ins[256];
++  static u32 allB[256 * 4], allW[256 * 4];
++  for (u32 i = 0; i < nq && i < 256; ++i) {
++    GXVitaNativeQuadData& in = ins[i];
++    in = GXVitaNativeQuadData{};
++    u32* vb = allB + i * 4;
++    u32* vw = allW + i * 4;
+     for (int k = 0; k < 4; ++k) {
+       const u8* v = quads + (i * 4 + k) * per;
+       in.v[k].x = read_f32(v, true);
+@@ -5798,13 +5874,10 @@
+     in.white = white;
+     in.params = texAlpha ? 0xFF00u : 0u;
+     in.numTextures = 1u | 0x100u;
+-    if (ras && rasVertex) {
+-      s_n2dVertexBlack = vb;
+-      s_n2dVertexWhite = vw;
+-    }
+-    vita_native_quad_data(in, test);
+-    s_n2dVertexBlack = s_n2dVertexWhite = nullptr;
+   }
++  // 03.40 NATIVE BLOCKS: all the token's quads in one go.
++  const bool perVertex = ras && rasVertex;
++  vita_native_quads(ins, nq < 256 ? nq : 256, test, perVertex ? allB : nullptr, perVertex ? allW : nullptr);
+   return true;
+ }
+ 
+diff --git a/lib/gx/fifo.cpp b/lib/gx/fifo.cpp
+--- a/lib/gx/fifo.cpp
++++ b/lib/gx/fifo.cpp
+@@ -29,6 +29,9 @@
+ 
+ namespace aurora::gx::fifo {
+ static Module Log("aurora::gx::fifo");
++// tww-vita 03.40: bumped whenever buffer offsets move (compaction, drain, clear), so GXVert.cpp
++// knows whether a token it wrote is still where it left it.
++static uint32_t sVitaGen = 0;
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ static uint64_t sDrainCalls = 0;
+ #endif
+@@ -426,6 +429,7 @@
+   free(detail::sBufferData);
+   detail::sBufferData = static_cast<uint8_t*>(malloc(initialCapacity));
+   detail::sBufferSize = 0;
++  ++sVitaGen;
+   detail::sBufferCapacity = initialCapacity;
+   detail::sInDisplayList = false;
+   detail::sDlBuffer = nullptr;
+@@ -446,6 +450,7 @@
+   const uint32_t tail = detail::sBufferSize - done;
+   if (tail) std::memmove(detail::sBufferData, detail::sBufferData + done, tail);
+   detail::sBufferSize = tail;
++  ++sVitaGen;
+   sDeferred = 0;
+   sPublished.store(0, std::memory_order_release);
+   sProcessed.store(0, std::memory_order_release);
+@@ -560,6 +565,7 @@
+     ++sDrainCalls;
+     process_range(sProcessed.load(std::memory_order_acquire), detail::sBufferSize, nullptr);
+     detail::sBufferSize = 0;
++    ++sVitaGen;
+     sDeferred = 0;
+     sPublished.store(0);
+     sProcessed.store(0);
+@@ -592,10 +598,19 @@
+   }
+ 
+   detail::sBufferSize = 0;
++  ++sVitaGen;
+ }
+ 
+ const uint8_t* get_buffer_data() { return detail::sBufferData; }
+ uint32_t get_buffer_size() { return detail::sBufferSize; }
++uint32_t vita_buffer_generation() { return sVitaGen; }
++uint8_t* vita_buffer_data_mut() { return detail::sBufferData; }
++uint32_t vita_buffer_capacity() { return detail::sBufferCapacity; }
++bool vita_unpublished(uint32_t offset) {
++  if (detail::sInDisplayList)
++    return false;
++  return !sThreaded || offset >= sPublished.load(std::memory_order_acquire);
++}
+ bool vita_truncate_buffer(uint32_t size) {
+   if (detail::sInDisplayList || size > detail::sBufferSize)
+     return false;
+@@ -614,6 +629,7 @@
+   }
+   sDeferred = 0;
+   detail::sBufferSize = 0;
++  ++sVitaGen;
+ }
+ 
+ } // namespace aurora::gx::fifo
+diff --git a/lib/gx/fifo.hpp b/lib/gx/fifo.hpp
+--- a/lib/gx/fifo.hpp
++++ b/lib/gx/fifo.hpp
+@@ -181,6 +181,11 @@
+ uint32_t get_buffer_size();
+ // tww-vita 03.38: drop the unpublished bytes after size (GXEnd replaces a draw it just wrote).
+ bool vita_truncate_buffer(uint32_t size);
++// tww-vita 03.40 NATIVE BLOCKS: extending an unpublished token in place.
++uint32_t vita_buffer_generation();
++uint8_t* vita_buffer_data_mut();
++bool vita_unpublished(uint32_t offset);
++uint32_t vita_buffer_capacity();
+ void clear_buffer();
+ 
+ } // namespace aurora::gx::fifo

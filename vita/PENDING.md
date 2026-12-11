@@ -681,3 +681,23 @@ ordenar, no para ms exactos):
 - Siguiente (dibujo nativo): abaratar el cuadro nativo (bloques con estado resuelto una vez y
   vértices en lote), niebla y canal de color en el camino nativo, formatos con normales e índices
   de matriz; retirar AUTO NATIVE LISTS.
+
+## Hoja de ruta acordada (11 dic, tras la 03.39)
+
+1. 03.40: bloques nativos baratos (estado una vez por bloque, vértices de golpe) y medir µs por
+   cuadro; comparar fps con NATIVE WEATHER / AUTO NATIVE IMMEDIATE / partículas ON/OFF. Retirar
+   AUTO NATIVE LISTS.
+2. 03.41: que quepa casi todo en el camino nativo: niebla, color de vértice/iluminación simple,
+   dibujos sin textura y con dos texturas, normales e índices de matriz (telas, líneas). Cierra
+   de verdad los puntos 1 y 3 y casi todo el 4.
+3. 03.42-03.43: punto 2 (modelos): llevar al camino de Link las formas que aún van por GX.
+4. Después: coste de la GPU por píxel (shaders fijos cielo/mar/partículas, precisión, descartes)
+   junto con el punto 5 (sombras, filtros).
+5. Luego: worker en general, sincronía de cinemáticas, zonas lentas y memoria, partida completa.
+
+## 03.40 (por probar)
+
+- Tormenta en el mar, Isla Initia, Omori: NATIVE BLOCKS ON/OFF (con NATIVE PARTICLES, NATIVE
+  WEATHER y AUTO NATIVE IMMEDIATE ON). `vita-native-quad-timing total_us` debe bajar mucho de
+  11-20 µs y `quads_per_block` subir; comparar fps y `worker`.
+- Después, con NATIVE BLOCKS ON: NATIVE WEATHER y AUTO NATIVE IMMEDIATE ON/OFF para ver si ya ganan.

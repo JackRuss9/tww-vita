@@ -275,7 +275,9 @@ extern "C" uint32_t GXVitaBeginCensus(uintptr_t* callers, uint32_t* calls, uint3
 extern "C" int aurora_vita_auto_immediate; // 03.38
 extern "C" unsigned aurora_vita_auto_immediate_stats[8];
 extern "C" void GXVitaAutoImmediateStats(uint32_t* out14);
-extern "C" void GXVitaNativeQuadTiming(uint32_t* out4);
+extern "C" void GXVitaNativeQuadTiming(uint32_t* out6);
+extern "C" int aurora_vita_native_blocks; // 03.40
+extern "C" unsigned aurora_vita_native_block_stats[4];
 extern "C" void GXVitaPreparedRegStats(uint32_t* out6);
 extern "C" void GXVitaNativeQuadCacheStats(uint32_t* out4);
 extern "C" unsigned tww_vita_particle_quads;
@@ -698,11 +700,17 @@ extern "C" void pc_frame_end()
                                           wi[0] / fr, wi[1] / fr, wi[2] / fr, wi[4], wi[5], wi[6], wi[7], wi[8], wi[9], wi[10], wi[11], wi[12], wi[13]);
                                 for (int k = 0; k < 8; ++k)
                                     ai[k] = 0;
-                                uint32_t qt[4];
+                                uint32_t qt[6];
                                 GXVitaNativeQuadTiming(qt);
                                 const double n = qt[0] ? double(qt[0]) : 1.0;
-                                probe_log(boot_log, "vita-native-quad-timing samples=%u setup_us=%.2f vertices_us=%.2f record_us=%.2f\n",
-                                          unsigned(qt[0]), qt[1] / n, qt[2] / n, qt[3] / n);
+                                probe_log(boot_log, "vita-native-quad-timing quads_sampled=%u setup_us=%.2f vertices_us=%.2f record_us=%.2f total_us=%.2f worker_blocks_per_frame=%.1f quads_per_block=%.1f\n",
+                                          unsigned(qt[0]), qt[1] / n, qt[2] / n, qt[3] / n, (qt[1] + qt[2] + qt[3]) / n,
+                                          qt[4] / fr, qt[4] ? double(qt[5]) / qt[4] : 0.0);
+                                unsigned* nb = aurora_vita_native_block_stats;
+                                probe_log(boot_log, "vita-native-blocks enabled=%d blocks_per_frame=%.1f quads_per_frame=%.1f joined_per_frame=%.1f moved_bp_per_frame=%.1f\n",
+                                          aurora_vita_native_blocks, nb[0] / fr, nb[1] / fr, nb[2] / fr, nb[3] / fr);
+                                for (int k = 0; k < 4; ++k)
+                                    nb[k] = 0;
                                 uint32_t pr[6];
                                 GXVitaPreparedRegStats(pr);
                                 probe_log(boot_log, "vita-prepared-register ok=%u failed_parse=%u already=%u over_budget=%u no_mapping=%u mode0_kb=%u/4096\n",
