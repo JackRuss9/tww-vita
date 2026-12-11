@@ -793,9 +793,22 @@ ordenar, no para ms exactos):
   960x540 -> 2/3 escena y copia 480x272 -> 4 escena principal (empieza con borrado de color y
   CARGA la profundidad borrada en 0) -> copias -> pantalla.
 
-## 03.50 (por probar)
+## 03.50 (probada)
 
 - ASYNC LOG: hilo con prioridad 0x10000100+20; `thread=` en `vita-async-log`; sin hilo, vacíos
   pequeños de 16 KB en vez de 256 KB.
 - CARRY CLEARED DEPTH: una profundidad que una escena solo borró empieza la siguiente con ese
   valor en vez de cargarla (escena 4). Log `vita-carry-cleared-depth scenes_per_frame=`.
+- Resultado 03.50: hilo del log OK (sin tirones en el mar); sol OK con SPARSE DEPTH PEEK; CARRY
+  CLEARED DEPTH 0 en el mar (la escena de nubes pisaba la única profundidad recordada).
+- Fuente de las nubes (`vita-sky-shaders.txt`, programa de 4 texturas): ya es mínimo (4 lecturas
+  y 4 etapas triviales); un shader fijo no lo abarata. Su coste es lectura de texturas y
+  superposición, y ya va a baja resolución. Falta saber qué parte del grupo `sky` cuesta los
+  ~15-20 ms que ahorra quitarlo (sus subgrupos no explican el total).
+
+## 03.51 (por probar)
+
+- Banco de shaders en la VPK (`cache.pack` + `glsl.index` capturados en la Vita del usuario,
+  15 MiB; fuera del repositorio, `TWW_VITA_SHADER_BANK_DIR`). Si la tarjeta no tiene caché, se
+  copia allí la primera vez (`bank_install=` 1 copiado, 2 ya había caché, 3 sin banco, 4 fallo).
+- CARRY CLEARED DEPTH por superficie (hasta 4).

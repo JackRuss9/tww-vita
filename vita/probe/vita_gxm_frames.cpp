@@ -287,6 +287,7 @@ extern "C" void aurora_vita_shader_totals(uint32_t* local, uint32_t* compiled);
 extern "C" void tww_vita_log_stats(uint32_t* bytes, uint32_t* drops, uint32_t* writes, uint32_t* max_us, uint32_t* backlog, uint32_t* sync_drains);
 extern "C" void tww_vita_log_stats_peek(uint32_t* backlog);
 extern "C" int tww_vita_log_thread_result();         // 03.50
+extern "C" unsigned aurora_vita_bank_installed_state(); // 03.51
 extern "C" uint32_t aurora_vita_carried_depth_scenes(); // 03.50
 extern "C" int aurora_vita_carry_cleared_depth;
 extern "C" int tww_vita_async_log;
@@ -409,8 +410,8 @@ extern "C" void pc_frame_end()
         }
         uint32_t shaders[4];
         aurora_vita_shader_seed_stats(shaders);
-        probe_log(boot_log, "vita-shader-window local=%u bank=%u compiled=%u queue=%u stalls_250ms=%lu max_gap_ms=%lu t_ms=%llu\n",
-                  unsigned(shaders[0]), unsigned(shaders[1]), unsigned(shaders[2]), unsigned(shaders[3]),
+        probe_log(boot_log, "vita-shader-window local=%u bank=%u compiled=%u queue=%u bank_install=%u stalls_250ms=%lu max_gap_ms=%lu t_ms=%llu\n",
+                  unsigned(shaders[0]), unsigned(shaders[1]), unsigned(shaders[2]), unsigned(shaders[3]), aurora_vita_bank_installed_state(),
                   stalls, static_cast<unsigned long>(largest_gap / 1000), static_cast<unsigned long long>(now / 1000));
         stalls = 0;
         largest_gap = 0;

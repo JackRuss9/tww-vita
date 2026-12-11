@@ -1,0 +1,137 @@
+diff --git a/lib/gxm/renderer.cpp b/lib/gxm/renderer.cpp
+--- a/lib/gxm/renderer.cpp
++++ b/lib/gxm/renderer.cpp
+@@ -374,17 +374,32 @@
+ 
+   // 03.50 CARRY CLEARED DEPTH: a depth surface that a scene only cleared (no draw wrote it)
+   // holds that value; the next scene on it begins from the value instead of loading it.
+-  GLuint carriedDepth = 0;
+-  float carriedValue = 0.f;
+-  bool carriedClean = false;
++  // 03.51: per depth surface (03.50 kept one, and the cloud scene's own depth replaced the main
++  // one's every frame at sea).
++  struct Carried {
++    GLuint depth = 0;
++    float value = 0.f;
++    bool clean = false;
++  } carriedSlots[4];
++  unsigned carriedNext = 0;
++  Carried* carried_slot(GLuint depth, bool create) {
++    for (auto& c : carriedSlots)
++      if (c.depth == depth)
++        return &c;
++    if (!create)
++      return nullptr;
++    auto& c = carriedSlots[carriedNext++ & 3];
++    c = Carried{depth, 0.f, false};
++    return &c;
++  }
+ 
+   void scene(const float* clearDepth = nullptr, bool writesDepth = true) {
+     const auto [width, height] = target_size();
+     float carried = 0.f;
+ 
+-    if (!device.scene_active() && !clearDepth && aurora_vita_carry_cleared_depth && state.depth && carriedClean &&
+-        carriedDepth == state.depth) {
+-      carried = carriedValue;
++    Carried* slot = state.depth ? carried_slot(state.depth, false) : nullptr;
++    if (!device.scene_active() && !clearDepth && aurora_vita_carry_cleared_depth && slot && slot->clean) {
++      carried = slot->value;
+       clearDepth = &carried;
+       g_vitaCarriedDepthScenes.fetch_add(1, std::memory_order_relaxed);
+     }
+@@ -427,18 +442,20 @@
+       if (state.depth)
+         texture(state.depth).note_gpu_use(true);
+ 
+-      if (singleDepth)
+-        carriedClean = false;
+-      else if (clearDepth && state.depth) {
+-        carriedDepth = state.depth;
+-        carriedValue = *clearDepth;
+-        carriedClean = true;
++      if (singleDepth) {
++        if (auto* c = carried_slot(state.depth, false))
++          c->clean = false;
++      } else if (clearDepth && state.depth) {
++        auto* c = carried_slot(state.depth, true);
++        c->value = *clearDepth;
++        c->clean = true;
+       }
+     }
+ 
+     // Anything but a colour clear may write the depth: it is no longer just the cleared value.
+-    if (writesDepth && state.depth == carriedDepth)
+-      carriedClean = false;
++    if (writesDepth && state.depth)
++      if (auto* c = carried_slot(state.depth, false))
++        c->clean = false;
+ 
+     if (state.clipDirty) {
+       plain();
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -199,7 +199,8 @@
+     return;
+   s.seedLoaded = true;
+   const auto start = sceKernelGetSystemTimeWide();
+-  const std::string bytes = read_text("app0:/shader-bank/cache.pack", 8u << 20);
++  // 03.51: 32 MiB (the bank captured on the Vita in 03.50 is 15 MiB; 8 MiB read nothing).
++  const std::string bytes = read_text("app0:/shader-bank/cache.pack", 32u << 20);
+   s.seedPack = shader_pack::parse(bytes, uint32_t(RuntimeShaderStage::ScalarFragment), MaxProgramBytes);
+   read_index(s.seedIndex, read_text("app0:/shader-bank/glsl.index", 1u << 20));
+   ShaderLog.info("Vita shader bank loaded entries={} index={} elapsed_ms={}",
+@@ -207,11 +208,44 @@
+ }
+ #endif
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++// 03.51 BANK INSTALL: a card without its own shader cache (a new installation) starts from the
++// bank in the VPK, copied to the card once: the shaders are then local from the first frame, and
++// the bank is not held in memory twice. A card that has a cache keeps it.
++unsigned g_bankInstalled = 0; // 1 copied, 2 local cache present, 3 no bank, 4 failed
++void install_bank() {
++  std::error_code ec;
++  const std::filesystem::path pack = pack_path();
++  if (std::filesystem::exists(pack, ec) && std::filesystem::file_size(pack, ec) > 0) {
++    g_bankInstalled = 2;
++    return;
++  }
++  const std::string bank = read_text("app0:/shader-bank/cache.pack", 32u << 20);
++  const std::string index = read_text("app0:/shader-bank/glsl.index", 1u << 20);
++  if (bank.empty() || index.empty()) {
++    g_bankInstalled = 3;
++    return;
++  }
++  try {
++    std::filesystem::create_directories(Directory, ec);
++    write_file(pack, bank.data(), bank.size());
++    write_file(std::filesystem::path(Directory) / "glsl.index", index.data(), index.size());
++    g_bankInstalled = 1;
++  } catch (...) {
++    g_bankInstalled = 4;
++  }
++}
++#endif
++
+ void load_pack(Store& s) {
+   if (s.packLoaded)
+     return;
+ 
+   s.packLoaded = true;
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  if (g_useSeed.load(std::memory_order_relaxed))
++    install_bank();
++#endif
+   const std::string bytes = read_text(pack_path(), 64u << 20);
+   s.pack = shader_pack::parse(bytes, uint32_t(RuntimeShaderStage::ScalarFragment), MaxProgramBytes);
+   read_index(s.glslIndex, read_text(std::string(Directory) + "/glsl.index", 16u << 20));
+@@ -1553,6 +1587,7 @@
+ extern "C" void aurora_vita_set_shader_seed(int enabled) {
+   aurora::gxm::g_useSeed.store(enabled != 0, std::memory_order_relaxed);
+ }
++extern "C" unsigned aurora_vita_bank_installed_state() { return aurora::gxm::g_bankInstalled; } // 03.51
+ extern "C" void aurora_vita_shader_totals(uint32_t* local, uint32_t* compiled) {
+   *local = aurora::gxm::g_localTotal.load(std::memory_order_relaxed);
+   *compiled = aurora::gxm::g_compiledTotal.load(std::memory_order_relaxed);
