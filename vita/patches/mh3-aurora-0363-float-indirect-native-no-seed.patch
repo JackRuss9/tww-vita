@@ -1,0 +1,71 @@
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -1,3 +1,4 @@
++#include <atomic>
+ #include <cstdio>
+ #include "../gfx/common.hpp"
+ 
+@@ -1079,6 +1080,11 @@
+ // computed in floats instead of the hardware's fixed-point integer steps.
+ int g_vitaFloatIndirect = 2; // 02.93: 2 = also several TEV stages (FLOAT INDIRECT ALL)
+ unsigned g_vitaFloatIndirectMulti = 0; // 02.93: programs built with FLOAT INDIRECT ALL
++// 03.63 FLOAT INDIRECT NATIVE: the native world materials with indirect texturing (water,
++// heat haze, distortions) still used the integer fixed-point path, ~150 USSE instructions a
++// pixel against ~50 (SHADER DICTIONARY, 03.62); they take the float path of 02.70/02.93 too.
++int g_vitaFloatIndirectNative = 1;
++std::atomic<unsigned> g_vitaFloatIndirectNativeBuilt{0};
+ unsigned g_vitaTexAliasStages = 0;     // 02.93: TEV stages that sample a lower map holding the same image
+ unsigned g_vitaSharedSamples = 0;      // 02.93: texture reads reused from an earlier stage
+ // tww-vita FOG (next start): 0 FULL (GX range adjustment), 1 FAST (no range
+@@ -1324,7 +1330,8 @@
+   bool floatInd = false;
+   int floatIndCoord = -1;
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+-  if (g_vitaFloatIndirect && fastTex && !nativeVertices && config.numIndStages == 1 && config.tevStageCount == 1) {
++  const bool floatIndNative = !nativeVertices || g_vitaFloatIndirectNative; // 03.63
++  if (g_vitaFloatIndirect && fastTex && floatIndNative && config.numIndStages == 1 && config.tevStageCount == 1) {
+     const auto& st = config.tevStages[0];
+     const auto dep = tev_stage_texture_dependency(config, 0);
+     floatIndCoord = tev_effective_texcoord(config, config.indStages[0].texCoordId);
+@@ -1333,7 +1340,7 @@
+                tev_indirect_wrap_mask(st.indTexWrapT) == -1 && !st.indTexAddPrev &&
+                st.indTexAlphaSel == GX_ITBA_OFF && dep.texCoordId >= 0 && dep.texMapId >= 0 &&
+                floatIndCoord >= 0 && zTexStage != 0;
+-  } else if (g_vitaFloatIndirect >= 2 && fastTex && !nativeVertices && config.numIndStages == 1 &&
++  } else if (g_vitaFloatIndirect >= 2 && fastTex && floatIndNative && config.numIndStages == 1 &&
+              config.tevStageCount > 1 && zTexStage < 0) {
+     // 02.93 FLOAT INDIRECT ALL: several TEV stages, each either a plain indirect stage on indirect
+     // stage 0 (as above) or a stage without indirect texturing at all (the sea and sky of the
+@@ -1359,6 +1366,8 @@
+     if (floatInd)
+       ++g_vitaFloatIndirectMulti;
+   }
++  if (floatInd && nativeVertices)
++    g_vitaFloatIndirectNativeBuilt.fetch_add(1, std::memory_order_relaxed);
+ #endif
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+   // 02.71: a float-indirect program (02.70) also combines its colours at half precision: the
+@@ -2794,5 +2803,7 @@
+ extern "C" void aurora_vita_set_shader_test(int mode) { aurora::gx::g_vitaShaderTest = mode; }
+ extern "C" void aurora_vita_set_fast_texcoords(int enabled) { aurora::gx::g_vitaFastTexcoords = enabled; }
+ extern "C" void aurora_vita_set_float_indirect(int enabled) { aurora::gx::g_vitaFloatIndirect = enabled; }
++extern "C" void aurora_vita_set_float_indirect_native(int enabled) { aurora::gx::g_vitaFloatIndirectNative = enabled; } // 03.63
++extern "C" unsigned aurora_vita_float_indirect_native_built() { return aurora::gx::g_vitaFloatIndirectNativeBuilt.load(); }
+ extern "C" void aurora_vita_set_fog(int mode) { aurora::gx::g_vitaFog = mode; }
+ #endif
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -615,7 +615,10 @@
+     return true;
+   }
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+-  if (g_useSeed.load(std::memory_order_relaxed)) {
++  // 03.63: with the bank already on the card (installed from the VPK, or a local cache that
++  // started from it) the VPK copy adds nothing, and parsing it late in a session (the first
++  // local miss) needed ~30 MiB more and crashed in malloc (M_Dai, 03.62).
++  if (g_useSeed.load(std::memory_order_relaxed) && g_bankInstalled != 1 && g_bankInstalled != 2) {
+     load_seed(s);
+     if (tryPack(s.seedPack, s.seedIndex)) {
+       g_seedHits.fetch_add(1, std::memory_order_relaxed);

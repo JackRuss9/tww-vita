@@ -939,9 +939,28 @@ ordenar, no para ms exactos):
 - La prueba de visibilidad de GXM cuelga la GPU al entrar al mar (con 1024 y con 128 índices):
   descartada.
 
-## 03.62 (por probar) — diccionario sin prueba de visibilidad
+## 03.62 (probada: sin GPU crash; cierre de CPU en M_Dai por falta de memoria, ver 03.63) — diccionario sin visibilidad
 
 - Sin medir píxeles: dibujos e instrucciones por shader, `vita-shader-dict-draws(...)` ordenado por
   dibujos x instrucciones, y las fuentes en `vita-shader-dict.txt`. Debe entrar al mar sin colgarse.
 - Siguiente (propuesta): niebla por vértice (opción, comparar a ojo), copia de pantalla rápida y
   menos píxeles en transparencias grandes.
+
+## Diccionario tras la 03.62 (18 zonas: sea, Hyrule, Hyroom, M_Dai(B), M_DragB, M_NewD2, MajyuE, Siren(B), kindan, kinBOSS, Omori, Obombh, LinkRM, Pdrgsh...)
+
+- 211 shaders volcados: mediana 32 instrucciones, p90 60, máx. 208.
+- Dibujos x instrucciones: `a3de12d4` y `1a9240cb` (dos etapas: color constante/vértice x textura +
+  niebla, 27-28 instr.) suman ~31 % en 18 zonas; `GX_Shader_a9b11ae1` (con descarte, 42) 9 %.
+- Los de ~150 instrucciones (`e1e2228d` Hyroom, `66dc63cc` M_NewD2/kinBOSS/kindan/mar, `f1353664`
+  kinBOSS) son materiales nativos con textura indirecta en la ruta entera de punto fijo: la ruta en
+  floats de la 02.70/02.93 excluía los materiales nativos.
+
+## 03.63 (por probar)
+
+- Cierre de la 03.62 en M_Dai: `shader_pack::parse` sin memoria al cargar tarde el banco de la VPK
+  (`load_seed`, ~30 MiB más) con el banco ya instalado en la tarjeta. Ya no se carga si el banco
+  está instalado o hay caché local.
+- FLOAT INDIRECT NATIVE (NEXT START, ON): materiales nativos con textura indirecta en floats
+  (~150 -> ~50 instrucciones). Log `vita-float-indirect-native built=`. Comprobar a ojo agua,
+  calima/distorsiones (Hyroom, M_NewD2, kindan, kinBOSS, mar). Se compilan shaders nuevos la
+  primera vez.
