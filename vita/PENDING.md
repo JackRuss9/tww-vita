@@ -806,9 +806,17 @@ ordenar, no para ms exactos):
   superposición, y ya va a baja resolución. Falta saber qué parte del grupo `sky` cuesta los
   ~15-20 ms que ahorra quitarlo (sus subgrupos no explican el total).
 
-## 03.51 (por probar)
+## 03.51 (probada: sin compilar nada en instalación limpia; bank_install=1)
 
 - Banco de shaders en la VPK (`cache.pack` + `glsl.index` capturados en la Vita del usuario,
   15 MiB; fuera del repositorio, `TWW_VITA_SHADER_BANK_DIR`). Si la tarjeta no tiene caché, se
   copia allí la primera vez (`bank_install=` 1 copiado, 2 ya había caché, 3 sin banco, 4 fallo).
 - CARRY CLEARED DEPTH por superficie (hasta 4).
+- Resultado 03.51: CARRY CLEARED DEPTH 1,00 escenas/frame en el mar (la escena principal ya no
+  carga profundidad); mar ~14,8 fps.
+
+## 03.52 (por probar)
+
+- Truco FAVOURABLE WIND (menú de trucos): en el barco, el viento sopla hacia donde apunta.
+- Prueba A/B de FIXED WORLD SHADER (02.22, apagado) ahora que el límite es la GPU.
+- Siguiente: shaders fijos por familias de TEV (censo de las más usadas por píxeles).

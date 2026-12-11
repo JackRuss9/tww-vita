@@ -135,6 +135,7 @@ volatile int tww_vita_cheat_weather = 0;     // 0 game, 1 sun, 2 clouds, 3 light
 volatile int tww_vita_cheat_time = -1;       // hour to jump to (-1: keep); applied when the serial changes
 volatile int tww_vita_cheat_time_serial = 0;
 volatile int tww_vita_cheat_freeze_time = 0; // the clock stops
+volatile int tww_vita_cheat_wind = 0; // 03.52 the wind follows the boat (d_kankyo_wether.cpp)
 // 02.93
 volatile int tww_vita_cheat_health = 0;        // life refilled
 volatile int tww_vita_cheat_ammo = 0;          // magic, arrows and bombs refilled
@@ -384,6 +385,7 @@ const Item kCheats[] = {
     {"weather", "WEATHER", &tww_vita_cheat_weather, kWeathers, 7, WEATHER, 0},
     {"time", "TIME OF DAY", &tww_vita_cheat_time, kHours, 9, HOUR, -1},
     {"freeze_time", "STOP THE CLOCK", &tww_vita_cheat_freeze_time, kOnOff, 2, ON_OFF, 0},
+    {"cheat_wind", "FAVOURABLE WIND", &tww_vita_cheat_wind, kOnOff, 2, ON_OFF, 0},
     {"clock_speed", "CLOCK SPEED", &tww_vita_cheat_clock_speed, kSpeeds, 3, SPEED, 1},
     {"health", "INFINITE HEALTH", &tww_vita_cheat_health, kOnOff, 2, ON_OFF, 0},
     {"ammo", "INFINITE MAGIC AND AMMO", &tww_vita_cheat_ammo, kOnOff, 2, ON_OFF, 0},

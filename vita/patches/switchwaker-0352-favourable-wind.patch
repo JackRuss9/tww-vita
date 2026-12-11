@@ -1,0 +1,39 @@
+diff --git a/game/src/d/d_kankyo_wether.cpp b/game/src/d/d_kankyo_wether.cpp
+--- a/game/src/d/d_kankyo_wether.cpp
++++ b/game/src/d/d_kankyo_wether.cpp
+@@ -1002,6 +1002,12 @@
+ }
+ 
+ /* 80089B48-80089E50       .text dKyw_wind_set__Fv */
++#if defined(TWW_VITA_BOOT)
++extern "C" volatile int tww_vita_cheat_wind; // vita_menu.cpp FAVOURABLE WIND (03.52)
++extern "C" unsigned tww_vita_cheat_wind_frames;
++unsigned tww_vita_cheat_wind_frames;
++#endif
++
+ void dKyw_wind_set() {
+     cXyz wind_vec;
+     f32 strength;
+@@ -1078,6 +1084,22 @@
+ #endif
+     }
+ 
++#if defined(TWW_VITA_BOOT)
++    // tww-vita 03.52 FAVOURABLE WIND (cheats menu): like the HD Swift Sail, while Link rides the
++    // boat the wind blows the way it points, so the open sail always has it behind. Song and event
++    // winds (the override vector above) are left alone.
++    if (tww_vita_cheat_wind && g_env_light.mWind.mpWindVecOverride == NULL &&
++        dComIfGp_checkPlayerStatus0(0, daPyStts0_SHIP_RIDE_e)) {
++        if (fopAc_ac_c* ship = (fopAc_ac_c*)dComIfGp_getShipActor()) {
++            const s16 heading = ship->shape_angle.y;
++            wind_vec.x = cM_ssin(heading);
++            wind_vec.y = 0.0f;
++            wind_vec.z = cM_scos(heading);
++            tww_vita_cheat_wind_frames++;
++        }
++    }
++#endif
++
+     if (g_env_light.mWind.mCustomWindPower > 0.0f) {
+         strength = g_env_light.mWind.mCustomWindPower;
+         g_env_light.mWind.mWindPower = g_env_light.mWind.mCustomWindPower;
