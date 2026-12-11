@@ -73,6 +73,7 @@ char g_logRing[kLogRing];
 uint32_t g_logHead = 0, g_logTail = 0; // bytes; entries [int fd][u16 len][text]
 SceKernelLwMutexWork g_logLock, g_logIoLock;
 bool g_logStarted = false;
+int g_logThreadResult = 1; // 03.50: creation/start result (negative: no writer thread)
 volatile uint32_t g_logBytes = 0, g_logDrops = 0, g_logWrites = 0, g_logMaxUs = 0, g_logSyncDrains = 0;
 char g_logBatch[kLogRing];
 
@@ -143,10 +144,13 @@ void log_start()
 {
     sceKernelCreateLwMutex(&g_logLock, "tww_log", 0, 0, nullptr);
     sceKernelCreateLwMutex(&g_logIoLock, "tww_log_io", 0, 0, nullptr);
-    // Lowest user priority, any core: it only runs when the game threads wait.
-    const SceUID thread = sceKernelCreateThread("tww_log_writer", log_thread, 0x10000100 + 60, 64 * 1024, 0, 0, nullptr);
+    // Low user priority, any core: it runs when the game threads wait. 03.50: 0x10000100 + 60
+    // (03.48/03.49) was outside the user range: the thread was never created, and the ring was
+    // only written when it filled (a synchronous drain of ~256 KB).
+    const SceUID thread = sceKernelCreateThread("tww_log_writer", log_thread, 0x10000100 + 20, 64 * 1024, 0, 0, nullptr);
+    g_logThreadResult = thread;
     if (thread >= 0)
-        sceKernelStartThread(thread, 0, nullptr);
+        g_logThreadResult = sceKernelStartThread(thread, 0, nullptr);
     g_logStarted = true;
 }
 } // namespace
@@ -158,6 +162,8 @@ extern "C" void tww_vita_log_flush()
         log_drain();
     }
 }
+
+extern "C" int tww_vita_log_thread_result() { return g_logThreadResult; }
 
 extern "C" void tww_vita_log_stats_peek(uint32_t* backlog)
 {
@@ -200,7 +206,10 @@ void logv(SceUID log, const char *format, va_list arguments)
         log_ring_put(message, len);
         g_logBytes += len;
     }
+    const bool noWriter = g_logThreadResult < 0 && log_used() > (16u << 10);
     sceKernelUnlockLwMutex(&g_logLock, 1);
+    if (noWriter)
+        tww_vita_log_flush(); // 03.50: without the thread, small synchronous drains as before
     if (full) {
         // The writer is behind: drain here (synchronous, as before) and queue the line.
         tww_vita_log_flush();

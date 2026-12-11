@@ -777,8 +777,25 @@ ordenar, no para ms exactos):
 - Prueba: mar con sol (destello del sol al taparlo con la vela o una isla), y 3-4 min con
   GPU PROFILE AUTO en el mar.
 
-## 03.49 (por probar) — arreglo de la 03.48
+## 03.49 (probada) — arreglo de la 03.48
 
 - 03.48 se cerraba tras el título: `GXM draw exact pixel clip mask failed: 805b001f`. SPARSE DEPTH
   PEEK usaba recortes (scissor) sobre un destino sin profundidad. Ahora cada parche es el viewport.
 - Las pruebas son las mismas de la 03.48.
+- Resultado 03.49: arranca bien. SPARSE DEPTH PEEK funciona (~6 puntos por lectura, una completa
+  cada 16; la escena `Depth_Peek` de 8-9 ms ya no sale en GPU TIMING). ASYNC LOG no escribía: el
+  hilo no se creaba (prioridad 0x10000100+60 fuera de rango); el anillo solo se vaciaba al llenarse.
+  Aun así, sin GPU TIMING los informes ya no dan tirón (n=0 en varias ventanas seguidas).
+- GPU PROFILE AUTO (mar, muy ruidoso porque cambia la vista): `small` (solo 240x136 sombreado)
+  baja de ~70-77 a ~31 ms => el coste es sobre todo por píxel; quitar cielo ahorra ~15-20 ms,
+  quitar mezclas ~15, actores ~10. La escena principal es ~57 de ~63 ms.
+- Orden de un frame: 0 EFB sin dibujos (empieza con borrado de profundidad, la guarda) -> 1 copia
+  960x540 -> 2/3 escena y copia 480x272 -> 4 escena principal (empieza con borrado de color y
+  CARGA la profundidad borrada en 0) -> copias -> pantalla.
+
+## 03.50 (por probar)
+
+- ASYNC LOG: hilo con prioridad 0x10000100+20; `thread=` en `vita-async-log`; sin hilo, vacíos
+  pequeños de 16 KB en vez de 256 KB.
+- CARRY CLEARED DEPTH: una profundidad que una escena solo borró empieza la siguiente con ese
+  valor en vez de cargarla (escena 4). Log `vita-carry-cleared-depth scenes_per_frame=`.

@@ -286,6 +286,9 @@ extern "C" uint32_t GXVitaLateTextureDraws();      // 03.47
 extern "C" void aurora_vita_shader_totals(uint32_t* local, uint32_t* compiled);
 extern "C" void tww_vita_log_stats(uint32_t* bytes, uint32_t* drops, uint32_t* writes, uint32_t* max_us, uint32_t* backlog, uint32_t* sync_drains);
 extern "C" void tww_vita_log_stats_peek(uint32_t* backlog);
+extern "C" int tww_vita_log_thread_result();         // 03.50
+extern "C" uint32_t aurora_vita_carried_depth_scenes(); // 03.50
+extern "C" int aurora_vita_carry_cleared_depth;
 extern "C" int tww_vita_async_log;
 namespace {
 struct Hitch {
@@ -398,8 +401,11 @@ extern "C" void pc_frame_end()
             hitch_count = 0;
             uint32_t bytes, drops, writes, max_us, backlog, sync_drains;
             tww_vita_log_stats(&bytes, &drops, &writes, &max_us, &backlog, &sync_drains);
-            probe_log(boot_log, "vita-async-log enabled=%d kb=%u writes=%u max_write_ms=%.1f dropped=%u sync_drains=%u backlog_kb=%u\n",
-                      tww_vita_async_log, unsigned(bytes >> 10), unsigned(writes), max_us / 1000.0, unsigned(drops), unsigned(sync_drains), unsigned(backlog >> 10));
+            probe_log(boot_log, "vita-async-log enabled=%d thread=%08x kb=%u writes=%u max_write_ms=%.1f dropped=%u sync_drains=%u backlog_kb=%u\n",
+                      tww_vita_async_log, unsigned(tww_vita_log_thread_result()), unsigned(bytes >> 10), unsigned(writes), max_us / 1000.0,
+                      unsigned(drops), unsigned(sync_drains), unsigned(backlog >> 10));
+            probe_log(boot_log, "vita-carry-cleared-depth enabled=%d scenes_per_frame=%.2f\n", aurora_vita_carry_cleared_depth,
+                      aurora_vita_carried_depth_scenes() / double(submitted ? submitted : 1));
         }
         uint32_t shaders[4];
         aurora_vita_shader_seed_stats(shaders);

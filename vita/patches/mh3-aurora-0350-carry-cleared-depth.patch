@@ -1,0 +1,85 @@
+diff --git a/lib/gxm/renderer.cpp b/lib/gxm/renderer.cpp
+--- a/lib/gxm/renderer.cpp
++++ b/lib/gxm/renderer.cpp
+@@ -58,6 +58,10 @@
+ extern std::atomic<bool> g_vitaGpuCapRecording;
+ }
+ namespace aurora::gxm { extern std::atomic<unsigned> g_vitaDraws; }
++extern "C" int aurora_vita_carry_cleared_depth;
++int aurora_vita_carry_cleared_depth = 1; // 03.50 vita_menu.cpp CARRY CLEARED DEPTH
++static std::atomic<uint32_t> g_vitaCarriedDepthScenes{0};
++extern "C" uint32_t aurora_vita_carried_depth_scenes() { return g_vitaCarriedDepthScenes.exchange(0); }
+ #include "vita_profile.hpp"
+ #endif
+ 
+@@ -368,9 +372,24 @@
+     return {target.width, target.height};
+   }
+ 
+-  void scene(const float* clearDepth = nullptr) {
++  // 03.50 CARRY CLEARED DEPTH: a depth surface that a scene only cleared (no draw wrote it)
++  // holds that value; the next scene on it begins from the value instead of loading it.
++  GLuint carriedDepth = 0;
++  float carriedValue = 0.f;
++  bool carriedClean = false;
++
++  void scene(const float* clearDepth = nullptr, bool writesDepth = true) {
+     const auto [width, height] = target_size();
++    float carried = 0.f;
++
++    if (!device.scene_active() && !clearDepth && aurora_vita_carry_cleared_depth && state.depth && carriedClean &&
++        carriedDepth == state.depth) {
++      carried = carriedValue;
++      clearDepth = &carried;
++      g_vitaCarriedDepthScenes.fetch_add(1, std::memory_order_relaxed);
++    }
+ 
++    bool singleDepth = false;
+     if (!device.scene_active()) {
+       if (state.display)
+         device.begin_display();
+@@ -388,6 +407,7 @@
+         // pixel clip's mask updates.
+         if (samples > 1 && state.color && state.depth == liveness.depth && !liveness.reads && !liveness.broken) {
+           liveness.unstored = state.depth;
++          singleDepth = true;
+           device.begin(width, height, texture(state.color).resolved_color_surface(), texture(state.depth).single_depth_surface());
+         } else
+           device.begin(width, height, state.color ? texture(state.color).color_surface() : nullptr, state.depth ? texture(state.depth).depth_surface() : nullptr,
+@@ -406,8 +426,20 @@
+ 
+       if (state.depth)
+         texture(state.depth).note_gpu_use(true);
++
++      if (singleDepth)
++        carriedClean = false;
++      else if (clearDepth && state.depth) {
++        carriedDepth = state.depth;
++        carriedValue = *clearDepth;
++        carriedClean = true;
++      }
+     }
+ 
++    // Anything but a colour clear may write the depth: it is no longer just the cleared value.
++    if (writesDepth && state.depth == carriedDepth)
++      carriedClean = false;
++
+     if (state.clipDirty) {
+       plain();
+       clip.apply(width, height, state.scissorEnabled, state.scissor[0], state.scissor[1], state.scissor[2], state.scissor[3]);
+@@ -873,13 +905,13 @@
+       // of loading the stored one and drawing over it.
+       const float value = std::clamp(depth, 0.f, 1.f);
+       g_vitaSceneBeginKind = 2; // 03.47: scene-shapes db=
+-      scene(&value);
++      scene(&value, false);
+       return;
+     }
+ 
+     if (!device.scene_active())
+       g_vitaSceneBeginKind = depthOnly ? 3 : 1; // 03.47: cb= (colour clear, depth loaded), dl= otherwise
+-    scene();
++    scene(nullptr, depthOnly); // 03.50: a colour clear leaves the depth as it was
+     const auto [width, height] = target_size();
+     apply_viewport(device.context(), 0, 0, width, height, 0.f, 1.f);
+     RasterState raster;
