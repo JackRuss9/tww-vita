@@ -906,7 +906,7 @@ ordenar, no para ms exactos):
 - Banco de shaders (análisis fuera de la consola de `cache.pack`): 2276 programas de fragmento,
   mediana 31 instrucciones USSE, p90 151, 142 con 200 o más (máx. 1039).
 
-## 03.60 (por probar) — SHADER DICTIONARY
+## 03.60 (fallida: GPU crash al entrar al mar con el diccionario activo; ver 03.61) — SHADER DICTIONARY
 
 - Opción SHADER DICTIONARY (LOG), OFF por defecto. Por shader de fragmento (hash de su fuente):
   dibujos, píxeles sombreados (prueba de visibilidad de GXM, un contador por shader) e
@@ -915,3 +915,15 @@ ordenar, no para ms exactos):
   Las fuentes (main()) de los del top van una vez a `ux0:data/tww/vita-shader-dict.txt`.
 - Uso: activarla, reiniciar el juego (las fuentes solo se guardan de shaders creados con la opción
   activa) y recorrer zonas. Con eso se escriben los shaders fijos (03.61+) por orden de coste.
+
+## 03.61 (por probar) — diccionario con 128 índices de visibilidad
+
+- 03.60 se colgaba la GPU al entrar al mar (título y selección de partida bien). Sospecha: índices
+  de visibilidad por encima de lo que admite el hardware (1024; en el mar se superan los ~33 del
+  título). Ahora 128 índices como vitaGL, prestados a los shaders que dibujan y devueltos al
+  quedar inactivos; sin índice libre el shader se cuenta (dibujos) pero no se mide, con la prueba
+  apagada. La prueba se apaga al empezar cada escena y en los clears (en la 03.60 los dibujos que no
+  pasan por el diccionario se sumaban al último shader: TexCopyConv_Blit con 5,8 M píxeles).
+- Log nuevo: `measured=`, `unmeasured_draws_per_frame=`, `vita-shader-dict-unmeasured(...)`.
+- Primeras fuentes (título/selección): ya son cortas (10-40 instrucciones); la niebla por píxel y
+  las copias de pantalla (TexCopyConv_Blit 52, Depth_Peek 83) son candidatas.
