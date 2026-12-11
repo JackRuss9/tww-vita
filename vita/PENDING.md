@@ -1098,3 +1098,13 @@ Jugable de principio a fin:
 
 - Luz por vértice en una pasada por color y ajuste TEV una sola vez por vértice. Probar Hyroom
   ON/OFF: `vita-imm-lit light_ms/tev_ms` y fps. Mirar que las líneas/estatuas se vean igual.
+
+## 03.69 probada (11 dic): Hyroom ON 9,7 fps / OFF 7,3 fps (+33 %)
+
+- Worker 133 -> 100 ms por fotograma; juego 72 ms. Luz 19,1 -> 12,8 ms, ajuste TEV 17,9 -> 9,5
+  ms (5.200 vértices iluminados, 2.600 ajustes).
+
+## 03.70 (por probar) — alfa en la misma pasada, redondeo en línea, caché de ajustes TEV
+
+- Hyroom: `vita-imm-lit` light_ms/tev_ms/tev_fits_per_frame y fps (ON vs OFF). Después, si el
+  worker baja de ~85 ms, el límite pasa al hilo del juego (72 ms en Hyroom).
