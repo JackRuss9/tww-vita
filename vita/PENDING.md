@@ -737,7 +737,7 @@ ordenar, no para ms exactos):
 - Pendiente para la fase GPU (shaders fijos): estela del barco, bordes del mar y estelas JPA con
   textura indirecta. `dDlst_2Dm` (dos texturas) y sombras (punto 5).
 
-## 03.46 (por probar) — punto 2, censo de modelos
+## 03.46 (probada) — punto 2, censo de modelos
 
 - Estado tras 03.45: puntos 1 y 3 cerrados (salvo `dDlst_2Dm`, ~3/frame); del 4 quedan la estela
   del barco, bordes del mar y `JPADrawExecStripe` (textura indirecta) para la fase GPU; sombras al 5.
@@ -745,3 +745,19 @@ ordenar, no para ms exactos):
   0 preparable / 1 NBT / 2 atributos directos / 3 skinned off, primer comando, bytes, llamadas/frame).
 - Probar: mar con Isla Initia a la vista, entrar en Initia (casas, NPC), y si se puede una mazmorra.
 - Siguiente (03.47+): preparar las listas que salgan más en el censo según su tipo.
+- Resultado 03.46: ninguna lista sin preparar viene de los archivos (todos los modelos ya van
+  nativos). Por GX quedan: `08`/384 bytes = VcdVat de `J3DShape` (estado) y listas `98` pequeñas
+  del propio código del juego. Punto 1 cerrado (queda `J2DPicture::drawTexCoord` 1/frame y sombras,
+  que van al 5). Punto 4: cuerdas (`mDoExt_3DlineMat1_c`, 66/frame en M_NewD2, razón 2).
+
+## 03.47 (por probar) — cuerdas, listas del código, inicio de la fase GPU
+
+- NATIVE LATE TEXTURE: textura en una etapa posterior con las anteriores constantes (cuerdas).
+  Log `vita-native-late-texture` (dibujos/frame y la forma TEV del último rechazo por razón 2).
+- `vita-gx-shapes` da la dirección de las listas sin archivo y `data_base` para simbolizarlas.
+- CLEAR DEPTH FIRST: un borrado completo de color y profundidad borra antes la profundidad, así
+  la escena empieza sin cargarla. `vita-gpu-scene-shapes` añade cb=/db= (escenas que empiezan
+  con borrado de color con carga de profundidad / con borrado de profundidad sin carga).
+- GPU TIMING pone el programa de cada escena (p=) para saber qué pasada cuesta cada ms.
+- Siguiente (03.48): con GPU TIMING, recortar pasadas/copias y shaders fijos (estela, mar, cielo,
+  sombras: punto 5).

@@ -278,6 +278,9 @@ extern "C" void GXVitaAutoImmediateStats(uint32_t* out25);
 extern "C" uint32_t GXVitaLitQuads();
 extern "C" uint32_t GXVitaShapeCensus(uintptr_t* addrs, uint32_t* counts, uint32_t* bytes, uint32_t* first, uint32_t max); // 03.46
 extern "C" const char* tww_vita_list_name(const void* list, int* kind);
+extern "C" uint32_t GXVitaLateTextureDraws();      // 03.47
+extern "C" void GXVitaWhy2Shape(uint32_t* out);   // 03.47
+extern unsigned tww_vita_shape_stats[3];          // d_a_bg.cpp: data address for symbolizing
 extern "C" uint32_t GXVitaBeginCensus2(uintptr_t* callers, uint32_t* calls, uint32_t* verts, uint32_t* layout, uint32_t max);
 extern "C" uint32_t GXVitaAutoImmediateGxCallers(uint32_t* callers, uint32_t* counts, uint32_t* whys, uint32_t max);
 extern "C" void GXVitaNativeQuadTiming(uint32_t* out6);
@@ -738,14 +741,24 @@ extern "C" void pc_frame_end()
                                 uint32_t sn[12], sb[12], sf[12];
                                 const uint32_t m = GXVitaShapeCensus(sa, sn, sb, sf, 12);
                                 char line[900];
-                                int len = snprintf(line, sizeof line, "vita-gx-shapes(archive:kind:first_cmd:bytes:calls/frame)");
+                                int len = snprintf(line, sizeof line, "vita-gx-shapes(archive|addr:kind:first_cmd:bytes:calls/frame) data_base=%p",
+                                                   static_cast<void*>(tww_vita_shape_stats));
                                 for (uint32_t k = 0; k < m && len < (int)sizeof line - 60; ++k) {
                                     int kind = -1;
                                     const char* name = tww_vita_list_name(reinterpret_cast<const void*>(sa[k]), &kind);
-                                    len += snprintf(line + len, sizeof line - len, " %s:%d:%02x:%u:%.1f", name ? name : "?", kind,
-                                                    unsigned(sf[k]), unsigned(sb[k]), sn[k] / fr);
+                                    // 03.47: lists outside the archives (in the game's own data) by address.
+                                    if (name)
+                                        len += snprintf(line + len, sizeof line - len, " %s:%d:%02x:%u:%.1f", name, kind,
+                                                        unsigned(sf[k]), unsigned(sb[k]), sn[k] / fr);
+                                    else
+                                        len += snprintf(line + len, sizeof line - len, " %08x:-:%02x:%u:%.1f", unsigned(sa[k]),
+                                                        unsigned(sf[k]), unsigned(sb[k]), sn[k] / fr);
                                 }
                                 probe_log(boot_log, "%s\n", line);
+                                uint32_t w2[4];
+                                GXVitaWhy2Shape(w2);
+                                probe_log(boot_log, "vita-native-late-texture draws_per_frame=%.1f why2_stages(coord<<4|map)=%08x stages|texgens<<8|tg_type<<16|tg_src<<24=%08x stage0_colour_abcd=%08x stage1_colour_abcd=%08x\n",
+                                          GXVitaLateTextureDraws() / fr, unsigned(w2[0]), unsigned(w2[1]), unsigned(w2[2]), unsigned(w2[3]));
                             }
                             probe_log(boot_log, "vita-native-quad-cache enabled=%d hits_per_frame=%.1f misses_per_frame=%.1f stale=%u batch_full=%u\n",
                                       aurora_vita_n2d_cache, qc[0] / fr, qc[1] / fr, unsigned(qc[2]), unsigned(qc[3]));

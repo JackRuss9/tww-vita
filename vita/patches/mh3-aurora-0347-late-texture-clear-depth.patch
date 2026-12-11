@@ -1,0 +1,272 @@
+diff --git a/lib/gfx/clear.cpp b/lib/gfx/clear.cpp
+--- a/lib/gfx/clear.cpp
++++ b/lib/gfx/clear.cpp
+@@ -3,6 +3,8 @@
+ #include <algorithm>
+ #include <array>
+ 
++extern "C" int aurora_vita_clear_depth_first; // common.cpp
++
+ namespace aurora::gfx::clear {
+ void render(const DrawData& data, uint32_t targetWidth, uint32_t targetHeight, const ClipRect& passScissor) {
+   const auto width = static_cast<int32_t>(targetWidth);
+@@ -19,6 +21,15 @@
+     return;
+   }
+ 
++  // 03.47 CLEAR DEPTH FIRST: a full-target clear of colour and depth clears the depth first, so
++  // a scene that starts with it begins from the cleared depth instead of loading the stored one.
++  const bool full = x == 0 && y == 0 && right == width && bottom == height;
++  const bool depthFirst = aurora_vita_clear_depth_first && full && data.clearDepth && (data.clearColor || data.clearAlpha);
++  if (depthFirst) {
++    gl::set_scissor_enabled(false);
++    gl::set_depth_write(true);
++    gl::clear_depth(std::clamp(data.depth, 0.f, 1.f));
++  }
+   gl::set_scissor_enabled(true);
+   gl::set_scissor(x, y, right - x, bottom - y);
+ 
+@@ -28,7 +39,7 @@
+     gl::clear_color(color.data());
+   }
+ 
+-  if (data.clearDepth) {
++  if (data.clearDepth && !depthFirst) {
+     gl::set_depth_write(true);
+     const float depth = std::clamp(data.depth, 0.f, 1.f);
+     gl::clear_depth(depth);
+diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
+--- a/lib/gfx/common.cpp
++++ b/lib/gfx/common.cpp
+@@ -78,6 +78,8 @@
+ } // namespace aurora::gfx
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ namespace aurora::gxm { extern int g_vitaPhase; }
++extern "C" int aurora_vita_clear_depth_first;
++int aurora_vita_clear_depth_first = 1; // 03.47 vita_menu.cpp CLEAR DEPTH FIRST
+ #endif
+ 
+ void aurora_set_guest_write_hooks(AuroraGuestWriteGenerationCallback generation, AuroraGuestWriteNotifyCallback notify) {
+@@ -1566,6 +1568,12 @@
+ 
+     if (passInfo.clearColor || passInfo.clearDepth) {
+       gl::set_scissor_enabled(false);
++      // 03.47 CLEAR DEPTH FIRST (see clear.cpp).
++      const bool depthFirst = aurora_vita_clear_depth_first && passInfo.clearColor && passInfo.clearDepth && passInfo.depth;
++      if (depthFirst) {
++        gl::set_depth_write(true);
++        gl::clear_depth(passInfo.clearDepthValue);
++      }
+ 
+       if (passInfo.clearColor) {
+         gl::set_color_mask(true, true, true, true);
+@@ -1573,7 +1581,7 @@
+         gl::clear_color(color.data());
+       }
+ 
+-      if (passInfo.clearDepth && passInfo.depth) {
++      if (passInfo.clearDepth && passInfo.depth && !depthFirst) {
+         gl::set_depth_write(true);
+         gl::clear_depth(passInfo.clearDepthValue);
+       }
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -5639,6 +5639,15 @@
+ static u32 s_tevStage = 0; // 03.44
+ extern "C" int aurora_vita_native_stages;
+ int aurora_vita_native_stages = 1; // 03.44 vita_menu.cpp NATIVE TEV STAGES
++// 03.47 NATIVE LATE TEXTURE: the texture sampled by a later stage, the earlier ones constant
++// (toon lines: ropes and chains, mDoExt_3DlineMat1_c).
++extern "C" int aurora_vita_native_late_texture;
++int aurora_vita_native_late_texture = 1;
++static std::atomic<u32> s_lateTexQuads{0};
++extern "C" u32 GXVitaLateTextureDraws() { return s_lateTexQuads.exchange(0); }
++// 03.47: the TEV set-up of the last draw rejected for the texture order (reason 2), for the log.
++static std::atomic<u32> s_why2Shape[4]{};
++extern "C" void GXVitaWhy2Shape(u32* out) { for (int i = 0; i < 4; ++i) out[i] = s_why2Shape[i].load(); }
+ static float konst_fraction(u32 sel) { return float(8u - (sel & 7u)) / 8.f; }
+ static bool konst_component(u32 sel, int component, float& out) {
+   if (sel <= 7u) { out = konst_fraction(sel); return true; }
+@@ -5724,10 +5733,31 @@
+   // not used: black = white).
+   const bool noTex = s_tevAllowNoTex && aurora_vita_native_notex && g_gxState.numTexGens == 0 &&
+                      st.texMapId == GX_TEXMAP_NULL && g_gxState.loadedTextures[0].data != nullptr;
++  u32 lateTex = 0;
++  if (!noTex && aurora_vita_native_late_texture && g_gxState.numTexGens == 1 && st.texMapId == GX_TEXMAP_NULL &&
++      st.indTexMtxId == GX_ITM_OFF) {
++    for (u32 si = 1; si < g_gxState.numTevStages && !lateTex; ++si)
++      if (g_gxState.tevStages[si].texMapId != GX_TEXMAP_NULL)
++        lateTex = si;
++  }
++  const auto& tst = g_gxState.tevStages[lateTex];
+   if (!noTex) {
+     if (g_gxState.numTexGens != 1) { why = 13; return false; }
+-    if (st.texCoordId != GX_TEXCOORD0 || st.texMapId != GX_TEXMAP0 || st.tevSwapTex != GX_TEV_SWAP0 ||
+-        st.indTexMtxId != GX_ITM_OFF) { why = 2; return false; }
++    if (tst.texCoordId != GX_TEXCOORD0 || tst.texMapId != GX_TEXMAP0 || tst.tevSwapTex != GX_TEV_SWAP0 ||
++        tst.indTexMtxId != GX_ITM_OFF || (lateTex && g_gxState.numTevStages > 1 && !aurora_vita_native_stages)) {
++      u32 packed = 0;
++      for (u32 si = 0; si < 4 && si < g_gxState.numTevStages; ++si) {
++        const auto& sx = g_gxState.tevStages[si];
++        packed |= ((u32(sx.texCoordId) & 0xF) << 4 | (u32(sx.texMapId) & 0xF)) << (8 * si);
++      }
++      s_why2Shape[0] = packed;
++      s_why2Shape[1] = g_gxState.numTevStages | g_gxState.numTexGens << 8 | u32(g_gxState.tcgs[0].type) << 16 | u32(g_gxState.tcgs[0].src) << 24;
++      s_why2Shape[2] = u32(st.colorPass.a) | u32(st.colorPass.b) << 8 | u32(st.colorPass.c) << 16 | u32(st.colorPass.d) << 24;
++      s_why2Shape[3] = g_gxState.numTevStages > 1 ? (u32(g_gxState.tevStages[1].colorPass.a) | u32(g_gxState.tevStages[1].colorPass.b) << 8 |
++                                                     u32(g_gxState.tevStages[1].colorPass.c) << 16 | u32(g_gxState.tevStages[1].colorPass.d) << 24) : 0;
++      why = 2;
++      return false;
++    }
+     const auto& tg = g_gxState.tcgs[0];
+     if (tg.type != GX_TG_MTX2x4 || tg.src != GX_TG_TEX0 || tg.postMtx != GX_PTIDENTITY || tg.normalize) { why = 3; return false; }
+   } else if (st.indTexMtxId != GX_ITM_OFF) {
+@@ -5772,7 +5802,7 @@
+     int tex = -1;
+     for (int n = 0; n < 4; ++n) {
+       if (args[n] == GX_CC_TEXC) {
+-        if (tex >= 0 || noTex) { why = 7; return false; }
++        if (tex >= 0 || noTex || lateTex) { why = 7; return false; }
+         tex = n;
+         v[n][0] = v[n][1] = v[n][2] = 0.f;
+       } else if (!particle_const_color(args[n], v[n])) { why = 7; return false; }
+@@ -5790,7 +5820,7 @@
+     int tex = -1;
+     for (int n = 0; n < 4; ++n) {
+       if (args[n] == GX_CA_TEXA) {
+-        if (tex >= 0 || noTex) { why = 8; return false; }
++        if (tex >= 0 || noTex || lateTex) { why = 8; return false; }
+         tex = n;
+         v[n] = 0.f;
+       } else if (!particle_const_alpha(args[n], v[n])) { why = 8; return false; }
+@@ -5819,6 +5849,11 @@
+         ++aprev;
+         av[0][n] = alo;
+         av[1][n] = ahi;
++      } else if (aargs[n] == GX_CA_TEXA && si == lateTex && alo == ahi) {
++        ++aprev; // 03.47: the texture is the one varying argument (the previous alpha is constant)
++        av[0][n] = 0.f;
++        av[1][n] = 1.f;
++        texAlpha = true;
+       } else if (aargs[n] == GX_CA_TEXA || !particle_const_alpha(aargs[n], av[0][n])) {
+         s_tevStage = 0;
+         why = 11;
+@@ -5845,6 +5880,12 @@
+           cv[0][n][k] = alo;
+           cv[1][n][k] = ahi;
+         }
++      } else if (cargs[n] == GX_CC_TEXC && si == lateTex && lo[0] == hi[0] && lo[1] == hi[1] && lo[2] == hi[2]) {
++        ++cprev; // 03.47: as above, for the colour (the program lerps the colour by the texture colour)
++        for (int k = 0; k < 3; ++k) {
++          cv[0][n][k] = 0.f;
++          cv[1][n][k] = 1.f;
++        }
+       } else if (cargs[n] == GX_CC_TEXC || cargs[n] == GX_CC_TEXA || !particle_const_color(cargs[n], cv[0][n])) {
+         s_tevStage = 0;
+         why = 11;
+@@ -5871,6 +5912,8 @@
+       texAlpha = false;
+     s_tevStage = 0;
+   }
++  if (lateTex)
++    s_lateTexQuads.fetch_add(1, std::memory_order_relaxed);
+   black = (particle_byte(lo[0]) << 24) | (particle_byte(lo[1]) << 16) | (particle_byte(lo[2]) << 8) | particle_byte(alo);
+   white = (particle_byte(hi[0]) << 24) | (particle_byte(hi[1]) << 16) | (particle_byte(hi[2]) << 8) | particle_byte(ahi);
+   return true;
+diff --git a/lib/gxm/device.cpp b/lib/gxm/device.cpp
+--- a/lib/gxm/device.cpp
++++ b/lib/gxm/device.cpp
+@@ -487,6 +487,7 @@
+ struct VitaSceneStats {
+   uint64_t us = 0, pixels = 0, draws = 0;
+   uint32_t count = 0;
++  char tag[28]{}; // 03.47: the scene's first program, as in vita-gpu-scene-shapes
+ };
+ VitaSceneStats g_vitaScenesTimed[16];
+ // 02.34: the shape of every scene of a frame, by its place in the frame, always on
+@@ -494,6 +495,7 @@
+ struct VitaSceneShape {
+   uint64_t draws = 0;
+   uint32_t count = 0, depthLoads = 0, depthStores = 0, w = 0, h = 0, offscreen = 0;
++  uint32_t begins[4]{}; // 03.47: how the scene began (g_vitaSceneBeginKind)
+   char tag[28]{}; // 02.43: first program the scene used
+ };
+ // 02.43 GPU PROFILE: the game's painter phase of the draws being submitted (GX worker),
+@@ -502,6 +504,7 @@
+ std::atomic<uint32_t> g_vitaGroupDraws[VitaGroupCount][3]{};
+ std::atomic<int> g_vitaProfileSkip{0};
+ char g_vitaSceneTag[28]{};
++unsigned g_vitaSceneBeginKind = 0, g_vitaShapeBeginKind = 0;
+ VitaSceneShape g_vitaSceneShapes[16];
+ unsigned g_vitaShapeIndex = 0, g_vitaShapeDraws = 0;
+ bool g_vitaShapeDepthLoad = false, g_vitaShapeDepthStore = false;
+@@ -523,6 +526,8 @@
+   if (depth)
+     g_vitaDepthPasses.fetch_add(uint64_t(depthScene.load) + uint64_t(depthScene.store), std::memory_order_relaxed);
+   g_vitaShapeDraws = g_vitaDraws.load(std::memory_order_relaxed);
++  g_vitaShapeBeginKind = g_vitaSceneBeginKind < 4 ? g_vitaSceneBeginKind : 0;
++  g_vitaSceneBeginKind = 0;
+   g_vitaShapeDepthLoad = depth && depthScene.load;
+   g_vitaShapeDepthStore = depth && depthScene.store;
+   const auto key = std::make_tuple(width, height, multisample);
+@@ -653,6 +658,9 @@
+     shape.depthStores += g_vitaShapeDepthStore;
+     shape.w = g_vitaSceneW;
+     shape.h = g_vitaSceneH;
++    ++shape.begins[g_vitaShapeBeginKind];
++    if (g_vitaGpuTiming.load(std::memory_order_relaxed) && g_vitaSceneTag[0])
++      std::memcpy(g_vitaScenesTimed[std::min(g_vitaSceneIndex, 15u)].tag, g_vitaSceneTag, sizeof g_vitaSceneTag);
+     if (g_vitaSceneTag[0])
+       std::memcpy(shape.tag, g_vitaSceneTag, sizeof shape.tag);
+     g_vitaSceneTag[0] = '\0';
+@@ -1056,8 +1064,8 @@
+       auto& sh = g_vitaSceneShapes[i];
+       if (!sh.count)
+         continue;
+-      line += fmt::format(" {}:{}x{} n={} d={} dl={} ds={}{}{}", i, sh.w, sh.h, sh.count, sh.draws / sh.count,
+-                          sh.depthLoads, sh.depthStores, sh.tag[0] ? " p=" : "", sh.tag);
++      line += fmt::format(" {}:{}x{} n={} d={} dl={} ds={} cb={} db={}{}{}", i, sh.w, sh.h, sh.count, sh.draws / sh.count,
++                          sh.depthLoads, sh.depthStores, sh.begins[1], sh.begins[2], sh.tag[0] ? " p=" : "", sh.tag);
+       sh = VitaSceneShape{};
+     }
+     if (!line.empty())
+@@ -1092,8 +1100,8 @@
+     if (!st.count)
+       continue;
+     static aurora::Module TimingLog("aurora::gxm::timing");
+-    TimingLog.warn("vita-gpu-scene {}: {:.2f} ms avg over {}, {} kpixels, {} draws", i, double(st.us) / 1000.0 / st.count, st.count,
+-                   st.pixels / st.count / 1000, st.draws / st.count);
++    TimingLog.warn("vita-gpu-scene {}: {:.2f} ms avg over {}, {} kpixels, {} draws p={}", i, double(st.us) / 1000.0 / st.count, st.count,
++                   st.pixels / st.count / 1000, st.draws / st.count, st.tag[0] ? st.tag : "-");
+     st = VitaSceneStats{};
+   }
+ }
+diff --git a/lib/gxm/renderer.cpp b/lib/gxm/renderer.cpp
+--- a/lib/gxm/renderer.cpp
++++ b/lib/gxm/renderer.cpp
+@@ -872,10 +872,13 @@
+       // The scene's first operation: start it from the cleared depth instead
+       // of loading the stored one and drawing over it.
+       const float value = std::clamp(depth, 0.f, 1.f);
++      g_vitaSceneBeginKind = 2; // 03.47: scene-shapes db=
+       scene(&value);
+       return;
+     }
+ 
++    if (!device.scene_active())
++      g_vitaSceneBeginKind = depthOnly ? 3 : 1; // 03.47: cb= (colour clear, depth loaded), dl= otherwise
+     scene();
+     const auto [width, height] = target_size();
+     apply_viewport(device.context(), 0, 0, width, height, 0.f, 1.f);
+diff --git a/lib/gxm/vita_profile.hpp b/lib/gxm/vita_profile.hpp
+--- a/lib/gxm/vita_profile.hpp
++++ b/lib/gxm/vita_profile.hpp
+@@ -49,6 +49,7 @@
+ extern std::atomic<uint32_t> g_vitaGroupDraws[VitaGroupCount][3];
+ extern std::atomic<int> g_vitaProfileSkip;
+ extern char g_vitaSceneTag[28];
++extern unsigned g_vitaSceneBeginKind; // 03.47: 0 draw, 1 colour clear, 2 depth clear (no load), 3 depth clear (loaded)
+ 
+ // Counts the draw; true when the current skip mode drops it.
+ inline bool vita_profile_skips(bool blended, bool alphaTest, unsigned char kind = 0) {
