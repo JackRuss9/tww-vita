@@ -1,0 +1,143 @@
+diff --git a/lib/gxm/device.cpp b/lib/gxm/device.cpp
+--- a/lib/gxm/device.cpp
++++ b/lib/gxm/device.cpp
+@@ -1083,6 +1083,81 @@
+ 
+ extern "C" void aurora_vita_set_gpu_timing(int enabled) { aurora::gxm::g_vitaGpuTiming.store(enabled != 0); }
+ 
++// 03.53 GPU PROFILE PROGRAMS (vita_menu.cpp): a cycle of 13 windows of 10 s. Window 0 draws
++// everything and ranks the programs by draws; windows 1..12 clip every pixel of the k-th of them.
++// The GPU time of each window (GPU TIMING is forced on) against window 0 is that program's cost.
++extern "C" int aurora_vita_gpu_program_profile;
++int aurora_vita_gpu_program_profile = 0;
++namespace aurora::gxm {
++uint32_t g_vitaProgramSkip = 0;
++namespace {
++struct ProgramCount {
++  uint32_t draws = 0;
++  char label[28]{};
++};
++std::unordered_map<uint32_t, ProgramCount> g_programCounts; // render thread
++std::mutex g_programMutex;
++uint32_t g_rank[12]{};
++char g_rankLabel[12][28]{};
++uint32_t g_rankDraws[12]{};
++unsigned g_rankCount = 0, g_programSlot = 0;
++uint32_t g_slotSkippedDraws = 0;
++} // namespace
++void vita_program_note(uint32_t id, const std::string& label) {
++  std::lock_guard guard(g_programMutex);
++  auto& c = g_programCounts[id];
++  if (!c.draws) {
++    const size_t n = std::min(label.size(), sizeof c.label - 1);
++    std::memcpy(c.label, label.data(), n);
++    c.label[n] = 0;
++  }
++  ++c.draws;
++  if (id == g_vitaProgramSkip)
++    ++g_slotSkippedDraws;
++}
++} // namespace aurora::gxm
++
++// Called with the 10 s report: logs the window that ended and sets up the next one.
++extern "C" void aurora_vita_program_profile_step(void (*sink)(const char*), unsigned frames) {
++  using namespace aurora::gxm;
++  if (!aurora_vita_gpu_program_profile) {
++    g_vitaProgramSkip = 0;
++    g_programSlot = 0;
++    return;
++  }
++  g_vitaGpuTiming.store(true);
++  std::lock_guard guard(g_programMutex);
++  const double fr = frames ? frames : 1;
++  char line[1024];
++  if (g_programSlot == 0) {
++    // Rank the programs of the baseline window.
++    std::vector<std::pair<uint32_t, uint32_t>> v;
++    for (auto& [id, c] : g_programCounts)
++      v.emplace_back(c.draws, id);
++    std::sort(v.rbegin(), v.rend());
++    g_rankCount = unsigned(std::min<size_t>(12, v.size()));
++    int len = std::snprintf(line, sizeof line, "vita-gpu-program-rank(slot:program:label:draws/frame)");
++    for (unsigned k = 0; k < g_rankCount; ++k) {
++      g_rank[k] = v[k].second;
++      g_rankDraws[k] = v[k].first;
++      std::memcpy(g_rankLabel[k], g_programCounts[v[k].second].label, sizeof g_rankLabel[k]);
++      len += std::snprintf(line + len, sizeof line - len, " %u:%u:%s:%.1f", k + 1, unsigned(g_rank[k]), g_rankLabel[k], v[k].first / fr);
++      if (len >= int(sizeof line) - 64)
++        break;
++    }
++    sink(line);
++  } else {
++    const unsigned k = g_programSlot - 1;
++    std::snprintf(line, sizeof line, "vita-gpu-program-skip slot=%u program=%u label=%s clipped_draws_per_frame=%.1f (see vita-gpu-frame-ms)",
++                  g_programSlot, unsigned(g_rank[k]), g_rankLabel[k], g_slotSkippedDraws / fr);
++    sink(line);
++  }
++  g_programCounts.clear();
++  g_slotSkippedDraws = 0;
++  g_programSlot = g_rankCount ? (g_programSlot + 1) % (g_rankCount + 1) : 0;
++  g_vitaProgramSkip = g_programSlot ? g_rank[g_programSlot - 1] : 0;
++}
++
+ extern "C" void aurora_vita_log_gpu_scenes() {
+   using namespace aurora::gxm;
+   const uint32_t frameCount = g_vitaSceneShapes[0].count ? g_vitaSceneShapes[0].count : 1;
+diff --git a/lib/gxm/renderer.cpp b/lib/gxm/renderer.cpp
+--- a/lib/gxm/renderer.cpp
++++ b/lib/gxm/renderer.cpp
+@@ -58,6 +58,11 @@
+ extern std::atomic<bool> g_vitaGpuCapRecording;
+ }
+ namespace aurora::gxm { extern std::atomic<unsigned> g_vitaDraws; }
++extern "C" int aurora_vita_gpu_program_profile; // 03.53 device.cpp
++namespace aurora::gxm {
++extern uint32_t g_vitaProgramSkip;
++void vita_program_note(uint32_t id, const std::string& label);
++}
+ extern "C" int aurora_vita_carry_cleared_depth;
+ int aurora_vita_carry_cleared_depth = 1; // 03.50 vita_menu.cpp CARRY CLEARED DEPTH
+ static std::atomic<uint32_t> g_vitaCarriedDepthScenes{0};
+@@ -563,6 +568,26 @@
+     vitaCloudMode = 0;
+   }
+ 
++  // 03.53 GPU PROFILE PROGRAMS: draws per program in the window; the program being measured has
++  // all its pixels clipped (region clip ALL), so the GPU time it saves is its pixel cost.
++  bool vitaProgramClipped = false;
++  void vita_program_profile(GLuint id, const std::string& label) {
++    if (!aurora_vita_gpu_program_profile)
++      return;
++    gxm::vita_program_note(id, label);
++    const bool skip = id == gxm::g_vitaProgramSkip;
++    if (skip != vitaProgramClipped) {
++      sceGxmSetRegionClip(device.context(), skip ? SCE_GXM_REGION_CLIP_ALL : SCE_GXM_REGION_CLIP_NONE, 0, 0, 0, 0);
++      vitaProgramClipped = skip;
++    }
++  }
++  void vita_program_unclip() {
++    if (vitaProgramClipped) {
++      sceGxmSetRegionClip(device.context(), SCE_GXM_REGION_CLIP_NONE, 0, 0, 0, 0);
++      vitaProgramClipped = false;
++    }
++  }
++
+   void prepare(GLuint id) {
+     auto found = programs.find(id);
+ 
+@@ -571,6 +596,7 @@
+ 
+     auto& native = found->second;
+     scene();
++    vita_program_profile(id, native.label);
+     if (!g_vitaSceneTag[0]) {
+       const size_t n = std::min(native.label.size(), sizeof g_vitaSceneTag - 1);
+       std::memcpy(g_vitaSceneTag, native.label.data(), n);
+@@ -911,6 +937,7 @@
+   }
+ 
+   void clear(const float* color, float depth, bool depthOnly) {
++    vita_program_unclip(); // 03.53
+     if (depthOnly && (!state.depth || !state.raster.depthWrite))
+       return;
+ 

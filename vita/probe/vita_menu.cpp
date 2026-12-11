@@ -116,6 +116,7 @@ extern "C" int aurora_vita_clear_depth_first;   // 03.47 aurora common.cpp CLEAR
 extern "C" int tww_vita_async_log;              // 03.48 vita_game_entry.cpp ASYNC LOG
 extern "C" int aurora_vita_sparse_depth_peek;   // 03.48 aurora depth_peek.cpp SPARSE DEPTH PEEK
 extern "C" int aurora_vita_carry_cleared_depth; // 03.50 aurora renderer.cpp CARRY CLEARED DEPTH
+extern "C" int aurora_vita_gpu_program_profile; // 03.53 aurora device.cpp GPU PROFILE PROGRAMS
 extern "C" int tww_vita_j2d_native_text; // 03.19 JUTResFont.cpp/J2DWindow.cpp 2D NATIVE TEXT/WINDOWS
 extern "C" int tww_vita_shadow_offscreen; // d_drawlist.cpp (switchwaker-vita-shadow-offscreen.patch)
 extern "C" int tww_vita_shadow_half_rate; // d_drawlist.cpp (switchwaker-vita-shadow-half-rate.patch)
@@ -175,7 +176,7 @@ void vita_apply_gpu_profile()
 {
     tww_vita_gpu_profile = g_gpuProfile; // 1 all windows, 2 cloud tests only (02.97)
     aurora_vita_set_gpu_profile_skip(0);
-    aurora_vita_set_gpu_timing(g_gpuTiming || g_gpuProfile);
+    aurora_vita_set_gpu_timing(g_gpuTiming || g_gpuProfile || aurora_vita_gpu_program_profile);
 }
 volatile int g_fog = 1;          // read at start-up: 0 FULL, 1 FAST (no range adjustment), 2 OFF
 volatile int g_floatIndirect = 2; // 02.70 read at start-up: plain indirect stages in floats (02.93: 2 = ALL)
@@ -290,6 +291,7 @@ const Item kItems[] = {
     {"shadow_half_rate", "SHADOW SHAPES EVERY 2ND FRAME", &tww_vita_shadow_half_rate, kOnOff, 2, ON_OFF, 1},
     {"demo_realtime", "CUTSCENES IN REAL TIME", &tww_vita_demo_realtime, kOnOff, 2, ON_OFF, 1},
     {"gpu_profile", "GPU PROFILE AUTO (SLOW, LOG)", &g_gpuProfile, kProfileSets, 3, PROFILE, 0},
+    {"gpu_program_profile", "GPU PROFILE PROGRAMS (SLOW, LOG)", (volatile int*)&aurora_vita_gpu_program_profile, kOnOff, 2, ON_OFF, 0},
     {"gpu_hw_profile", "GPU HW PROFILE (NEXT START, PLUGIN)", &g_gpuHwProfile, kOnOff, 2, ON_OFF, 0},
     {"param_buffer", "PARAM BUFFER (NEXT START)", &g_paramBuffer, kParamBuffers, 3, MEGABYTES, 16},
     {"cmpr_bc1", "CMPR AS DXT1 (NEXT START)", &g_cmprBc1, kOnOff, 2, ON_OFF, 1, -1, -1, 0, 0},
@@ -505,7 +507,7 @@ void step(const Item& it, int dir)
         aurora_vita_set_async_offscreen(g_asyncOffscreen);
     if (it.value == &g_renderThread)
         aurora_vita_set_render_thread(g_renderThread);
-    if (it.value == &g_gpuTiming || it.value == &g_gpuProfile)
+    if (it.value == &g_gpuTiming || it.value == &g_gpuProfile || it.value == (volatile int*)&aurora_vita_gpu_program_profile)
         vita_apply_gpu_profile();
     if (it.value == &g_mergeRuns)
         aurora_vita_set_merge_runs(g_mergeRuns);

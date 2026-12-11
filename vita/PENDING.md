@@ -815,8 +815,17 @@ ordenar, no para ms exactos):
 - Resultado 03.51: CARRY CLEARED DEPTH 1,00 escenas/frame en el mar (la escena principal ya no
   carga profundidad); mar ~14,8 fps.
 
-## 03.52 (por probar)
+## 03.52 (probada: viento OK)
 
 - Truco FAVOURABLE WIND (menú de trucos): en el barco, el viento sopla hacia donde apunta.
 - Prueba A/B de FIXED WORLD SHADER (02.22, apagado) ahora que el límite es la GPU.
 - Siguiente: shaders fijos por familias de TEV (censo de las más usadas por píxeles).
+- Resultado 03.52: FIXED WORLD SHADER no se aplica nunca (`eligible=0`): es del camino de dibujo
+  antiguo; el A/B no vale. Cuerdas: no salieron en las salas probadas.
+
+## 03.53 (por probar) — coste de GPU por programa
+
+- GPU PROFILE PROGRAMS (menú, SLOW): ciclo de 13 ventanas de 10 s. La 0 dibuja todo y ordena los
+  programas por dibujos (`vita-gpu-program-rank`); la k recorta todos los píxeles del k-ésimo
+  (region clip ALL) y `vita-gpu-program-skip` + `vita-gpu-frame-ms` dan lo que ahorra.
+- Siguiente: shaders fijos para los programas más caros.
