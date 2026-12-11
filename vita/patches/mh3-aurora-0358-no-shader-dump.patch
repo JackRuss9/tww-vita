@@ -1,0 +1,12 @@
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -2730,7 +2730,7 @@
+   // 03.54: on again for the two programs that GPU PROFILE PROGRAMS (03.53) found costly:
+   // GX_Shader_bf025a13 (clipped: ~15 ms less at sea, ~25 ms in Dragon Roost) and
+   // GX_Shader_b4a947ee (up to 65 draws per frame).
+-  constexpr bool kVitaDumpShaders = true;
++  constexpr bool kVitaDumpShaders = false; // 03.58: dump no longer needed
+   if (kVitaDumpShaders) {
+     static const uint32_t kVitaDumpHashes[] = {0xbf025a13u, 0xb4a947eeu};
+     static uint32_t dumped = 0;

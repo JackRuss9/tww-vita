@@ -247,6 +247,8 @@ extern "C" unsigned tww_vita_shadow_scissor_draws, tww_vita_shadow_scissor_full,
 extern "C" unsigned long long tww_vita_shadow_scissor_area_ppm;
 extern "C" int tww_vita_shadow_clear_rect; // 03.56
 extern "C" unsigned tww_vita_shadow_near_clipped; // 03.57
+extern "C" int tww_vita_shadow_merge_front, tww_vita_shadow_merge_state; // 03.58
+extern "C" unsigned tww_vita_shadow_front_merged;
 extern "C" const unsigned char* tww_vita_shadow_mat(int i, unsigned* size, const char** name);
 extern "C" unsigned tww_vita_shadow_full_overflow, tww_vita_shadow_full_behind, tww_vita_shadow_volume_fallback,
     tww_vita_shadow_clear_scissored, tww_vita_shadow_max_points;
@@ -710,6 +712,9 @@ extern "C" void pc_frame_end()
                               tww_vita_shadow_max_points, tww_vita_shadow_clear_rect, tww_vita_shadow_clear_scissored,
                               tww_vita_shadow_near_clipped);
                     tww_vita_shadow_near_clipped = 0;
+                    probe_log(boot_log, "vita-shadow-merge-front enabled=%d state=%d merged=%u\n", tww_vita_shadow_merge_front,
+                              tww_vita_shadow_merge_state, tww_vita_shadow_front_merged);
+                    tww_vita_shadow_front_merged = 0;
                     static bool s_shadowMatsLogged = false;
                     if (!s_shadowMatsLogged && n) {
                         s_shadowMatsLogged = true;

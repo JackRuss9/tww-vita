@@ -1,0 +1,94 @@
+diff --git a/game/src/d/d_drawlist.cpp b/game/src/d/d_drawlist.cpp
+--- a/game/src/d/d_drawlist.cpp
++++ b/game/src/d/d_drawlist.cpp
+@@ -1387,6 +1387,69 @@
+ }
+ #endif
+ 
++#ifdef __vita__
++#include <string.h>
++#endif
++#ifdef __vita__
++// 03.58 SHADOW MERGE FRONT: the two front-face passes (frontZ: +A where the front face is in front
++// of the scene; frontNoZSub: -A everywhere) net to "-A where the front face is behind the scene".
++// One pass does it: frontZ's list with the z test GREATER and frontNoZSub's subtract blend.
++// Built once from the disc's own lists; nullptr (two passes as before) if they are not as expected.
++extern "C" int tww_vita_shadow_merge_front;
++int tww_vita_shadow_merge_front = 1;
++extern "C" unsigned tww_vita_shadow_front_merged;
++unsigned tww_vita_shadow_front_merged;
++extern "C" int tww_vita_shadow_merge_state; // 0 not built, 1 built, -1 lists not as expected
++int tww_vita_shadow_merge_state;
++static u8 s_vitaFrontMerged[0x40] ATTRIBUTE_ALIGN(32);
++static const u8* vita_shadow_front_merged() {
++    if (!tww_vita_shadow_merge_front || tww_vita_shadow_merge_state < 0)
++        return nullptr;
++    if (tww_vita_shadow_merge_state == 0) {
++        // frontNoZSub: its blend-mode BP write (0x61 0x41 ...) with the subtract bit set.
++        int blend = -1;
++        for (int i = 0; i + 5 <= 0x20; i++) {
++            if (l_frontNoZSubMat[i] == 0x61 && l_frontNoZSubMat[i + 1] == 0x41) {
++                blend = i;
++                break;
++            }
++        }
++        // frontZ: BP writes (5 bytes) and XF writes of one register (9 bytes) until the padding.
++        int end = 0, zmode = -1;
++        while (end < 0x20) {
++            const u8 op = l_frontZMat[end];
++            if (op == 0x61 && end + 5 <= 0x20) {
++                if (l_frontZMat[end + 1] == 0x40)
++                    zmode = end;
++                end += 5;
++            } else if (op == 0x10 && end + 9 <= 0x20 && l_frontZMat[end + 1] == 0 && l_frontZMat[end + 2] == 0) {
++                end += 9;
++            } else {
++                break;
++            }
++        }
++        for (int i = end; i < 0x20; i++) {
++            if (l_frontZMat[i] != 0)
++                zmode = -1; // something we do not parse: keep the original passes
++        }
++        const bool subtract = blend >= 0 && (l_frontNoZSubMat[blend + 3] & 0x08) != 0;
++        if (blend < 0 || zmode < 0 || !subtract || (l_frontZMat[zmode + 4] & 1) == 0 || end + 5 > 0x40) {
++            tww_vita_shadow_merge_state = -1;
++            return nullptr;
++        }
++        memset(s_vitaFrontMerged, 0, sizeof(s_vitaFrontMerged));
++        memcpy(s_vitaFrontMerged, &l_frontNoZSubMat[blend], 5);
++        memcpy(s_vitaFrontMerged + 5, l_frontZMat, end);
++        // ZMODE: bit 0 enable, bits 1-3 function, bit 4 update. GREATER = 4.
++        u8& z = s_vitaFrontMerged[5 + zmode + 4];
++        z = (u8)((z & ~0x0e) | (4 << 1));
++        DCStoreRange(s_vitaFrontMerged, sizeof(s_vitaFrontMerged));
++        tww_vita_shadow_merge_state = 1;
++    }
++    return s_vitaFrontMerged;
++}
++#endif
++
+ /* 8008398C-80083B8C       .text draw__18dDlst_shadowReal_cFv */
+ void dDlst_shadowReal_c::draw() {
+     if (mState != 1)
+@@ -1451,12 +1514,20 @@
+     if (vitaRect != 2 || tww_vita_shadow_scissor != 2) {
+ #endif
+     GXCallDisplayList(l_shadowVolDL, 0x40);
++#ifdef __vita__
++    if (const u8* merged = vita_shadow_front_merged()) {
++        GXCallDisplayList((void*)merged, 0x40);
++        GXCallDisplayList(l_shadowVolDL, 0x40);
++        tww_vita_shadow_front_merged++;
++    } else {
++#endif
+     GXCallDisplayList(l_frontZMat, 0x20);
+     GXCallDisplayList(l_shadowVolDL, 0x40);
+     GXCallDisplayList(l_frontNoZSubMat, 0x20);
+     GXCallDisplayList(l_shadowVolDL, 0x40);
+ #ifdef __vita__
+     }
++    }
+ #endif
+     GXCallDisplayList(l_shadowProjMat, 0x40);
+ 
