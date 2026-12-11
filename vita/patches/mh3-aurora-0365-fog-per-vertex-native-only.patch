@@ -1,0 +1,31 @@
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -1088,6 +1088,9 @@
+ // interpolated (perspective-correct) instead of per pixel; exact when the fog depth is linear in
+ // eye depth (GXSetFog with the camera's near/far), the usual case.
+ int g_vitaFogPerVertex = 1;
++// 03.65: native world materials only. The GX-path vertex shaders (vertex pulling, ~15 KB of Cg)
++// had to be compiled again on the Vita for the new fog line: 164 vertex compiles, ~34 min, and
++// three hit the compiler's memory cap and were not drawn (an enemy of the Wind Temple).
+ std::atomic<unsigned> g_vitaFloatIndirectNativeBuilt{0};
+ unsigned g_vitaTexAliasStages = 0;     // 02.93: TEV stages that sample a lower map holding the same image
+ unsigned g_vitaSharedSamples = 0;      // 02.93: texture reads reused from an earlier stage
+@@ -2129,7 +2132,7 @@
+         "};";
+     uniBufAttrs += "\n    Fog fog;";
+ 
+-    if (fogVarying && (config.fogType & 0x8u) == 0 && g_vitaFogPerVertex) {
++    if (fogVarying && (config.fogType & 0x8u) == 0 && g_vitaFogPerVertex && nativeVertices) {
+       fragmentFn += "\n    // Fog (03.64 per vertex)"
+                     "\n    float fogZe = in.fogzw.x;";
+     } else if (fogVarying) {
+@@ -2688,7 +2691,7 @@
+     gl_Position = aur_position(out_pos);{3})""",
+                                                      vtxInAttrs, vtxXfrAttrsPre, vtxXfrAttrs,
+                                                      !fogVarying ? "" :
+-                                                     ((config.fogType & 0x8u) == 0 && g_vitaFogPerVertex) ?
++                                                     ((config.fogType & 0x8u) == 0 && g_vitaFogPerVertex && nativeVertices) ?
+                                                      "\n    float vitaFogDen = ubuf.fog.vita_depth.x * out_pos.w + ubuf.fog.vita_depth.y * out_pos.z;"
+                                                      "\n    vitaFogDen = abs(vitaFogDen) > 1e-20 ? vitaFogDen : 1e-20;"
+                                                      "\n    v_fogzw = vec2(ubuf.fog.range_base.z * out_pos.w / vitaFogDen, out_pos.w);" :

@@ -974,9 +974,19 @@ ordenar, no para ms exactos):
 - Zonas lentas: kazeB 9,6 fps (GPU 55 ms de espera), MajyuE 11,2, M_NewD2 sala 2 12,5, M_DragB 12,9,
   Siren 13,2.
 
-## 03.64 (por probar) — FOG PER VERTEX
+## 03.64 (problemas: 164 shaders de vértice recompilados, ~34 min; 3 no compilan y no se dibujan) — FOG PER VERTEX
 
 - FOG PER VERTEX (NEXT START, ON): la profundidad de niebla en perspectiva se calcula por vértice y
   se interpola; el píxel solo hace clamp y mezcla (~5 instrucciones menos en casi todos los
   materiales con niebla). Exacta si la niebla es lineal en la profundidad del ojo (GXSetFog con el
   near/far de la cámara). Comparar a ojo el horizonte del mar, suelos grandes y la niebla cercana.
+
+## 03.65 (por probar) — FOG PER VERTEX solo en materiales nativos
+
+- 03.64: la línea de niebla en el vértice cambió también los shaders de vértice de la ruta GX
+  (lectura de vértices por textura, ~15 KB de Cg): 164 compilaciones de vértice (~2000 s); tres
+  (`7d4452587e3f9aef_v` GX Shader 7d957b7e, `37c32d3ebb15c460_v`, `40f5b4dadefbc402_v` GX Shader
+  4868714d) agotaron la memoria del compilador o lo colgaron y quedaron sin dibujar (un enemigo
+  del Templo del Viento).
+- Ahora solo los materiales nativos (World GXM, shaders de vértice pequeños) llevan la niebla por
+  vértice; la ruta GX vuelve a sus shaders del banco.
