@@ -1,0 +1,26 @@
+diff --git a/lib/gfx/depth_peek.cpp b/lib/gfx/depth_peek.cpp
+--- a/lib/gfx/depth_peek.cpp
++++ b/lib/gfx/depth_peek.cpp
+@@ -234,17 +234,19 @@
+   if (sparse) {
+     ++g_sinceFull;
+     const int32_t w = static_cast<int32_t>(dstSize.x), h = static_cast<int32_t>(dstSize.y);
+-    gl::set_scissor_enabled(true);
++    // 03.49: the patch is the viewport, not a scissor: the target has no depth surface, and the
++    // GXM pixel clip that a scissor needs failed there (805b001f, 03.48). The shader maps
++    // gl_FragCoord, which the viewport does not change, so each pixel reads the same source.
+     for (unsigned i = 0; i < pointCount; ++i) {
+       const int32_t px = std::clamp<int32_t>(points[i][0] - int32_t(kPatch / 2), 0, std::max(w - int32_t(kPatch), 0));
+       const int32_t rows[2] = {points[i][1], h - 1 - points[i][1]};
+       for (int32_t row : rows) {
+         const int32_t py = std::clamp<int32_t>(row - int32_t(kPatch / 2), 0, std::max(h - int32_t(kPatch), 0));
+-        gl::set_scissor(px, py, std::min<int32_t>(kPatch, w), std::min<int32_t>(kPatch, h));
++        gl::set_viewport(px, py, std::min<int32_t>(kPatch, w), std::min<int32_t>(kPatch, h), 0.f, 1.f);
+         gl::draw_fullscreen(program);
+       }
+     }
+-    gl::set_scissor_enabled(false);
++    gl::set_viewport(0, 0, w, h, 0.f, 1.f);
+     g_sparseSnapshots.fetch_add(1, std::memory_order_relaxed);
+     g_sparsePatches.fetch_add(pointCount, std::memory_order_relaxed);
+   } else {

@@ -767,7 +767,7 @@ ordenar, no para ms exactos):
   `l_shadowVolDL`/`l_shadowVolumeDL` (punto 5), `dWood` arbustos, `l_bonboriDL`, `l_YfloorDL`.
   Tirón cada 10 s = escritura síncrona del informe del log (~400 ms). Cuerdas: no salieron.
 
-## 03.48 (por probar)
+## 03.48 (fallida: se cerraba tras el título; ver 03.49)
 
 - ASYNC LOG: el log va a un búfer y lo escribe un hilo de baja prioridad (`vita-async-log`).
 - Registro de tirones `vita-hitches` (frames de 150 ms o más: shaders, informe, log pendiente).
@@ -776,3 +776,9 @@ ordenar, no para ms exactos):
 - `vita-gpu-frame-sequence`: las escenas de un frame en orden, para decidir el recorte del inicio.
 - Prueba: mar con sol (destello del sol al taparlo con la vela o una isla), y 3-4 min con
   GPU PROFILE AUTO en el mar.
+
+## 03.49 (por probar) — arreglo de la 03.48
+
+- 03.48 se cerraba tras el título: `GXM draw exact pixel clip mask failed: 805b001f`. SPARSE DEPTH
+  PEEK usaba recortes (scissor) sobre un destino sin profundidad. Ahora cada parche es el viewport.
+- Las pruebas son las mismas de la 03.48.
