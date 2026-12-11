@@ -1,0 +1,107 @@
+diff --git a/game/src/d/actor/d_a_bg.cpp b/game/src/d/actor/d_a_bg.cpp
+--- a/game/src/d/actor/d_a_bg.cpp
++++ b/game/src/d/actor/d_a_bg.cpp
+@@ -3,6 +3,7 @@
+ // Translation Unit: d_a_bg.cpp
+ //
+ 
++#include <string.h>
+ #include "d/dolzel.h" // IWYU pragma: keep
+ #include "d/actor/d_a_bg.h"
+ #include "d/actor/d_a_player_main.h"
+@@ -41,6 +42,68 @@
+ // 02.69: shapes per kind for the archive report (d_resorce.cpp): prepared, NBT, unsupported.
+ unsigned tww_vita_shape_stats[3];
+ 
++// tww-vita 03.46 POINT 2 CENSUS: every shape list of the archives' models with its archive and
++// kind (0 prepared-able, 1 NBT normals, 2 direct or unsupported attributes, 3 skinned off), so
++// the log can name the lists that still go by GX (vita_gxm_frames.cpp).
++extern "C" int tww_vita_native_skinned;
++static bool tww_vita_native_skinned_flag();
++struct VitaListName {
++    const void* list;
++    char name[12];
++    u8 kind;
++};
++static VitaListName s_vitaListNames[4096];
++extern "C" void tww_vita_note_model_lists(const char* name, J3DModelData& model) {
++    const bool skinnedOff = model.getWEvlpMtxNum() && !tww_vita_native_skinned_flag();
++    for (u16 i = 0; i < model.getShapeNum(); ++i) {
++        const auto* shape = model.getShapeNodePointer(i);
++        if (!shape || !shape->getVtxDesc())
++            continue;
++        u8 kind = 0;
++        if (shape->getNBTFlag())
++            kind = 1;
++        for (const auto* attr = shape->getVtxDesc(); kind == 0 && attr->attr != GX_VA_NULL; ++attr) {
++            if (attr->type == GX_NONE)
++                continue;
++            if (!((attr->attr < GX_VA_POS && attr->type == GX_DIRECT) ||
++                  (attr->attr >= GX_VA_POS && attr->attr <= GX_VA_TEX7 && (attr->type == GX_INDEX8 || attr->type == GX_INDEX16))))
++                kind = 2;
++        }
++        if (kind == 0 && skinnedOff)
++            kind = 3;
++        for (u32 j = 0; j < shape->getMtxGroupNum(); ++j) {
++            const auto* draw = shape->getShapeDraw(j);
++            if (!draw)
++                continue;
++            const void* list = draw->getDisplayList();
++            u32 h = u32((reinterpret_cast<uintptr_t>(list) >> 3) * 2654435761u) >> 20;
++            for (u32 k = 0; k < 4096; ++k, h = (h + 1) & 4095) {
++                auto& e = s_vitaListNames[h];
++                if (e.list == list || e.list == nullptr) {
++                    e.list = list;
++                    strncpy(e.name, name, sizeof e.name - 1);
++                    e.name[sizeof e.name - 1] = 0;
++                    e.kind = kind;
++                    break;
++                }
++            }
++        }
++    }
++}
++extern "C" const char* tww_vita_list_name(const void* list, int* kind) {
++    u32 h = u32((reinterpret_cast<uintptr_t>(list) >> 3) * 2654435761u) >> 20;
++    for (u32 k = 0; k < 4096; ++k, h = (h + 1) & 4095) {
++        const auto& e = s_vitaListNames[h];
++        if (e.list == nullptr)
++            return nullptr;
++        if (e.list == list) {
++            *kind = e.kind;
++            return e.name;
++        }
++    }
++    return nullptr;
++}
++
+ static void prepare_room_shapes(const void* owner, J3DModelData& model, unsigned nativeMode) {
+     for (u16 i = 0; i < model.getShapeNum(); ++i) {
+         const auto* shape = model.getShapeNodePointer(i);
+@@ -111,6 +174,7 @@
+ // skinned on the CPU swap their position arrays per frame, and the worker then sees arrays
+ // that do not match the registered ones and draws them through GX as before.
+ extern "C" int tww_vita_native_skinned;
++static bool tww_vita_native_skinned_flag() { return tww_vita_native_skinned != 0; }
+ 
+ void tww_vita_register_world_model(const void* owner, J3DModelData& model) {
+     if ((model.getWEvlpMtxNum() && !tww_vita_native_skinned) ||
+diff --git a/game/src/d/d_resorce.cpp b/game/src/d/d_resorce.cpp
+--- a/game/src/d/d_resorce.cpp
++++ b/game/src/d/d_resorce.cpp
+@@ -28,6 +28,7 @@
+ void tww_vita_register_world_model(const void* owner, J3DModelData& model);
+ void tww_vita_unregister_windfall_objects(const void* owner);
+ void tww_vita_register_dynamic_model(const void* owner, J3DModelData& model);
++extern "C" void tww_vita_note_model_lists(const char* name, J3DModelData& model); // 03.46
+ extern unsigned tww_vita_shape_stats[3];
+ namespace pc { void writef(int, const char*, ...); }
+ 
+@@ -63,6 +64,7 @@
+                     if (!known && tww_vita_link_native_model_count < 32)
+                         tww_vita_link_native_models[tww_vita_link_native_model_count++] = loaded[index];
+                 }
++                tww_vita_note_model_lists(resource.getArchiveName(), *static_cast<J3DModelData*>(loaded[index]));
+                 if (deformable)
+                     tww_vita_register_dynamic_model(&resource, *static_cast<J3DModelData*>(loaded[index]));
+                 else

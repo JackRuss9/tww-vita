@@ -276,6 +276,8 @@ extern "C" int aurora_vita_auto_immediate; // 03.38
 extern "C" unsigned aurora_vita_auto_immediate_stats[8];
 extern "C" void GXVitaAutoImmediateStats(uint32_t* out25);
 extern "C" uint32_t GXVitaLitQuads();
+extern "C" uint32_t GXVitaShapeCensus(uintptr_t* addrs, uint32_t* counts, uint32_t* bytes, uint32_t* first, uint32_t max); // 03.46
+extern "C" const char* tww_vita_list_name(const void* list, int* kind);
 extern "C" uint32_t GXVitaBeginCensus2(uintptr_t* callers, uint32_t* calls, uint32_t* verts, uint32_t* layout, uint32_t max);
 extern "C" uint32_t GXVitaAutoImmediateGxCallers(uint32_t* callers, uint32_t* counts, uint32_t* whys, uint32_t max);
 extern "C" void GXVitaNativeQuadTiming(uint32_t* out6);
@@ -729,6 +731,21 @@ extern "C" void pc_frame_end()
                                 GXVitaPreparedRegStats(pr);
                                 probe_log(boot_log, "vita-prepared-register ok=%u failed_parse=%u already=%u over_budget=%u no_mapping=%u mode0_kb=%u/4096\n",
                                           unsigned(pr[4]), unsigned(pr[0]), unsigned(pr[1]), unsigned(pr[2]), unsigned(pr[3]), unsigned(pr[5] / 1024));
+                            }
+                            {
+                                // 03.46 POINT 2 CENSUS: shape lists still drawn by GX.
+                                uintptr_t sa[12];
+                                uint32_t sn[12], sb[12], sf[12];
+                                const uint32_t m = GXVitaShapeCensus(sa, sn, sb, sf, 12);
+                                char line[900];
+                                int len = snprintf(line, sizeof line, "vita-gx-shapes(archive:kind:first_cmd:bytes:calls/frame)");
+                                for (uint32_t k = 0; k < m && len < (int)sizeof line - 60; ++k) {
+                                    int kind = -1;
+                                    const char* name = tww_vita_list_name(reinterpret_cast<const void*>(sa[k]), &kind);
+                                    len += snprintf(line + len, sizeof line - len, " %s:%d:%02x:%u:%.1f", name ? name : "?", kind,
+                                                    unsigned(sf[k]), unsigned(sb[k]), sn[k] / fr);
+                                }
+                                probe_log(boot_log, "%s\n", line);
                             }
                             probe_log(boot_log, "vita-native-quad-cache enabled=%d hits_per_frame=%.1f misses_per_frame=%.1f stale=%u batch_full=%u\n",
                                       aurora_vita_n2d_cache, qc[0] / fr, qc[1] / fr, unsigned(qc[2]), unsigned(qc[3]));

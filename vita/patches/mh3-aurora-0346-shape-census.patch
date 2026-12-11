@@ -1,0 +1,65 @@
+diff --git a/lib/dolphin/gx/GXDispList.cpp b/lib/dolphin/gx/GXDispList.cpp
+--- a/lib/dolphin/gx/GXDispList.cpp
++++ b/lib/dolphin/gx/GXDispList.cpp
+@@ -167,6 +167,52 @@
+   return true;
+ }
+ 
++// tww-vita 03.46 POINT 2 CENSUS: shape lists that still go by GX, by address (the probe maps them
++// to their archive), with their first command (0x80-0xB8 a draw, 0x08 CP, 0x10 XF, 0x61 BP) and
++// whether a prepared shape exists for them.
++static const void* s_shapeAddr[128];
++static u32 s_shapeCount[128], s_shapeBytes[128], s_shapeFirst[128];
++static void vita_shape_census(const void* data, u32 nbytes) {
++  const auto* b = static_cast<const u8*>(data);
++  u32 first = 0;
++  for (u32 i = 0; i < nbytes; ++i)
++    if (b[i]) {
++      first = b[i];
++      break;
++    }
++  u32 h = u32((reinterpret_cast<uintptr_t>(data) >> 3) * 2654435761u) >> 25;
++  for (u32 i = 0; i < 128; ++i, h = (h + 1) & 127) {
++    if (s_shapeAddr[h] == data || s_shapeAddr[h] == nullptr) {
++      s_shapeAddr[h] = data;
++      ++s_shapeCount[h];
++      s_shapeBytes[h] = nbytes;
++      s_shapeFirst[h] = first;
++      return;
++    }
++  }
++}
++extern "C" u32 GXVitaShapeCensus(uintptr_t* addrs, u32* counts, u32* bytes, u32* first, u32 max) {
++  u32 n = 0;
++  for (; n < max; ++n) {
++    u32 best = 128;
++    for (u32 i = 0; i < 128; ++i)
++      if (s_shapeAddr[i] && s_shapeCount[i] && (best == 128 || s_shapeCount[i] > s_shapeCount[best]))
++        best = i;
++    if (best == 128)
++      break;
++    addrs[n] = reinterpret_cast<uintptr_t>(s_shapeAddr[best]);
++    counts[n] = s_shapeCount[best];
++    bytes[n] = s_shapeBytes[best];
++    first[n] = s_shapeFirst[best];
++    s_shapeCount[best] = 0;
++  }
++  for (u32 i = 0; i < 128; ++i) {
++    s_shapeAddr[i] = nullptr;
++    s_shapeCount[i] = 0;
++  }
++  return n;
++}
++
+ // Called when a stage is created (vita_runtime_hooks.cpp): the lists of the last stage go.
+ extern "C" void aurora_vita_auto_lists_reset() {
+   aurora_vita_unregister_prepared_shapes(&s_autoListOwner);
+@@ -409,6 +455,8 @@
+       note_list_content(data, nbytes, materialOrigin >= 0 ? 0 : 1);
+     if (!prepared)
+       note_gx_list(caller, nbytes, materialOrigin >= 0);
++    if (!prepared && materialOrigin < 0)
++      vita_shape_census(data, nbytes);
+     // 02.52: a prepared shape is geometry only; anything else may load BP registers.
+     // 03.18: every list that is not prepared goes through the filter (shape set-up lists too:
+     // in 03.17 they forgot the shadow between materials, so only 18% of the BP writes dropped).

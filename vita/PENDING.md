@@ -730,9 +730,18 @@ ordenar, no para ms exactos):
   velas/banderas (líneas y telas), menús y ventanas, mapa. NATIVE TEV STAGES ON/OFF si algo cambia.
 - En el log: `vita-auto-immediate-gx-callers` debería quedar casi vacío salvo sombras y `dDlst_2Dm`.
 
-## 03.45 (por probar)
+## 03.45 (probada: todo correcto; vela del barco bien, iluminados 124-203 quads/frame)
 
 - Navegar viendo la vela del barco y banderas/telas (iluminación por vértice): deben verse igual;
   NATIVE VERTEX LIGHTING ON/OFF si algo cambia. Cuerdas/cadenas.
 - Pendiente para la fase GPU (shaders fijos): estela del barco, bordes del mar y estelas JPA con
   textura indirecta. `dDlst_2Dm` (dos texturas) y sombras (punto 5).
+
+## 03.46 (por probar) — punto 2, censo de modelos
+
+- Estado tras 03.45: puntos 1 y 3 cerrados (salvo `dDlst_2Dm`, ~3/frame); del 4 quedan la estela
+  del barco, bordes del mar y `JPADrawExecStripe` (textura indirecta) para la fase GPU; sombras al 5.
+- 03.46 sólo mide: `vita-gx-shapes` nombra las listas de formas que aún van por GX (archivo, tipo
+  0 preparable / 1 NBT / 2 atributos directos / 3 skinned off, primer comando, bytes, llamadas/frame).
+- Probar: mar con Isla Initia a la vista, entrar en Initia (casas, NPC), y si se puede una mazmorra.
+- Siguiente (03.47+): preparar las listas que salgan más en el censo según su tipo.
