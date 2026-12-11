@@ -1,0 +1,63 @@
+diff --git a/lib/gx/fifo.cpp b/lib/gx/fifo.cpp
+--- a/lib/gx/fifo.cpp
++++ b/lib/gx/fifo.cpp
+@@ -509,6 +509,23 @@
+   uint32_t needed = detail::sBufferSize + length;
+   uint32_t newCap = std::max(detail::sBufferCapacity * 2, needed);
+   auto* grown = static_cast<uint8_t*>(realloc(detail::sBufferData, newCap));
++#ifdef __vita__
++  if (grown == nullptr && sThreaded && !tWorker && !foreign() && !detail::sInDisplayList) {
++    // tww-vita 03.66: no heap for a bigger FIFO (Hyroom after a failed shader compile, 03.65):
++    // drop the processed bytes as at 8 MB instead of stopping the game.
++    const uint32_t done = sPublished.load(std::memory_order_acquire);
++    if (done != 0 && sProcessed.load(std::memory_order_acquire) == done) {
++      compact_owned();
++      aurora_vita_fifo_compacted(done);
++      ++g_vitaGrowCompactions;
++      if (detail::sBufferSize + length <= detail::sBufferCapacity) {
++        std::memcpy(detail::sBufferData + detail::sBufferSize, data, length);
++        detail::sBufferSize += length;
++        return;
++      }
++    }
++  }
++#endif
+   if (grown == nullptr) {
+     Log.fatal("GX FIFO: could not grow from {} to {} bytes (out of memory)", detail::sBufferCapacity, newCap);
+   }
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -384,7 +384,10 @@
+   const size_t limit = _newlib_heap_size_user;
+   const size_t used = size_t(mi.uordblks);
+   const size_t room = limit > used ? limit - used : 0;
+-  const size_t margin = 12u << 20;
++  // 03.66: 24 MB. A vertex program that fails in the compiler keeps what it took from the heap
++  // (03.65, kaze: 28 MB never came back, the game was left with ~1 MB and stopped at the next
++  // FIFO growth); with this margin a failed compile still leaves the game room to run.
++  const size_t margin = 24u << 20;
+   size_t cap = room > margin ? room - margin : 0;
+   cap = std::min(cap, size_t(64u << 20));
+   // 03.24: the 40 MB floor gave the compiler the whole heap once the game used more than ~44 MB
+@@ -392,7 +395,7 @@
+   // of the game failed and the depth peek wrote through the null pointer). Now at most what
+   // leaves the game 12 MB, or 6 MB when that is less than 16 MB.
+   if (cap < (16u << 20)) {
+-    const size_t smallMargin = 6u << 20;
++    const size_t smallMargin = 16u << 20; // 03.66: 16 MB (was 6)
+     cap = room > smallMargin ? std::min(size_t(16u << 20), room - smallMargin) : 0;
+   }
+   kOverflowCap = cap;
+@@ -869,8 +872,9 @@
+     ShaderLog.info("Compiler returned {} {} ok={} bytes={} elapsed_ms={} t_ms={}", shaderId, options,
+                    result != nullptr, compiledSize, elapsed, sceKernelGetSystemTimeWide() / 1000);
+ #else
+-    ShaderLog.info("Compiler returned {} {} ok={} bytes={} elapsed_ms={} heap_overflow_peak_kb={} cap_kb={}", shaderId,
+-                   options, result != nullptr, compiledSize, elapsed, g_overflowPeak / 1024, kOverflowCap / 1024);
++    ShaderLog.info("Compiler returned {} {} ok={} bytes={} elapsed_ms={} heap_overflow_peak_kb={} cap_kb={} kept_kb={}", shaderId,
++                   options, result != nullptr, compiledSize, elapsed, g_overflowPeak / 1024, kOverflowCap / 1024,
++                   g_overflowBytes / 1024); // 03.66: heap the compiler still holds
+ #endif
+     return result;
+   };

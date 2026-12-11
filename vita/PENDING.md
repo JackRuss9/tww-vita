@@ -981,7 +981,7 @@ ordenar, no para ms exactos):
   materiales con niebla). Exacta si la niebla es lineal en la profundidad del ojo (GXSetFog con el
   near/far de la cámara). Comparar a ojo el horizonte del mar, suelos grandes y la niebla cercana.
 
-## 03.65 (por probar) — FOG PER VERTEX solo en materiales nativos
+## 03.65 (probada: cierre en Hyroom por memoria, ver 03.66) — FOG PER VERTEX solo en materiales nativos
 
 - 03.64: la línea de niebla en el vértice cambió también los shaders de vértice de la ruta GX
   (lectura de vértices por textura, ~15 KB de Cg): 164 compilaciones de vértice (~2000 s); tres
@@ -990,3 +990,28 @@ ordenar, no para ms exactos):
   del Templo del Viento).
 - Ahora solo los materiales nativos (World GXM, shaders de vértice pequeños) llevan la niebla por
   vértice; la ruta GX vuelve a sus shaders del banco.
+
+## GPU HW PROFILE con la 03.65 (35 capturas, 11 dic)
+
+| Zona | Reparto del tiempo de fragmentos |
+|---|---|
+| Mar (sala 20) | cielo 46 % (dibujos sin nombre 32 %), 2D 22 %, actores 19 % (sombras 16 %), post 7 % |
+| Caverna del Dragón entrada | actores 52 % (alpha_model 23 %, sombras 27 %), post/maskoff 17 %, mundo 18 % |
+| Caverna sala 2 | actores 30 %, mundo 23 %, post 23 %, xlu_bg 17 % |
+| Isla del Bosque (Omori) | cielo 43 %, actores 29 %, mundo 16 % |
+| Bosque Prohibido (kindan) | cielo 50 %, actores 28 % (alpha_model 16 %), xlu 8 % |
+| Hyrule / sala del castillo | post 47-68 %: profundidad de campo (dof) 30-39 % + TexCopyConv Z16 9-13 % |
+| Templo del Viento (kaze) | 2D 43 %, actores 24 %, xlu 11 % |
+
+- Candidatos: cielo (sprites/nubes sin nombre), DoF de Hyrule (y su copia Z16 de 196
+  instrucciones), `alpha_model`, `post/maskoff`, el 2D del mar y del Templo del Viento, sombras.
+
+## 03.66 (por probar) — cierre por memoria
+
+- 03.65: un shader de vértice GX (`55238c6d2e486e96_v`, Templo del Viento) falló en el
+  compilador y se quedó con ~28 MB del heap del juego; al llegar a Hyroom la FIFO de GX no pudo
+  crecer de 4 a 8 MB y el juego se cerró. Ahora el compilador deja siempre 24 MB al juego (16 MB
+  con poco margen) y la FIFO, si no puede crecer, descarta lo ya procesado en vez de cerrar.
+  Log `kept_kb=` en `Compiler returned`.
+- Siguen sin dibujarse objetos cuyos shaders de vértice GX no compilan (`37c32d3e`, `55238c6d`,
+  y los de la 03.64): pendiente hacer más pequeños esos shaders.
