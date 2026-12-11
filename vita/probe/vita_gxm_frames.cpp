@@ -234,6 +234,7 @@ extern "C" void aurora_vita_fixed_world_tev_stats(uint32_t* stats);
 extern "C" void aurora_vita_log_waits(unsigned frames);
 extern "C" void aurora_vita_log_gpu_scenes();
 extern "C" void aurora_vita_program_profile_step(void (*sink)(const char*), unsigned frames); // 03.53
+extern "C" void aurora_vita_shader_dictionary_step(void (*sink)(const char*), unsigned frames); // 03.60
 extern "C" void aurora_vita_razor_report(void (*sink)(const char* line));
 static void razor_sink(const char* line) { probe_log(boot_log, "%s", line); }
 extern "C" void aurora_vita_set_gpu_profile_skip(int skip);
@@ -964,6 +965,7 @@ extern "C" void pc_frame_end()
             probe_log(boot_log, "vita-gpu-profile window=%s fps_x10=%u\n", aurora_vita_gpu_profile_skip_name(profile_skip), submitted);
         aurora_vita_log_gpu_scenes();
         aurora_vita_program_profile_step(copies_sink, submitted); // 03.53 GPU PROFILE PROGRAMS
+        aurora_vita_shader_dictionary_step(copies_sink, submitted); // 03.60 SHADER DICTIONARY
         aurora_vita_razor_report(razor_sink); // 02.98 RAZOR METRICS
         if (diag_step >= 0) {
             diag_fast = submitted >= 120 ? diag_fast + 1 : 0;

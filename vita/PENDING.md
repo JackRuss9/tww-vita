@@ -892,9 +892,26 @@ ordenar, no para ms exactos):
 - A probar: sombras iguales ON/OFF (Link, barco, enemigos, también con la cámara cerca) y GPU
   TIMING ON/OFF en el mismo sitio.
 
-## 03.59 (por probar) — Settings en orden alfabético
+## 03.59 (probada) — Settings en orden alfabético
 
 - SHOW FPS y RESOLUTION primero; el resto por orden alfabético de su nombre.
 - Guardado de `settings.txt`: el búfer de 1024 bytes ya no cabía (~1,7 KB) y se salía de él;
   ahora 8 KB y se detiene al llenarse. Comprobar que las opciones del final de la lista se
   guardan al reiniciar.
+
+## Perfil por programa tras la 03.59 (mar, 11 dic)
+
+- GPU PROFILE PROGRAMS: ningún programa domina; recortar cualquiera ahorra 0-5 ms (ruido ±4 ms).
+  La escena principal (~47 ms) está repartida entre muchos "World GXM Native material".
+- Banco de shaders (análisis fuera de la consola de `cache.pack`): 2276 programas de fragmento,
+  mediana 31 instrucciones USSE, p90 151, 142 con 200 o más (máx. 1039).
+
+## 03.60 (por probar) — SHADER DICTIONARY
+
+- Opción SHADER DICTIONARY (LOG), OFF por defecto. Por shader de fragmento (hash de su fuente):
+  dibujos, píxeles sombreados (prueba de visibilidad de GXM, un contador por shader) e
+  instrucciones del programa compilado (cabecera GXP). Cada 10 s: `vita-shader-dict-total` y
+  `vita-shader-dict(rank:hash:label:instr:draws/f:kpix/f:cost%)`, coste = píxeles x instrucciones.
+  Las fuentes (main()) de los del top van una vez a `ux0:data/tww/vita-shader-dict.txt`.
+- Uso: activarla, reiniciar el juego (las fuentes solo se guardan de shaders creados con la opción
+  activa) y recorrer zonas. Con eso se escriben los shaders fijos (03.61+) por orden de coste.

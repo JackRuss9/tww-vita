@@ -1,0 +1,284 @@
+diff --git a/lib/gxm/device.cpp b/lib/gxm/device.cpp
+--- a/lib/gxm/device.cpp
++++ b/lib/gxm/device.cpp
+@@ -26,7 +26,12 @@
+ #include <stdexcept>
+ #include <string>
+ #include <set>
++#include <memory>
++#include <vector>
+ #include "../vita_wall.hpp"
++#include <psp2/io/fcntl.h>
++#include "memory.hpp"
++namespace aurora::gxm { void vita_dict_scene_begin(SceGxmContext* context); }
+ 
+ // These firmware exports are in the SDK stub library but absent from its header.
+ extern "C" void sceGxmDepthStencilSurfaceSetBackgroundMask(SceGxmDepthStencilSurface*, SceBool);
+@@ -643,6 +648,7 @@
+   // No fragment-to-vertex resource edge requires an explicit dependency.
+   {
+     AURORA_VITA_WALL(WallBeginScene);
++    vita_dict_scene_begin(m_context); // 03.60 SHADER DICTIONARY: visibility buffer, outside a scene
+     check(sceGxmBeginScene(m_context, 0, found->second, nullptr, nullptr, sync, color, depth), "begin scene");
+   }
+   forget_raster_state();
+@@ -1244,3 +1250,161 @@
+   out[2] = sceGxmShaderPatcherGetVertexUsseMemAllocated(device->patcher()) / 1024;
+   out[3] = sceGxmShaderPatcherGetFragmentUsseMemAllocated(device->patcher()) / 1024;
+ }
++
++
++// 03.60 SHADER DICTIONARY (vita_menu.cpp): per fragment shader (source hash) the draws, the pixels it
++// shades (GXM visibility test, one counter per shader) and the instructions of its compiled
++// fragment program, so the shaders worth a fixed replacement are the ones with the most
++// pixels x instructions. The source of the costly ones goes once to ux0:data/tww/vita-shader-dict.txt.
++extern "C" int aurora_vita_shader_dictionary;
++int aurora_vita_shader_dictionary = 0;
++namespace aurora::gxm {
++namespace {
++constexpr unsigned kDictSlots = 1024, kDictCores = 4;
++struct DictEntry {
++  uint64_t hash = 0;
++  char label[32]{};
++  uint16_t instr = 0, instr2 = 0;
++  bool discard = false, dumped = false;
++  uint32_t draws = 0;
++  uint32_t lastCount = 0;
++  uint64_t totalPixels = 0, totalDraws = 0;
++  std::shared_ptr<const std::string> source;
++};
++std::mutex g_dictMutex;
++DictEntry g_dict[kDictSlots];
++std::unordered_map<uint64_t, uint16_t> g_dictSlot;
++unsigned g_dictUsed = 1; // slot 0: shaders once the table is full
++MappedMemory g_dictBuffer;
++bool g_dictBufferSet = false, g_dictFailed = false;
++std::atomic<uint32_t> g_dictScenesSet{0};
++} // namespace
++
++void vita_dict_scene_begin(SceGxmContext* context) {
++  if (!aurora_vita_shader_dictionary || g_dictBufferSet || g_dictFailed)
++    return;
++  int error = 0;
++  g_dictBuffer = MappedMemory::try_allocate(kDictSlots * 4 * kDictCores, MappedMemory::Kind::Main, "aurora_vis", &error);
++  if (!g_dictBuffer.data()) {
++    g_dictFailed = true;
++    return;
++  }
++  std::memset(g_dictBuffer.data(), 0, g_dictBuffer.size());
++  if (sceGxmSetVisibilityBuffer(context, g_dictBuffer.data(), kDictSlots * 4) < 0) {
++    g_dictFailed = true;
++    return;
++  }
++  g_dictBufferSet = true;
++}
++
++bool vita_dict_ready() { return g_dictBufferSet; }
++
++// Render thread, per draw while the dictionary is on: the shader's counter slot.
++unsigned vita_dict_note(uint64_t hash, const std::string& label, uint16_t instr, uint16_t instr2, bool discard,
++                        const std::shared_ptr<const std::string>& source) {
++  std::lock_guard guard(g_dictMutex);
++  auto found = g_dictSlot.find(hash);
++  unsigned slot;
++  if (found != g_dictSlot.end()) {
++    slot = found->second;
++  } else {
++    slot = g_dictUsed < kDictSlots ? g_dictUsed++ : 0;
++    g_dictSlot.emplace(hash, uint16_t(slot));
++    if (slot) {
++      auto& e = g_dict[slot];
++      e.hash = hash;
++      const size_t n = std::min(label.size(), sizeof e.label - 1);
++      std::memcpy(e.label, label.data(), n);
++      e.label[n] = 0;
++      for (size_t i = 0; i < n; ++i)
++        if (e.label[i] == ' ' || e.label[i] == ':')
++          e.label[i] = '_';
++      e.instr = instr;
++      e.instr2 = instr2;
++      e.discard = discard;
++      e.source = source;
++    }
++  }
++  ++g_dict[slot].draws;
++  return slot;
++}
++} // namespace aurora::gxm
++
++// With the 10 s report: the window's shaders ranked by pixels x instructions.
++extern "C" void aurora_vita_shader_dictionary_step(void (*sink)(const char*), unsigned frames) {
++  using namespace aurora::gxm;
++  if (!aurora_vita_shader_dictionary)
++    return;
++  std::lock_guard guard(g_dictMutex);
++  const double fr = frames ? frames : 1;
++  char line[2048];
++  if (!g_dictBufferSet) {
++    std::snprintf(line, sizeof line, "vita-shader-dict visibility=%s", g_dictFailed ? "failed" : "pending");
++    sink(line);
++    return;
++  }
++  const auto* counts = static_cast<const volatile uint32_t*>(g_dictBuffer.data());
++  struct Row { double cost, pixels, draws; unsigned slot; };
++  std::vector<Row> rows;
++  double allPixels = 0, allCost = 0, allDraws = 0;
++  unsigned active = 0;
++  for (unsigned slot = 0; slot < g_dictUsed; ++slot) {
++    uint32_t sum = 0;
++    for (unsigned core = 0; core < kDictCores; ++core)
++      sum += counts[core * kDictSlots + slot];
++    auto& e = g_dict[slot];
++    const uint32_t pixels = sum - e.lastCount;
++    e.lastCount = sum;
++    if (!e.draws && !pixels)
++      continue;
++    ++active;
++    e.totalPixels += pixels;
++    e.totalDraws += e.draws;
++    const double cost = double(pixels) * (e.instr ? e.instr : 1);
++    rows.push_back({cost, double(pixels), double(e.draws), slot});
++    allPixels += pixels;
++    allCost += cost;
++    allDraws += e.draws;
++    e.draws = 0;
++  }
++  std::sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.cost > b.cost; });
++  std::snprintf(line, sizeof line, "vita-shader-dict-total shaders=%u table=%u draws_per_frame=%.1f kpixels_per_frame=%.1f mcost_per_frame=%.2f",
++                active, g_dictUsed, allDraws / fr, allPixels / fr / 1000.0, allCost / fr / 1e6);
++  sink(line);
++  int len = std::snprintf(line, sizeof line, "vita-shader-dict(rank:hash:label:instr:draws/f:kpix/f:cost%%)");
++  const unsigned top = unsigned(std::min<size_t>(25, rows.size()));
++  for (unsigned k = 0; k < top; ++k) {
++    const auto& r = rows[k];
++    const auto& e = g_dict[r.slot];
++    len += std::snprintf(line + len, sizeof line - len, " %u:%016llx:%s:%u%s:%.1f:%.1f:%.1f", k + 1, (unsigned long long)e.hash,
++                         r.slot ? e.label : "OTHER", unsigned(e.instr), e.discard ? "d" : "", r.draws / fr, r.pixels / fr / 1000.0,
++                         allCost > 0 ? 100.0 * r.cost / allCost : 0.0);
++    if (len >= int(sizeof line) - 96)
++      break;
++  }
++  sink(line);
++
++  // Sources of the ranked shaders not written yet.
++  SceUID file = -1;
++  for (unsigned k = 0; k < top; ++k) {
++    auto& e = g_dict[rows[k].slot];
++    if (!rows[k].slot || e.dumped)
++      continue;
++    e.dumped = true;
++    if (file < 0)
++      file = sceIoOpen("ux0:data/tww/vita-shader-dict.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
++    if (file < 0)
++      break;
++    std::snprintf(line, sizeof line, "===== %016llx %s instr=%u secondary=%u discard=%d kpix/f=%.1f draws/f=%.1f =====\n",
++                  (unsigned long long)e.hash, e.label, unsigned(e.instr), unsigned(e.instr2), e.discard ? 1 : 0,
++                  rows[k].pixels / fr / 1000.0, rows[k].draws / fr);
++    sceIoWrite(file, line, std::strlen(line));
++    if (e.source)
++      sceIoWrite(file, e.source->data(), e.source->size());
++    else
++      sceIoWrite(file, "(source not kept: shader built before SHADER DICTIONARY was on)\n", 63);
++    sceIoWrite(file, "\n", 1);
++  }
++  if (file >= 0)
++    sceIoClose(file);
++}
+diff --git a/lib/gxm/renderer.cpp b/lib/gxm/renderer.cpp
+--- a/lib/gxm/renderer.cpp
++++ b/lib/gxm/renderer.cpp
+@@ -62,7 +62,12 @@
+ namespace aurora::gxm {
+ extern uint32_t g_vitaProgramSkip;
+ void vita_program_note(uint32_t id, const std::string& label);
++// 03.60 SHADER DICTIONARY (device.cpp)
++bool vita_dict_ready();
++unsigned vita_dict_note(uint64_t hash, const std::string& label, uint16_t instr, uint16_t instr2, bool discard,
++                        const std::shared_ptr<const std::string>& source);
+ }
++extern "C" int aurora_vita_shader_dictionary;
+ extern "C" int aurora_vita_carry_cleared_depth;
+ int aurora_vita_carry_cleared_depth = 1; // 03.50 vita_menu.cpp CARRY CLEARED DEPTH
+ static std::atomic<uint32_t> g_vitaCarriedDepthScenes{0};
+@@ -127,6 +132,10 @@
+   bool preservesTargetAlphaOne = false;
+   uint64_t vertexHash = 0, fragmentHash = 0;
+   std::vector<std::pair<std::vector<VertexInput>, std::shared_ptr<PatchedProgram>>> bindings;
++  // 03.60 SHADER DICTIONARY: compiled fragment program size (primary/secondary USSE
++  // instructions) and, when the dictionary was on as the program was built, its main().
++  uint16_t vitaInstr = 0, vitaInstr2 = 0;
++  std::shared_ptr<const std::string> vitaSource;
+ };
+ 
+ bool same_inputs(std::span<const VertexInput> a, std::span<const VertexInput> b) {
+@@ -581,6 +590,31 @@
+       vitaProgramClipped = skip;
+     }
+   }
++  // 03.60 SHADER DICTIONARY: each fragment shader counts its shaded pixels in its own
++  // visibility-test slot (front and back faces).
++  bool vitaDictOn = false;
++  void vita_shader_dict(const NativeProgram& native) {
++    if (!aurora_vita_shader_dictionary) {
++      if (vitaDictOn) {
++        sceGxmSetFrontVisibilityTestEnable(device.context(), SCE_GXM_VISIBILITY_TEST_DISABLED);
++        sceGxmSetBackVisibilityTestEnable(device.context(), SCE_GXM_VISIBILITY_TEST_DISABLED);
++        vitaDictOn = false;
++      }
++      return;
++    }
++    if (!gxm::vita_dict_ready() || !device.scene_active())
++      return;
++    const unsigned slot = gxm::vita_dict_note(native.fragmentHash, native.label, native.vitaInstr, native.vitaInstr2,
++                                              native.usesDiscard, native.vitaSource);
++    auto* context = device.context();
++    sceGxmSetFrontVisibilityTestIndex(context, slot);
++    sceGxmSetBackVisibilityTestIndex(context, slot);
++    sceGxmSetFrontVisibilityTestOp(context, SCE_GXM_VISIBILITY_TEST_OP_INCREMENT);
++    sceGxmSetBackVisibilityTestOp(context, SCE_GXM_VISIBILITY_TEST_OP_INCREMENT);
++    sceGxmSetFrontVisibilityTestEnable(context, SCE_GXM_VISIBILITY_TEST_ENABLED);
++    sceGxmSetBackVisibilityTestEnable(context, SCE_GXM_VISIBILITY_TEST_ENABLED);
++    vitaDictOn = true;
++  }
+   void vita_program_unclip() {
+     if (vitaProgramClipped) {
+       sceGxmSetRegionClip(device.context(), SCE_GXM_REGION_CLIP_NONE, 0, 0, 0, 0);
+@@ -597,6 +631,7 @@
+     auto& native = found->second;
+     scene();
+     vita_program_profile(id, native.label);
++    vita_shader_dict(native);
+     if (!g_vitaSceneTag[0]) {
+       const size_t n = std::min(native.label.size(), sizeof g_vitaSceneTag - 1);
+       std::memcpy(g_vitaSceneTag, native.label.data(), n);
+@@ -668,6 +703,7 @@
+   // units[r].
+   void prepare_shaded(NativeProgram& native, PatchedProgram& program, const ShadedBlocks& blocks, const ShadedTextureUnits& units) {
+     bind_program(program, shaded_blend(native));
++    vita_shader_dict(native); // 03.60
+     aurora_vita_gpucap_draw(g_vitaPhase, native.label.c_str(), device.patcher(), program.fragment_program()); // 02.99
+     draws.bind_shaded(blocks.draw, blocks.drawBytes, blocks.shadeOffset, blocks.shadeBytes, blocks.paletteOffset, blocks.paletteBytes, blocks.scene, blocks.sceneBytes, blocks.view,
+                       blocks.viewBytes);
+@@ -1798,6 +1834,22 @@
+ 
+     native.usesDiscard = m_usesDiscard;
+     native.replacesDepth = m_replacesDepth;
++    // 03.60: USSE instruction counts from the GXP header (primary at 0x3c, secondary at 0x44).
++    if (binary) {
++      const auto* bytes = reinterpret_cast<const uint8_t*>(binary);
++      uint32_t size = 0, primary = 0, secondary = 0;
++      std::memcpy(&size, bytes + 8, 4);
++      if (std::memcmp(bytes, "GXP", 4) == 0 && size > 0x48) {
++        std::memcpy(&primary, bytes + 0x3c, 4);
++        std::memcpy(&secondary, bytes + 0x44, 4);
++        native.vitaInstr = uint16_t(std::min<uint32_t>(primary, 65535));
++        native.vitaInstr2 = uint16_t(std::min<uint32_t>(secondary, 65535));
++      }
++    }
++    if (aurora_vita_shader_dictionary) {
++      const auto main = m_desc.fragment.find("void main");
++      native.vitaSource = std::make_shared<const std::string>(main == std::string::npos ? m_desc.fragment : m_desc.fragment.substr(main));
++    }
+     native.vitaKind = m_vitaKind;
+     native.nativeMaterialVertices = m_desc.nativeMaterialVertices;
+     native.nativeMeshLayout = m_desc.nativeMeshLayout;
