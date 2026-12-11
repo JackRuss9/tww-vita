@@ -916,7 +916,7 @@ ordenar, no para ms exactos):
 - Uso: activarla, reiniciar el juego (las fuentes solo se guardan de shaders creados con la opción
   activa) y recorrer zonas. Con eso se escriben los shaders fijos (03.61+) por orden de coste.
 
-## 03.61 (por probar) — diccionario con 128 índices de visibilidad
+## 03.61 (fallida: mismo GPU crash al entrar al mar, con solo 54 shaders) — diccionario con 128 índices
 
 - 03.60 se colgaba la GPU al entrar al mar (título y selección de partida bien). Sospecha: índices
   de visibilidad por encima de lo que admite el hardware (1024; en el mar se superan los ~33 del
@@ -927,3 +927,21 @@ ordenar, no para ms exactos):
 - Log nuevo: `measured=`, `unmeasured_draws_per_frame=`, `vita-shader-dict-unmeasured(...)`.
 - Primeras fuentes (título/selección): ya son cortas (10-40 instrucciones); la niebla por píxel y
   las copias de pantalla (TexCopyConv_Blit 52, Depth_Peek 83) son candidatas.
+
+## Diccionario: lo que dicen los datos (03.60/03.61, título, selección y sea_T)
+
+- Los shaders de material ya son cortos: 10-40 instrucciones USSE (constante + niebla 12; textura x
+  color 10; dos etapas + niebla 27; con descarte 39-42). No hay el caso de MH3 (46-175 ciclos con
+  TEV entero): un shader fijo ahorra pocas instrucciones por píxel.
+- Lo que pesa: píxeles (transparencias con blend: `GX_Shader_e11a933e` 1,7 M px/fotograma en la
+  selección; copias de pantalla `TexCopyConv_Blit` 52 instr. a pantalla completa) y la niebla por
+  píxel, presente en casi todos (~25 % del coste según la medición de la 02.39).
+- La prueba de visibilidad de GXM cuelga la GPU al entrar al mar (con 1024 y con 128 índices):
+  descartada.
+
+## 03.62 (por probar) — diccionario sin prueba de visibilidad
+
+- Sin medir píxeles: dibujos e instrucciones por shader, `vita-shader-dict-draws(...)` ordenado por
+  dibujos x instrucciones, y las fuentes en `vita-shader-dict.txt`. Debe entrar al mar sin colgarse.
+- Siguiente (propuesta): niebla por vértice (opción, comparar a ojo), copia de pantalla rápida y
+  menos píxeles en transparencias grandes.

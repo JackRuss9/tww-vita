@@ -1,0 +1,111 @@
+diff --git a/lib/gxm/device.cpp b/lib/gxm/device.cpp
+--- a/lib/gxm/device.cpp
++++ b/lib/gxm/device.cpp
+@@ -651,7 +651,7 @@
+     AURORA_VITA_WALL(WallBeginScene);
+     vita_dict_scene_begin(m_context); // 03.60 SHADER DICTIONARY: visibility buffer, outside a scene
+     check(sceGxmBeginScene(m_context, 0, found->second, nullptr, nullptr, sync, color, depth), "begin scene");
+-    if (aurora_vita_shader_dictionary) {
++    if (false && aurora_vita_shader_dictionary) { // 03.62: visibility test off
+       // 03.61: no test until a dictionary draw of this scene asks for one.
+       sceGxmSetFrontVisibilityTestEnable(m_context, SCE_GXM_VISIBILITY_TEST_DISABLED);
+       sceGxmSetBackVisibilityTestEnable(m_context, SCE_GXM_VISIBILITY_TEST_DISABLED);
+@@ -1297,8 +1297,11 @@
+ }
+ } // namespace
+ 
++// 03.62: the visibility test crashed the GPU at sea in 03.60 and 03.61 alike (1024 and 128
++// indices), so it is off: the dictionary counts draws and instructions only.
++constexpr bool kDictVisibility = false;
+ void vita_dict_scene_begin(SceGxmContext* context) {
+-  if (!aurora_vita_shader_dictionary || g_dictBufferSet || g_dictFailed)
++  if (!kDictVisibility || !aurora_vita_shader_dictionary || g_dictBufferSet || g_dictFailed)
+     return;
+   int error = 0;
+   g_dictBuffer = MappedMemory::try_allocate(kVisIndices * 4 * kDictCores, MappedMemory::Kind::Main, "aurora_vis", &error);
+@@ -1314,7 +1317,7 @@
+   g_dictBufferSet = true;
+ }
+ 
+-bool vita_dict_ready() { return g_dictBufferSet; }
++bool vita_dict_ready() { return g_dictBufferSet || !kDictVisibility; }
+ 
+ // Render thread, per draw while the dictionary is on: the shader's visibility index (0: do not test).
+ unsigned vita_dict_note(uint64_t hash, const std::string& label, uint16_t instr, uint16_t instr2, bool discard,
+@@ -1344,7 +1347,7 @@
+   }
+   auto& e = g_dict[slot];
+   ++e.draws;
+-  if (!slot)
++  if (!slot || !kDictVisibility)
+     return 0;
+   if (!e.vis) {
+     for (unsigned v = 1; v < kVisIndices; ++v) {
+@@ -1370,7 +1373,7 @@
+   std::lock_guard guard(g_dictMutex);
+   const double fr = frames ? frames : 1;
+   char line[2048];
+-  if (!g_dictBufferSet) {
++  if (kDictVisibility && !g_dictBufferSet) {
+     std::snprintf(line, sizeof line, "vita-shader-dict visibility=%s", g_dictFailed ? "failed" : "pending");
+     sink(line);
+     return;
+@@ -1390,7 +1393,11 @@
+     if (e.draws) {
+       ++active;
+       allDraws += e.draws;
+-      if (e.measuredDraws) {
++      if (!kDictVisibility) {
++        const double cost = double(e.draws) * (e.instr ? e.instr : 1);
++        rows.push_back({cost, 0, double(e.draws), slot, false});
++        allCost += cost;
++      } else if (e.measuredDraws) {
+         ++measuredShaders;
+         // Draws of the window before the shader got an index are not in `pixels`.
+         const double scale = e.measuredDraws < e.draws ? double(e.draws) / e.measuredDraws : 1.0;
+@@ -1419,7 +1426,8 @@
+                 "vita-shader-dict-total shaders=%u measured=%u table=%u draws_per_frame=%.1f unmeasured_draws_per_frame=%.1f kpixels_per_frame=%.1f mcost_per_frame=%.2f",
+                 active, measuredShaders, g_dictUsed, allDraws / fr, lostDraws / fr, allPixels / fr / 1000.0, allCost / fr / 1e6);
+   sink(line);
+-  int len = std::snprintf(line, sizeof line, "vita-shader-dict(rank:hash:label:instr:draws/f:kpix/f:cost%%)");
++  int len = std::snprintf(line, sizeof line, kDictVisibility ? "vita-shader-dict(rank:hash:label:instr:draws/f:kpix/f:cost%%)"
++                                                             : "vita-shader-dict-draws(rank:hash:label:instr:draws/f:-:drawsxinstr%%)");
+   const unsigned top = unsigned(std::min<size_t>(25, rows.size()));
+   for (unsigned k = 0; k < top; ++k) {
+     const auto& r = rows[k];
+diff --git a/lib/gxm/renderer.cpp b/lib/gxm/renderer.cpp
+--- a/lib/gxm/renderer.cpp
++++ b/lib/gxm/renderer.cpp
+@@ -595,7 +595,7 @@
+   bool vitaDictOn = false;
+   void vita_shader_dict(const NativeProgram& native) {
+     if (!aurora_vita_shader_dictionary) {
+-      if (vitaDictOn) {
++      if (false && vitaDictOn) {
+         sceGxmSetFrontVisibilityTestEnable(device.context(), SCE_GXM_VISIBILITY_TEST_DISABLED);
+         sceGxmSetBackVisibilityTestEnable(device.context(), SCE_GXM_VISIBILITY_TEST_DISABLED);
+         vitaDictOn = false;
+@@ -607,12 +607,8 @@
+     const unsigned slot = gxm::vita_dict_note(native.fragmentHash, native.label, native.vitaInstr, native.vitaInstr2,
+                                               native.usesDiscard, native.vitaSource);
+     auto* context = device.context();
+-    if (!slot) {
+-      // 03.61: not measured (no free index): the test stays off for this draw.
+-      sceGxmSetFrontVisibilityTestEnable(context, SCE_GXM_VISIBILITY_TEST_DISABLED);
+-      sceGxmSetBackVisibilityTestEnable(context, SCE_GXM_VISIBILITY_TEST_DISABLED);
+-      return;
+-    }
++    if (!slot)
++      return; // 03.62: visibility test off (03.60/03.61 crashed the GPU at sea); draws only
+     sceGxmSetFrontVisibilityTestIndex(context, slot);
+     sceGxmSetBackVisibilityTestIndex(context, slot);
+     sceGxmSetFrontVisibilityTestOp(context, SCE_GXM_VISIBILITY_TEST_OP_INCREMENT);
+@@ -980,7 +976,7 @@
+ 
+   void clear(const float* color, float depth, bool depthOnly) {
+     vita_program_unclip(); // 03.53
+-    if (vitaDictOn && device.scene_active()) {
++    if (false && vitaDictOn && device.scene_active()) {
+       // 03.61: a clear is not a dictionary draw.
+       sceGxmSetFrontVisibilityTestEnable(device.context(), SCE_GXM_VISIBILITY_TEST_DISABLED);
+       sceGxmSetBackVisibilityTestEnable(device.context(), SCE_GXM_VISIBILITY_TEST_DISABLED);
