@@ -1,0 +1,537 @@
+diff --git a/lib/dolphin/gx/GXVert.cpp b/lib/dolphin/gx/GXVert.cpp
+--- a/lib/dolphin/gx/GXVert.cpp
++++ b/lib/dolphin/gx/GXVert.cpp
+@@ -704,17 +704,27 @@
+     ++st[4];
+     return false;
+   }
+-  // Layout: direct POS, optional direct CLR0, direct TEX0; nothing else.
++  // Layout: direct POS; optional direct PNMTXIDX (03.41), NRM (03.41, skipped: the worker only
++  // takes unlit channels), CLR0 and TEX0 (03.41: none for a stage without texture).
+   for (int a = GX_VA_PNMTXIDX; a <= GX_VA_TEX7; ++a) {
+     const auto attr = static_cast<GXAttr>(a);
+     const auto type = active_attr_type(attr);
+-    const bool allowed = attr == GX_VA_POS || attr == GX_VA_TEX0 || attr == GX_VA_CLR0;
++    const bool allowed = attr == GX_VA_POS || attr == GX_VA_TEX0 || attr == GX_VA_CLR0 || attr == GX_VA_NRM ||
++                         attr == GX_VA_PNMTXIDX;
+     if ((type != GX_NONE && !allowed) || (allowed && type != GX_DIRECT && type != GX_NONE) ||
+-        ((attr == GX_VA_POS || attr == GX_VA_TEX0) && type != GX_DIRECT)) {
++        (attr == GX_VA_POS && type != GX_DIRECT)) {
+       ++st[3];
+       return false;
+     }
+   }
++  const bool hasTex = active_attr_type(GX_VA_TEX0) == GX_DIRECT;
++  const bool hasMtx = active_attr_type(GX_VA_PNMTXIDX) == GX_DIRECT;
++  const bool hasNrm = active_attr_type(GX_VA_NRM) == GX_DIRECT;
++  const auto nrmFmt = active_attr_fmt(sBeginVtxFmt, GX_VA_NRM);
++  if (hasNrm && nrmFmt.cnt != GX_NRM_XYZ) {
++    ++st[3];
++    return false;
++  }
+   const auto posFmt = active_attr_fmt(sBeginVtxFmt, GX_VA_POS);
+   const auto texFmt = active_attr_fmt(sBeginVtxFmt, GX_VA_TEX0);
+   const bool hasColor = active_attr_type(GX_VA_CLR0) == GX_DIRECT;
+@@ -730,7 +740,7 @@
+   }
+   struct V {
+     float x, y, z, s, t;
+-    u32 c;
++    u32 c, m;
+   };
+   V v[256];
+   const u8* p = base + start;
+@@ -738,6 +748,11 @@
+   for (u32 i = 0; i < n; ++i) {
+     u32 sz = 0;
+     float c3[3] = {0.f, 0.f, 0.f};
++    v[i].m = 0;
++    if (hasMtx) {
++      if (p >= end) { ++st[5]; return false; }
++      v[i].m = *p++;
++    }
+     for (u32 k = 0; k < posN; ++k) {
+       if (p >= end) { ++st[5]; return false; }
+       c3[k] = vita_be_comp(p, posFmt.type, posFmt.frac, sz);
+@@ -746,6 +761,13 @@
+     v[i].x = c3[0];
+     v[i].y = c3[1];
+     v[i].z = c3[2];
++    if (hasNrm) {
++      for (u32 k = 0; k < 3; ++k) {
++        if (p >= end) { ++st[5]; return false; }
++        vita_be_comp(p, nrmFmt.type, 0, sz);
++        p += sz;
++      }
++    }
+     v[i].c = 0xFFFFFFFFu;
+     if (hasColor) {
+       if (p >= end) { ++st[5]; return false; }
+@@ -753,7 +775,7 @@
+       p += sz;
+     }
+     float t2[2] = {0.f, 0.f};
+-    for (u32 k = 0; k < texN; ++k) {
++    for (u32 k = 0; hasTex && k < texN; ++k) {
+       if (p >= end) { ++st[5]; return false; }
+       t2[k] = vita_be_comp(p, texFmt.type, texFmt.frac, sz);
+       p += sz;
+@@ -805,8 +827,8 @@
+   }
+   const u32 headerStart = start - 3;
+   const u32 origLen = bytes + 3;
+-  const u32 per = hasColor ? 24 : 20;
+-  static u8 packet[11 + 256 * 4 * 24 + 3 + 256 * 64];
++  const u32 per = 20 + (hasColor ? 4 : 0) + (hasMtx ? 4 : 0);
++  static u8 packet[11 + 256 * 4 * 28 + 3 + 256 * 64];
+   if (11 + nq * 4 * per + origLen > sizeof(packet)) {
+     ++st[5];
+     return false;
+@@ -829,7 +851,7 @@
+   packet[o++] = u8(GX_LOAD_AURORA_NATIVE_IMMEDIATE);
+   packet[o++] = u8(nq >> 8);
+   packet[o++] = u8(nq);
+-  packet[o++] = hasColor ? 1 : 0;
++  packet[o++] = u8((hasColor ? 1 : 0) | (hasMtx ? 2 : 0));
+   put32(origLen);
+   for (u32 i = 0; i < nq; ++i)
+     for (u32 k = 0; k < 4; ++k) {
+@@ -841,6 +863,8 @@
+       putf(x.t);
+       if (hasColor)
+         put32(x.c);
++      if (hasMtx)
++        put32(x.m);
+     }
+   std::memcpy(packet + o, base + headerStart, origLen);
+   o += origLen;
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -41,6 +41,10 @@
+ // 7-12 the same kinds' counts (merged, unmerged, BP, CP, XF, indexed XF);
+ // 13-18 an unmerged draw's arrays, pipeline, textures, bind groups, uniforms, record (sampled);
+ // 19 frame render, 20 present (every frame, aurora.cpp).
++namespace aurora::gx {
++Fog vita_fog_uniform(); // 03.41 shader_info.cpp
++}
++
+ namespace aurora::gx { int g_vitaWorkerProf = 0; unsigned long long g_vitaWorkerProfUs[32]; }
+ static bool s_vprofSampled = false;
+ // 03.16: the sampled time of slots 0-6 by painter phase (vita_census_phase), and the commands
+@@ -663,10 +667,10 @@
+ // 03.33 NATIVE QUAD CACHE: bumped by every command that can change the state a native quad reads
+ // (textures, raster, matrices); TEV colour registers (BP 0xE0-0xE7) and native quads do not.
+ static u32 s_n2dStateGen = 1;
+-static bool vita_native_immediate(const u8* quads, u32 nq, bool hasColor, u32& why); // 03.38
++static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why); // 03.38, 03.41 flags
+ static void vita_native_particle_block(const u8* p, const u8* end, u32 n, bool bigEndian); // 03.40
+ static bool vita_noop_test(u32 test);
+-static std::atomic<u32> s_immNative{0}, s_immGx{0}, s_immQuads{0}, s_immWhy[12];
++static std::atomic<u32> s_immNative{0}, s_immGx{0}, s_immQuads{0}, s_immWhy[16];
+ // 03.36: a BP write that repeats the register's last value (a texture loaded again per quad) does
+ // not change the state either. Mask writes (0xFE) and the action registers always count.
+ extern "C" int aurora_vita_n2d_same_skip;
+@@ -850,18 +854,18 @@
+       // 03.38 AUTO NATIVE IMMEDIATE: native quads, or the original GX draw.
+       if (size - pos >= 9 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_NATIVE_IMMEDIATE) {
+         const u32 nq = read_u16(data + pos + 2, bigEndian);
+-        const bool hasColor = (data[pos + 4] & 1) != 0;
++        const u32 flags = data[pos + 4];
+         const u32 origLen = read_u32(data + pos + 5, bigEndian);
+-        const u32 quadBytes = nq * 4 * (hasColor ? 24u : 20u);
++        const u32 quadBytes = nq * 4 * (20u + ((flags & 1u) ? 4u : 0u) + ((flags & 2u) ? 4u : 0u));
+         CHECK(size - pos >= 9 + quadBytes + origLen, "GX_LOAD_AURORA_NATIVE_IMMEDIATE read overrun");
+         if (!gfx::staging_has_space({nq * 200u + origLen * 4u + 4096u, 0, nq * 16u + origLen * 2u + 1024u, 0}))
+           return commandStart;
+         u32 why = 0;
+-        if (vita_native_immediate(data + pos + 9, nq, hasColor, why)) {
++        if (vita_native_immediate(data + pos + 9, nq, flags, why)) {
+           s_immNative.fetch_add(1, std::memory_order_relaxed);
+           s_immQuads.fetch_add(nq, std::memory_order_relaxed);
+         } else {
+-          s_immWhy[why < 11 ? why : 0].fetch_add(1, std::memory_order_relaxed);
++          s_immWhy[why < 16 ? why : 0].fetch_add(1, std::memory_order_relaxed);
+           s_immGx.fetch_add(1, std::memory_order_relaxed);
+           const u8* orig = data + pos + 9 + quadBytes;
+           if (process(orig, origLen, true) < origLen) {
+@@ -5510,6 +5514,65 @@
+ 
+ // 03.38: the rasterised colour of the vertex being evaluated (AUTO NATIVE IMMEDIATE), or null.
+ static const float* s_tevRasc = nullptr;
++// 03.41: callers that fold the fog per vertex / accept a stage without texture.
++static bool s_tevAllowFog = false, s_tevAllowNoTex = false;
++extern "C" int aurora_vita_native_fog, aurora_vita_native_notex;
++int aurora_vita_native_fog = 1;   // vita_menu.cpp NATIVE FOG
++int aurora_vita_native_notex = 1; // vita_menu.cpp NATIVE NO-TEXTURE
++static std::atomic<u32> s_fogQuads{0}, s_noTexQuads{0};
++// 03.41 NATIVE FOG: GX fog on each vertex (the fog factor from the vertex's clip z and w, as the
++// GX shaders' fog varying: perspective a*2^24*w/(P*w + Q*z), orthographic R + S*z/w), folded into
++// its black and white: the TEV output is linear in them, the fog too (alpha untouched).
++static void vita_fog_vertices(const GXVitaNativeVtx* v, bool applyPn, u32* vb, u32* vw) {
++  const auto& fogState = g_gxState.fog;
++  const Fog f = ::aurora::gx::vita_fog_uniform();
++  const auto& vp = g_gxState.renderViewport;
++  const bool flip = (vp.znear <= vp.zfar) == UseReversedZ;
++  Mat4x4<float> proj = g_gxState.proj;
++  for (size_t i = 0; i < 4; ++i)
++    proj.m2.m[i] = flip ? -proj.m2.m[i] : (proj.m2.m[i] + proj.m3.m[i]);
++  const auto& m = g_gxState.pnMtx[g_gxState.currentPnMtx < MaxPnMtx ? g_gxState.currentPnMtx : 0].pos;
++  const u32 type = u32(fogState.type);
++  for (int k = 0; k < 4; ++k) {
++    float x = v[k].x, y = v[k].y, z = v[k].z;
++    if (applyPn) {
++      const float x2 = m.m0.m[0] * x + m.m0.m[1] * y + m.m0.m[2] * z + m.m0.m[3];
++      const float y2 = m.m1.m[0] * x + m.m1.m[1] * y + m.m1.m[2] * z + m.m1.m[3];
++      const float z2 = m.m2.m[0] * x + m.m2.m[1] * y + m.m2.m[2] * z + m.m2.m[3];
++      x = x2;
++      y = y2;
++      z = z2;
++    }
++    const float cz = proj.m2.m[0] * x + proj.m2.m[1] * y + proj.m2.m[2] * z + proj.m2.m[3];
++    const float cw = proj.m3.m[0] * x + proj.m3.m[1] * y + proj.m3.m[2] * z + proj.m3.m[3];
++    float ze;
++    if ((type & 0x8u) == 0) {
++      const float den = f.vitaDepth.m[0] * cw + f.vitaDepth.m[1] * cz;
++      ze = den != 0.f ? f.rangeBase.m[2] * cw / den : 0.f;
++    } else {
++      ze = f.vitaDepth.m[2] + f.vitaDepth.m[3] * (cw != 0.f ? cz / cw : 0.f);
++    }
++    float ff = std::clamp(ze - f.c, 0.f, 1.f), fz;
++    switch (type & 7u) {
++    case GX_FOG_PERSP_EXP & 7u: fz = 1.f - std::exp2(-8.f * ff); break;
++    case GX_FOG_PERSP_EXP2 & 7u: fz = 1.f - std::exp2(-8.f * ff * ff); break;
++    case GX_FOG_PERSP_REVEXP & 7u: fz = std::exp2(-8.f * (1.f - ff)); break;
++    case GX_FOG_PERSP_REVEXP2 & 7u: ff = 1.f - ff; fz = std::exp2(-8.f * ff * ff); break;
++    default: fz = ff; break;
++    }
++    const auto mixc = [&](u32 c) {
++      u32 outc = c & 0xFFu;
++      for (int ch = 0; ch < 3; ++ch) {
++        const float a = float((c >> (24 - ch * 8)) & 0xFFu) / 255.f;
++        const float r = a + (fogState.color.m[ch] - a) * fz;
++        outc |= u32(std::clamp(r, 0.f, 1.f) * 255.f + 0.5f) << (24 - ch * 8);
++      }
++      return outc;
++    };
++    vb[k] = mixc(vb[k]);
++    vw[k] = mixc(vw[k]);
++  }
++}
+ static bool particle_const_color(GXTevColorArg arg, float out[3]) {
+   if (arg == GX_CC_RASC || arg == GX_CC_RASA) {
+     if (!s_tevRasc)
+@@ -5561,12 +5624,28 @@
+ // Fills black, white and the texture-alpha flag. 0 when the TEV does not fit (reason in why).
+ static bool particle_tev(u32& black, u32& white, bool& texAlpha, u32& why, u32& test) {
+   const auto& st = g_gxState.tevStages[0];
+-  if (g_gxState.numTevStages != 1 || g_gxState.numIndStages != 0 || g_gxState.numTexGens != 1) { why = 1; return false; }
+-  if (st.texCoordId != GX_TEXCOORD0 || st.texMapId != GX_TEXMAP0 || st.tevSwapTex != GX_TEV_SWAP0 ||
+-      st.indTexMtxId != GX_ITM_OFF) { why = 2; return false; }
+-  const auto& tg = g_gxState.tcgs[0];
+-  if (tg.type != GX_TG_MTX2x4 || tg.src != GX_TG_TEX0 || tg.postMtx != GX_PTIDENTITY || tg.normalize) { why = 3; return false; }
+-  if (g_gxState.fog.type != GX_FOG_NONE) { why = 4; return false; }
++  // 03.41: reasons 11-14 split reason 1 (stages, indirect, texture coordinates) for the log.
++  if (g_gxState.numTevStages != 1) { why = 11; return false; }
++  if (g_gxState.numIndStages != 0) { why = 12; return false; }
++  // 03.41 NO TEXTURE: a stage without texture (fillBox, map triangles, stars) is a constant;
++  // the program still samples texture 0, so some texture must be loaded there (its value is
++  // not used: black = white).
++  const bool noTex = s_tevAllowNoTex && aurora_vita_native_notex && g_gxState.numTexGens == 0 &&
++                     st.texMapId == GX_TEXMAP_NULL && g_gxState.loadedTextures[0].data != nullptr;
++  if (!noTex) {
++    if (g_gxState.numTexGens != 1) { why = 13; return false; }
++    if (st.texCoordId != GX_TEXCOORD0 || st.texMapId != GX_TEXMAP0 || st.tevSwapTex != GX_TEV_SWAP0 ||
++        st.indTexMtxId != GX_ITM_OFF) { why = 2; return false; }
++    const auto& tg = g_gxState.tcgs[0];
++    if (tg.type != GX_TG_MTX2x4 || tg.src != GX_TG_TEX0 || tg.postMtx != GX_PTIDENTITY || tg.normalize) { why = 3; return false; }
++  } else if (st.indTexMtxId != GX_ITM_OFF) {
++    why = 2;
++    return false;
++  }
++  // 03.41 NATIVE FOG: the callers that can fold the fog into each vertex's colours allow it
++  // (no range adjustment).
++  if (g_gxState.fog.type != GX_FOG_NONE &&
++      (!s_tevAllowFog || !aurora_vita_native_fog || (g_gxState.fogRange[0] & (1u << 10)) != 0)) { why = 4; return false; }
+   // 03.30: the whole GX alpha compare goes to the program (two comparisons and their operation);
+   // depth written before the texture with a test would differ, so that stays on GX.
+   test = 0;
+@@ -5600,7 +5679,7 @@
+     int tex = -1;
+     for (int n = 0; n < 4; ++n) {
+       if (args[n] == GX_CC_TEXC) {
+-        if (tex >= 0) { why = 7; return false; }
++        if (tex >= 0 || noTex) { why = 7; return false; }
+         tex = n;
+         v[n][0] = v[n][1] = v[n][2] = 0.f;
+       } else if (!particle_const_color(args[n], v[n])) { why = 7; return false; }
+@@ -5618,7 +5697,7 @@
+     int tex = -1;
+     for (int n = 0; n < 4; ++n) {
+       if (args[n] == GX_CA_TEXA) {
+-        if (tex >= 0) { why = 8; return false; }
++        if (tex >= 0 || noTex) { why = 8; return false; }
+         tex = n;
+         v[n] = 0.f;
+       } else if (!particle_const_alpha(args[n], v[n])) { why = 8; return false; }
+@@ -5642,7 +5721,10 @@
+   u32 black = 0, white = 0;
+   bool texAlpha = false;
+   test = 0;
+-  if (!aurora_vita_native_particles || !particle_tev(black, white, texAlpha, why, test))
++  s_tevAllowFog = true; // 03.41: the callers fold the fog per vertex
++  const bool ok = aurora_vita_native_particles && particle_tev(black, white, texAlpha, why, test);
++  s_tevAllowFog = false;
++  if (!ok)
+     return false;
+   // 03.32 NO-OP ALPHA TEST: "alpha > 0" with SRC_ALPHA / INV_SRC_ALPHA blending and no depth
+   // write changes nothing (a zero-alpha fragment blends to the same colour and alpha), so the
+@@ -5689,13 +5771,20 @@
+   GXVitaNativeQuadData in;
+   u32 test = 0, why = 0;
+   if (particle_quad_prepare(draw, in, test, why)) {
+-    vita_native_quads(&in, 1, test, nullptr, nullptr);
++    if (g_gxState.fog.type != GX_FOG_NONE) {
++      u32 vb[4] = {in.black, in.black, in.black, in.black}, vw[4] = {in.white, in.white, in.white, in.white};
++      vita_fog_vertices(in.v, true, vb, vw);
++      vita_native_quads(&in, 1, test, vb, vw);
++      s_fogQuads.fetch_add(1, std::memory_order_relaxed);
++    } else {
++      vita_native_quads(&in, 1, test, nullptr, nullptr);
++    }
+     s_particleNative.fetch_add(1, std::memory_order_relaxed);
+     return DrawStep::Next;
+   }
+   if (why) {
+     s_particleWhy.store(why, std::memory_order_relaxed);
+-    s_particleWhyCount[why < 10 ? why : 0].fetch_add(1, std::memory_order_relaxed);
++    s_particleWhyCount[why >= 11 ? 1 : why < 10 ? why : 0].fetch_add(1, std::memory_order_relaxed);
+   }
+   gfx::ensure_staging_space({1024, 0, 256, 0});
+   if (process(draw, 83, true) < 83)
+@@ -5709,10 +5798,14 @@
+ // between the runs, in order.
+ static void vita_native_particle_block(const u8* p, const u8* end, u32 n, bool bigEndian) {
+   static GXVitaNativeQuadData run[128];
++  static u32 runB[128 * 4], runW[128 * 4];
+   u32 runN = 0, runTest = 0;
++  const bool fog = g_gxState.fog.type != GX_FOG_NONE; // fog does not change inside a block
+   const auto flush = [&] {
+     if (runN) {
+-      vita_native_quads(run, runN, runTest, nullptr, nullptr);
++      vita_native_quads(run, runN, runTest, fog ? runB : nullptr, fog ? runW : nullptr);
++      if (fog)
++        s_fogQuads.fetch_add(runN, std::memory_order_relaxed);
+       s_particleNative.fetch_add(runN, std::memory_order_relaxed);
+       runN = 0;
+     }
+@@ -5729,13 +5822,22 @@
+     if (particle_quad_prepare(p, in, test, why)) {
+       if (runN && (test != runTest || runN == 128))
+         flush();
++      if (fog) {
++        u32* vb = runB + runN * 4;
++        u32* vw = runW + runN * 4;
++        for (int k = 0; k < 4; ++k) {
++          vb[k] = in.black;
++          vw[k] = in.white;
++        }
++        vita_fog_vertices(in.v, true, vb, vw);
++      }
+       run[runN++] = in;
+       runTest = test;
+     } else {
+       flush();
+       if (why) {
+         s_particleWhy.store(why, std::memory_order_relaxed);
+-        s_particleWhyCount[why < 10 ? why : 0].fetch_add(1, std::memory_order_relaxed);
++        s_particleWhyCount[why >= 11 ? 1 : why < 10 ? why : 0].fetch_add(1, std::memory_order_relaxed);
+       }
+       if (process(p, 83, true) < 83)
+         s_particleBatchLost.fetch_add(1, std::memory_order_relaxed);
+@@ -5750,12 +5852,15 @@
+ // 03.38 AUTO NATIVE IMMEDIATE (see GXVert.cpp GXEnd).
+ extern "C" int aurora_vita_auto_immediate_worker;
+ int aurora_vita_auto_immediate_worker = 1;
+-extern "C" void GXVitaAutoImmediateStats(u32* out14) {
+-  out14[0] = s_immNative.exchange(0, std::memory_order_relaxed);
+-  out14[1] = s_immGx.exchange(0, std::memory_order_relaxed);
+-  out14[2] = s_immQuads.exchange(0, std::memory_order_relaxed);
+-  for (int r = 0; r < 11; ++r)
+-    out14[3 + r] = s_immWhy[r].exchange(0, std::memory_order_relaxed);
++// 03.41: out[3 + r] for reasons 0..15, then fog quads and no-texture quads (21 entries).
++extern "C" void GXVitaAutoImmediateStats(u32* out21) {
++  out21[0] = s_immNative.exchange(0, std::memory_order_relaxed);
++  out21[1] = s_immGx.exchange(0, std::memory_order_relaxed);
++  out21[2] = s_immQuads.exchange(0, std::memory_order_relaxed);
++  for (int r = 0; r < 16; ++r)
++    out21[3 + r] = s_immWhy[r].exchange(0, std::memory_order_relaxed);
++  out21[19] = s_fogQuads.exchange(0, std::memory_order_relaxed);
++  out21[20] = s_noTexQuads.exchange(0, std::memory_order_relaxed);
+ }
+ static int tev_ras_uses() {
+   const auto& st = g_gxState.tevStages[0];
+@@ -5777,11 +5882,13 @@
+          (ac.op == GX_AOP_AND && ((gt0 && (gt1 || ac.comp1 == GX_ALWAYS)) || (gt1 && ac.comp0 == GX_ALWAYS)));
+ }
+ // Draws the token's quads natively (true) or says why not (false, nothing drawn).
+-static bool vita_native_immediate(const u8* quads, u32 nq, bool hasColor, u32& why) {
++static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why) {
+   if (!aurora_vita_native_particles || !aurora_vita_auto_immediate_worker) {
+     why = 10;
+     return false;
+   }
++  const bool hasColor = (flags & 1u) != 0;
++  const bool hasMtx = (flags & 2u) != 0; // 03.41: a position matrix index per vertex
+   const int ras = tev_ras_uses();
+   // The rasterised colour: lighting off, from the vertex (needs the colour) or the register.
+   bool rasVertex = false;
+@@ -5792,12 +5899,12 @@
+     const auto& ca = g_gxState.colorChannelConfig[GX_ALPHA0];
+     if (ras > 1 || st.channelId != GX_COLOR0A0 || g_gxState.numChans < 1 || cc.lightingEnabled || ca.lightingEnabled ||
+         cc.matSrc != ca.matSrc) {
+-      why = 1; // stages / channel
++      why = 14; // channel / lighting
+       return false;
+     }
+     rasVertex = cc.matSrc == GX_SRC_VTX;
+     if (rasVertex && !hasColor) {
+-      why = 1;
++      why = 14;
+       return false;
+     }
+     if (!rasVertex) {
+@@ -5808,49 +5915,67 @@
+       rasReg[3] = g_gxState.colorChannelState[GX_ALPHA0].matColor[3];
+     }
+   }
+-  const u32 per = hasColor ? 24 : 20;
++  const u32 per = 20 + (hasColor ? 4 : 0) + (hasMtx ? 4 : 0);
++  const u32 colorAt = 20, mtxAt = 20 + (hasColor ? 4 : 0);
+   u32 black = 0, white = 0, test = 0;
+   bool texAlpha = false;
++  s_tevAllowFog = s_tevAllowNoTex = true;
+   // Check every vertex first: all or nothing.
++  bool ok = true;
+   if (ras && rasVertex) {
+-    for (u32 i = 0; i < nq * 4; ++i) {
+-      const u32 c = read_u32(quads + i * per + 20, true);
++    for (u32 i = 0; i < nq * 4 && ok; ++i) {
++      const u32 c = read_u32(quads + i * per + colorAt, true);
+       const float rasc[4] = {float(c >> 24) / 255.f, float((c >> 16) & 255) / 255.f, float((c >> 8) & 255) / 255.f,
+                              float(c & 255) / 255.f};
+       s_tevRasc = rasc;
+-      const bool ok = particle_tev(black, white, texAlpha, why, test);
++      ok = particle_tev(black, white, texAlpha, why, test);
+       s_tevRasc = nullptr;
+-      if (!ok)
+-        return false;
+     }
+   } else {
+     s_tevRasc = ras ? rasReg : nullptr;
+-    const bool ok = particle_tev(black, white, texAlpha, why, test);
++    ok = particle_tev(black, white, texAlpha, why, test);
+     s_tevRasc = nullptr;
+-    if (!ok)
+-      return false;
+   }
++  s_tevAllowFog = s_tevAllowNoTex = false;
++  if (!ok)
++    return false;
+   if (vita_noop_test(test)) {
+     test = 0;
+     s_particleTestSkipped.fetch_add(1, std::memory_order_relaxed);
+   }
++  const bool fog = g_gxState.fog.type != GX_FOG_NONE;
++  const bool noTex = g_gxState.numTexGens == 0;
+   const auto& tg = g_gxState.tcgs[0];
+   const Mat3x4<float>* tm = nullptr;
+-  if (tg.mtx != GX_IDENTITY && tg.mtx >= GX_TEXMTX0 && (tg.mtx - GX_TEXMTX0) / 3 < MaxTexMtx)
++  if (!noTex && tg.mtx != GX_IDENTITY && tg.mtx >= GX_TEXMTX0 && (tg.mtx - GX_TEXMTX0) / 3 < MaxTexMtx)
+     tm = &g_gxState.texMtxs[(tg.mtx - GX_TEXMTX0) / 3];
+   static GXVitaNativeQuadData ins[256];
+   static u32 allB[256 * 4], allW[256 * 4];
+-  for (u32 i = 0; i < nq && i < 256; ++i) {
++  const bool perVertex = (ras && rasVertex) || fog;
++  const u32 count = nq < 256 ? nq : 256;
++  for (u32 i = 0; i < count; ++i) {
+     GXVitaNativeQuadData& in = ins[i];
+     in = GXVitaNativeQuadData{};
+     u32* vb = allB + i * 4;
+     u32* vw = allW + i * 4;
+     for (int k = 0; k < 4; ++k) {
+       const u8* v = quads + (i * 4 + k) * per;
+-      in.v[k].x = read_f32(v, true);
+-      in.v[k].y = read_f32(v + 4, true);
+-      in.v[k].z = read_f32(v + 8, true);
+-      float sc = read_f32(v + 12, true), tc = read_f32(v + 16, true);
++      float x = read_f32(v, true), y = read_f32(v + 4, true), z = read_f32(v + 8, true);
++      if (hasMtx) {
++        // The vertex's own position matrix; the quad then goes without the current one.
++        const u32 idx = read_u32(v + mtxAt, true) / 3;
++        const auto& m = g_gxState.pnMtx[idx < MaxPnMtx ? idx : 0].pos;
++        const float x2 = m.m0.m[0] * x + m.m0.m[1] * y + m.m0.m[2] * z + m.m0.m[3];
++        const float y2 = m.m1.m[0] * x + m.m1.m[1] * y + m.m1.m[2] * z + m.m1.m[3];
++        const float z2 = m.m2.m[0] * x + m.m2.m[1] * y + m.m2.m[2] * z + m.m2.m[3];
++        x = x2;
++        y = y2;
++        z = z2;
++      }
++      in.v[k].x = x;
++      in.v[k].y = y;
++      in.v[k].z = z;
++      float sc = noTex ? 0.f : read_f32(v + 12, true), tc = noTex ? 0.f : read_f32(v + 16, true);
+       if (tm) {
+         const float s2 = tm->m0.m[0] * sc + tm->m0.m[1] * tc + tm->m0.m[2] + tm->m0.m[3];
+         const float t2 = tm->m1.m[0] * sc + tm->m1.m[1] * tc + tm->m1.m[2] + tm->m1.m[3];
+@@ -5860,24 +5985,33 @@
+       in.v[k].s = sc;
+       in.v[k].t = tc;
+       in.v[k].color = 0xFFFFFFFFu;
++      vb[k] = black;
++      vw[k] = white;
+       if (ras && rasVertex) {
+-        const u32 c = read_u32(v + 20, true);
++        const u32 c = read_u32(v + colorAt, true);
+         const float rasc[4] = {float(c >> 24) / 255.f, float((c >> 16) & 255) / 255.f, float((c >> 8) & 255) / 255.f,
+                                float(c & 255) / 255.f};
+         u32 t2 = 0, w2 = 0;
+         s_tevRasc = rasc;
++        s_tevAllowFog = s_tevAllowNoTex = true;
+         particle_tev(vb[k], vw[k], texAlpha, w2, t2);
++        s_tevAllowFog = s_tevAllowNoTex = false;
+         s_tevRasc = nullptr;
+       }
+     }
++    if (fog)
++      vita_fog_vertices(in.v, !hasMtx, vb, vw);
+     in.black = black;
+     in.white = white;
+     in.params = texAlpha ? 0xFF00u : 0u;
+-    in.numTextures = 1u | 0x100u;
++    in.numTextures = hasMtx ? 1u : (1u | 0x100u);
+   }
++  if (fog)
++    s_fogQuads.fetch_add(count, std::memory_order_relaxed);
++  if (noTex)
++    s_noTexQuads.fetch_add(count, std::memory_order_relaxed);
+   // 03.40 NATIVE BLOCKS: all the token's quads in one go.
+-  const bool perVertex = ras && rasVertex;
+-  vita_native_quads(ins, nq < 256 ? nq : 256, test, perVertex ? allB : nullptr, perVertex ? allW : nullptr);
++  vita_native_quads(ins, count, test, perVertex ? allB : nullptr, perVertex ? allW : nullptr);
+   return true;
+ }
+ 
+diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
+--- a/lib/gx/shader_info.cpp
++++ b/lib/gx/shader_info.cpp
+@@ -119,6 +119,9 @@
+ }
+ } // namespace
+ 
++// tww-vita 03.41: the fog uniform for the native quads' per-vertex fog (command_processor.cpp).
++Fog vita_fog_uniform() { return fog_uniform(); }
++
+ Light prepare_shader_light(Light light) noexcept {
+   if (std::fabs(light.distAtt[0]) < 0.00001f && std::fabs(light.distAtt[1]) < 0.00001f &&
+       std::fabs(light.distAtt[2]) < 0.00001f) {

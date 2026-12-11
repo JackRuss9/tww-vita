@@ -695,9 +695,18 @@ ordenar, no para ms exactos):
    junto con el punto 5 (sombras, filtros).
 5. Luego: worker en general, sincronía de cinemáticas, zonas lentas y memoria, partida completa.
 
-## 03.40 (por probar)
+## 03.40 (probada: 4,5-7,5 µs por cuadro; GPU limita en el mar)
 
 - Tormenta en el mar, Isla Initia, Omori: NATIVE BLOCKS ON/OFF (con NATIVE PARTICLES, NATIVE
   WEATHER y AUTO NATIVE IMMEDIATE ON). `vita-native-quad-timing total_us` debe bajar mucho de
   11-20 µs y `quads_per_block` subir; comparar fps y `worker`.
 - Después, con NATIVE BLOCKS ON: NATIVE WEATHER y AUTO NATIVE IMMEDIATE ON/OFF para ver si ya ganan.
+
+## 03.41 (por probar)
+
+- Mar (nubes, sol, destellos), Isla Initia (2D, partículas, humo), menús y mapa (fillBox,
+  triángulos del mapa), zonas con niebla (Omori, Forest Haven, mar de noche):
+  NATIVE FOG y NATIVE NO-TEXTURE QUADS ON/OFF. Nada debe cambiar de aspecto (atención al color
+  de la niebla en partículas lejanas y nubes).
+- Log: `vita-auto-immediate` (fog/notex por fotograma, worker_gx_per_frame debe bajar) y
+  `vita-auto-immediate-gx-why` (qué queda: etapas, canal...), `vita-native-particles gx`.
