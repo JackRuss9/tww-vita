@@ -955,7 +955,7 @@ ordenar, no para ms exactos):
   kinBOSS) son materiales nativos con textura indirecta en la ruta entera de punto fijo: la ruta en
   floats de la 02.70/02.93 excluía los materiales nativos.
 
-## 03.63 (por probar)
+## 03.63 (probada: ~35 min, 41 zonas incl. Ganon, sin cierres)
 
 - Cierre de la 03.62 en M_Dai: `shader_pack::parse` sin memoria al cargar tarde el banco de la VPK
   (`load_seed`, ~30 MiB más) con el banco ya instalado en la tarjeta. Ya no se carga si el banco
@@ -964,3 +964,19 @@ ordenar, no para ms exactos):
   (~150 -> ~50 instrucciones). Log `vita-float-indirect-native built=`. Comprobar a ojo agua,
   calima/distorsiones (Hyroom, M_NewD2, kindan, kinBOSS, mar). Se compilan shaders nuevos la
   primera vez.
+
+## Diccionario tras la 03.63 (26 zonas)
+
+- Los materiales de ~150 instrucciones han desaparecido (23 programas en la ruta float, máx. ahora
+  TexCopyConv_Z16 con 196, 0,9 %). Mediana 32, p90 52.
+- `1a9240cb` y `a3de12d4` (27-28 instr., niebla incluida) suman ~38 % de dibujos x instrucciones en
+  26 zonas; luego `GX_Shader_971ee5ea` y `670e5152` (24) ~15 %.
+- Zonas lentas: kazeB 9,6 fps (GPU 55 ms de espera), MajyuE 11,2, M_NewD2 sala 2 12,5, M_DragB 12,9,
+  Siren 13,2.
+
+## 03.64 (por probar) — FOG PER VERTEX
+
+- FOG PER VERTEX (NEXT START, ON): la profundidad de niebla en perspectiva se calcula por vértice y
+  se interpola; el píxel solo hace clamp y mezcla (~5 instrucciones menos en casi todos los
+  materiales con niebla). Exacta si la niebla es lineal en la profundidad del ojo (GXSetFog con el
+  near/far de la cámara). Comparar a ojo el horizonte del mar, suelos grandes y la niebla cercana.

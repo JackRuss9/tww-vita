@@ -39,6 +39,7 @@ void aurora_vita_set_shader_test(int mode);
 void aurora_vita_set_fast_texcoords(int enabled);
 void aurora_vita_set_float_indirect(int enabled); // mh3-aurora-vita-float-indirect.patch (02.93: 2 = all stages)
 void aurora_vita_set_float_indirect_native(int enabled); // 03.63 aurora shader.cpp
+void aurora_vita_set_fog_per_vertex(int enabled); // 03.64 aurora shader.cpp
 void aurora_vita_set_tex_alias(int enabled);      // mh3-aurora-vita-sky-gpu.patch
 void aurora_vita_set_auto_mips(int enabled);      // mh3-aurora-vita-auto-mips.patch
 void aurora_vita_set_fog(int mode);
@@ -186,6 +187,7 @@ void vita_apply_gpu_profile()
 volatile int g_fog = 1;          // read at start-up: 0 FULL, 1 FAST (no range adjustment), 2 OFF
 volatile int g_floatIndirect = 2; // 02.70 read at start-up: plain indirect stages in floats (02.93: 2 = ALL)
 volatile int g_floatIndirectNative = 1; // 03.63 FLOAT INDIRECT NATIVE: also the native world materials
+volatile int g_fogPerVertex = 1; // 03.64 FOG PER VERTEX
 volatile int g_texAlias = 1;      // 02.93 live: maps holding the same image share one texture read
 volatile int g_razor = 0;         // 02.99: Razor HUD is not on retail Vitas (menu entry removed)
 volatile int g_gpuHwProfile = 0;  // 02.99 GPU HW PROFILE (next start): psp2_gpuprof.skprx captures
@@ -310,6 +312,7 @@ const Item kItems[] = {
     {"float_indirect2", "FLOAT INDIRECT (NEXT START)", &g_floatIndirect, kFloatInd, 3, FLOAT_IND, 2},
     {"float_indirect_native", "FLOAT INDIRECT NATIVE (NEXT START)", &g_floatIndirectNative, kOnOff, 2, ON_OFF, 1},
     {"fog", "FOG (NEXT START)", &g_fog, kGxThread, 3, FOG_MODE, 1, -1, -1, 0},
+    {"fog_per_vertex", "FOG PER VERTEX (NEXT START)", &g_fogPerVertex, kOnOff, 2, ON_OFF, 1},
     {"gpu_hw_profile", "GPU HW PROFILE (NEXT START, PLUGIN)", &g_gpuHwProfile, kOnOff, 2, ON_OFF, 0},
     {"gpu_profile", "GPU PROFILE AUTO (SLOW, LOG)", &g_gpuProfile, kProfileSets, 3, PROFILE, 0},
     {"gpu_program_profile", "GPU PROFILE PROGRAMS (SLOW, LOG)", (volatile int*)&aurora_vita_gpu_program_profile, kOnOff, 2, ON_OFF, 0},
@@ -848,6 +851,7 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_set_fast_texcoords(g_fastTex);
     aurora_vita_set_float_indirect(g_floatIndirect);
     aurora_vita_set_float_indirect_native(g_floatIndirectNative);
+    aurora_vita_set_fog_per_vertex(g_fogPerVertex);
     aurora_vita_set_tex_alias(g_texAlias);
     aurora_vita_set_auto_mips(g_autoMips);
     aurora_vita_razor_enabled = 0;
@@ -862,7 +866,7 @@ extern "C" void tww_vita_settings_load()
     // (vita-gx-lists, wait-stack) in the ELF.
     pc::writef(2, "vita-code-addr tww_vita_study_tick=%p\n", reinterpret_cast<void*>(&tww_vita_study_tick));
     pc::writef(2, "vita-settings-0295 auto_mips=%d\n", g_autoMips);
-    pc::writef(2, "vita-settings-0270 float_indirect=%d float_indirect_native=%d\n", g_floatIndirect, g_floatIndirectNative);
+    pc::writef(2, "vita-settings-0270 float_indirect=%d float_indirect_native=%d fog_per_vertex=%d\n", g_floatIndirect, g_floatIndirectNative, g_fogPerVertex);
     aurora_vita_set_fog(g_fog);
     aurora_vita_set_merge_runs(g_mergeRuns);
     aurora_vita_set_colour_merge(g_colourMerge);

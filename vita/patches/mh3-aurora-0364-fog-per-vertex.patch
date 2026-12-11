@@ -1,0 +1,48 @@
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -1084,6 +1084,10 @@
+ // heat haze, distortions) still used the integer fixed-point path, ~150 USSE instructions a
+ // pixel against ~50 (SHADER DICTIONARY, 03.62); they take the float path of 02.70/02.93 too.
+ int g_vitaFloatIndirectNative = 1;
++// 03.64 FOG PER VERTEX: GX perspective fog Ze = a*2^24*w / (P*w + Q*z) is computed per vertex and
++// interpolated (perspective-correct) instead of per pixel; exact when the fog depth is linear in
++// eye depth (GXSetFog with the camera's near/far), the usual case.
++int g_vitaFogPerVertex = 1;
+ std::atomic<unsigned> g_vitaFloatIndirectNativeBuilt{0};
+ unsigned g_vitaTexAliasStages = 0;     // 02.93: TEV stages that sample a lower map holding the same image
+ unsigned g_vitaSharedSamples = 0;      // 02.93: texture reads reused from an earlier stage
+@@ -2125,7 +2129,10 @@
+         "};";
+     uniBufAttrs += "\n    Fog fog;";
+ 
+-    if (fogVarying) {
++    if (fogVarying && (config.fogType & 0x8u) == 0 && g_vitaFogPerVertex) {
++      fragmentFn += "\n    // Fog (03.64 per vertex)"
++                    "\n    float fogZe = in.fogzw.x;";
++    } else if (fogVarying) {
+       fragmentFn += (config.fogType & 0x8u) == 0 ?
+           "\n    // Fog"
+           "\n    float fogZe = ubuf.fog.range_base.z * in.fogzw.y / (ubuf.fog.vita_depth.x * in.fogzw.y + ubuf.fog.vita_depth.y * in.fogzw.x);" :
+@@ -2680,7 +2687,12 @@
+     vec4 out_pos;{1}{2}
+     gl_Position = aur_position(out_pos);{3})""",
+                                                      vtxInAttrs, vtxXfrAttrsPre, vtxXfrAttrs,
+-                                                     fogVarying ? "\n    v_fogzw = out_pos.zw;" : ""),
++                                                     !fogVarying ? "" :
++                                                     ((config.fogType & 0x8u) == 0 && g_vitaFogPerVertex) ?
++                                                     "\n    float vitaFogDen = ubuf.fog.vita_depth.x * out_pos.w + ubuf.fog.vita_depth.y * out_pos.z;"
++                                                     "\n    vitaFogDen = abs(vitaFogDen) > 1e-20 ? vitaFogDen : 1e-20;"
++                                                     "\n    v_fogzw = vec2(ubuf.fog.range_base.z * out_pos.w / vitaFogDen, out_pos.w);" :
++                                                     "\n    v_fogzw = out_pos.zw;"),
+                                          "out.pos", "out_pos", "out.", "v_");
+   const auto fragmentMain =
+       rename_members(fmt::format("{}{}\n{}", fragmentFnPre, fragmentFn, fragmentReturn), "in.pos", "gl_FragCoord",
+@@ -2804,6 +2816,7 @@
+ extern "C" void aurora_vita_set_fast_texcoords(int enabled) { aurora::gx::g_vitaFastTexcoords = enabled; }
+ extern "C" void aurora_vita_set_float_indirect(int enabled) { aurora::gx::g_vitaFloatIndirect = enabled; }
+ extern "C" void aurora_vita_set_float_indirect_native(int enabled) { aurora::gx::g_vitaFloatIndirectNative = enabled; } // 03.63
++extern "C" void aurora_vita_set_fog_per_vertex(int enabled) { aurora::gx::g_vitaFogPerVertex = enabled; } // 03.64
+ extern "C" unsigned aurora_vita_float_indirect_native_built() { return aurora::gx::g_vitaFloatIndirectNativeBuilt.load(); }
+ extern "C" void aurora_vita_set_fog(int mode) { aurora::gx::g_vitaFog = mode; }
+ #endif
