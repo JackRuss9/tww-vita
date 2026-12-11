@@ -356,9 +356,10 @@ const int kSpeeds[] = {1, 10, 60};
 const char* const kPlaceNames[] = {"CHOOSE", "WINDFALL", "DRAGON ROOST CAVE", "GOHMA", "FOREST HAVEN",
                                    "FORBIDDEN WOODS", "KALLE DEMOS", "TOWER OF THE GODS", "GOHDAN",
                                    "FORSAKEN FORTRESS", "HYRULE CASTLE", "EARTH TEMPLE", "JALHALLA",
-                                   "WIND TEMPLE", "MOLGERA", "GANON TOWER", "PUPPET GANON", "GANONDORF"};
+                                   "WIND TEMPLE", "MOLGERA", "GANON TOWER", "PUPPET GANON", "GANONDORF",
+                                   "OUTSET ISLAND"};
 constexpr int kPlaceCount = int(sizeof kPlaceNames / sizeof kPlaceNames[0]);
-const int kPlaces[kPlaceCount] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17};
+const int kPlaces[kPlaceCount] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18};
 const Item kCheats[] = {
     {"all_songs", "ALL WIND WAKER SONGS", &tww_vita_cheat_songs, kOnOff, 2, ON_OFF, 0},
     {"weather", "WEATHER", &tww_vita_cheat_weather, kWeathers, 7, WEATHER, 0},

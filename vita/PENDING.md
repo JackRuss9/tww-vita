@@ -655,7 +655,7 @@ ordenar, no para ms exactos):
 - Siguiente (según el censo GXBegin): nubes (`drawVrkumo`), destellos del mar (`drawWave`), líneas
   3D, telas (`dMCloth_c`), estelas JPA y `fillBox` 2D a dibujo nativo en bloque.
 
-## 03.38 (por probar)
+## 03.38 (probada: sin cambios visuales; cuadro nativo 11-20 µs, ver README 03.39)
 
 - AUTO NATIVE IMMEDIATE ON/OFF en: menú de pausa y mapa (2D), mar (nubes, destellos, sol),
   partículas con estelas (espada, bumerán, humo, ondas en el agua), cuerdas/cadenas. Nada debe
@@ -674,3 +674,10 @@ ordenar, no para ms exactos):
 4. Paso variable / sincronía de cinemáticas (barril a la Fortaleza, torre).
 5. Zonas concretas lentas (fuego de Ganondorf, Molgera) y memoria (revisión pendiente).
 6. Partida completa de principio a fin, guardado/carga.
+
+## 03.39
+
+- Teletransporte a Isla Initia.
+- Siguiente (dibujo nativo): abaratar el cuadro nativo (bloques con estado resuelto una vez y
+  vértices en lote), niebla y canal de color en el camino nativo, formatos con normales e índices
+  de matriz; retirar AUTO NATIVE LISTS.
