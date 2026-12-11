@@ -275,6 +275,7 @@ extern "C" uint32_t GXVitaBeginCensus(uintptr_t* callers, uint32_t* calls, uint3
 extern "C" int aurora_vita_auto_immediate; // 03.38
 extern "C" unsigned aurora_vita_auto_immediate_stats[8];
 extern "C" void GXVitaAutoImmediateStats(uint32_t* out25);
+extern "C" uint32_t GXVitaLitQuads();
 extern "C" uint32_t GXVitaBeginCensus2(uintptr_t* callers, uint32_t* calls, uint32_t* verts, uint32_t* layout, uint32_t max);
 extern "C" uint32_t GXVitaAutoImmediateGxCallers(uint32_t* callers, uint32_t* counts, uint32_t* whys, uint32_t max);
 extern "C" void GXVitaNativeQuadTiming(uint32_t* out6);
@@ -697,9 +698,9 @@ extern "C" void pc_frame_end()
                                 unsigned* ai = aurora_vita_auto_immediate_stats;
                                 uint32_t wi[25];
                                 GXVitaAutoImmediateStats(wi);
-                                probe_log(boot_log, "vita-auto-immediate enabled=%d converted_per_frame=%.1f quads_per_frame=%.1f rejected(prim/layout/list/size/published)=%u/%u/%u/%u/%u worker_native_per_frame=%.1f worker_gx_per_frame=%.1f worker_quads_per_frame=%.1f fog_quads_per_frame=%.1f notex_quads_per_frame=%.1f\n",
+                                probe_log(boot_log, "vita-auto-immediate enabled=%d converted_per_frame=%.1f quads_per_frame=%.1f rejected(prim/layout/list/size/published)=%u/%u/%u/%u/%u worker_native_per_frame=%.1f worker_gx_per_frame=%.1f worker_quads_per_frame=%.1f fog_quads_per_frame=%.1f notex_quads_per_frame=%.1f lit_quads_per_frame=%.1f\n",
                                           aurora_vita_auto_immediate, ai[0] / fr, ai[1] / fr, ai[2], ai[3], ai[4], ai[5], ai[6],
-                                          wi[0] / fr, wi[1] / fr, wi[2] / fr, wi[19] / fr, wi[20] / fr);
+                                          wi[0] / fr, wi[1] / fr, wi[2] / fr, wi[19] / fr, wi[20] / fr, GXVitaLitQuads() / fr);
                                 {
                                     uint32_t gc[8], gn[8], gw[8];
                                     const uint32_t m = GXVitaAutoImmediateGxCallers(gc, gn, gw, 8);

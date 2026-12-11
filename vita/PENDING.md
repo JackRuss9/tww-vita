@@ -724,8 +724,15 @@ ordenar, no para ms exactos):
 - Siguiente: 03.44 cerrar puntos 1 y 3 (canal/etapas/formato de esos llamadores) y el resto del 4
   (líneas, telas, bordes del mar); después punto 2.
 
-## 03.44 (por probar)
+## 03.44 (probada: todo correcto a nivel visual)
 
 - Jugar normal: mar (estela del barco = `dPa_trackEcallBack`, bordes del mar, ondas), cuerdas y
   velas/banderas (líneas y telas), menús y ventanas, mapa. NATIVE TEV STAGES ON/OFF si algo cambia.
 - En el log: `vita-auto-immediate-gx-callers` debería quedar casi vacío salvo sombras y `dDlst_2Dm`.
+
+## 03.45 (por probar)
+
+- Navegar viendo la vela del barco y banderas/telas (iluminación por vértice): deben verse igual;
+  NATIVE VERTEX LIGHTING ON/OFF si algo cambia. Cuerdas/cadenas.
+- Pendiente para la fase GPU (shaders fijos): estela del barco, bordes del mar y estelas JPA con
+  textura indirecta. `dDlst_2Dm` (dos texturas) y sombras (punto 5).
