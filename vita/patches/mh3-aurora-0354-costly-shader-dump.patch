@@ -1,0 +1,18 @@
+diff --git a/lib/gx/shader.cpp b/lib/gx/shader.cpp
+--- a/lib/gx/shader.cpp
++++ b/lib/gx/shader.cpp
+@@ -2727,9 +2727,12 @@
+   // Instead, only the programs named here (the costly ones of the Gohma capture: the boss, two
+   // full-screen 2D passes and the lava particles) go to ux0:data/tww/vita-shader-dump.txt, once.
+   // 03.11: off as well (the Gohma programs are known: JPA particles); nothing is written.
+-  constexpr bool kVitaDumpShaders = false;
++  // 03.54: on again for the two programs that GPU PROFILE PROGRAMS (03.53) found costly:
++  // GX_Shader_bf025a13 (clipped: ~15 ms less at sea, ~25 ms in Dragon Roost) and
++  // GX_Shader_b4a947ee (up to 65 draws per frame).
++  constexpr bool kVitaDumpShaders = true;
+   if (kVitaDumpShaders) {
+-    static const uint32_t kVitaDumpHashes[] = {0xa03dd6c4u, 0xb792bfd5u, 0xdde45cc9u, 0x3cc7ce30u, 0x8a6f3a79u};
++    static const uint32_t kVitaDumpHashes[] = {0xbf025a13u, 0xb4a947eeu};
+     static uint32_t dumped = 0;
+     const uint32_t h32 = static_cast<uint32_t>(hash);
+     for (size_t i = 0; i < sizeof kVitaDumpHashes / sizeof kVitaDumpHashes[0]; ++i) {

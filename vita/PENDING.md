@@ -823,9 +823,18 @@ ordenar, no para ms exactos):
 - Resultado 03.52: FIXED WORLD SHADER no se aplica nunca (`eligible=0`): es del camino de dibujo
   antiguo; el A/B no vale. Cuerdas: no salieron en las salas probadas.
 
-## 03.53 (por probar) — coste de GPU por programa
+## 03.53 (probada) — coste de GPU por programa
 
 - GPU PROFILE PROGRAMS (menú, SLOW): ciclo de 13 ventanas de 10 s. La 0 dibuja todo y ordena los
   programas por dibujos (`vita-gpu-program-rank`); la k recorta todos los píxeles del k-ésimo
   (region clip ALL) y `vita-gpu-program-skip` + `vita-gpu-frame-ms` dan lo que ahorra.
 - Siguiente: shaders fijos para los programas más caros.
+- Resultado 03.53: muy ruidoso (±10 ms entre ventanas) y los programas de material del mundo
+  cambian de número al moverse (muchas ventanas recortan 0 dibujos). Un candidato claro:
+  `GX Shader bf025a13` (recortado: ~61 frente a ~75 ms en el mar; 44 frente a ~70 en Dragon Roost).
+  `GX Shader b4a947ee` también baja en la mazmorra (55 ms) y es el que más dibuja (hasta 65/frame).
+
+## 03.54 (por probar)
+
+- Volcado del código de `bf025a13` y `b4a947ee` en `ux0:data/tww/vita-shader-dump.txt` (una vez).
+- Siguiente: shader fijo o simplificado para ellos según lo que hagan.
