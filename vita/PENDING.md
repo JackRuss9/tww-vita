@@ -750,7 +750,7 @@ ordenar, no para ms exactos):
   del propio código del juego. Punto 1 cerrado (queda `J2DPicture::drawTexCoord` 1/frame y sombras,
   que van al 5). Punto 4: cuerdas (`mDoExt_3DlineMat1_c`, 66/frame en M_NewD2, razón 2).
 
-## 03.47 (por probar) — cuerdas, listas del código, inicio de la fase GPU
+## 03.47 (probada) — cuerdas, listas del código, inicio de la fase GPU
 
 - NATIVE LATE TEXTURE: textura en una etapa posterior con las anteriores constantes (cuerdas).
   Log `vita-native-late-texture` (dibujos/frame y la forma TEV del último rechazo por razón 2).
@@ -761,3 +761,18 @@ ordenar, no para ms exactos):
 - GPU TIMING pone el programa de cada escena (p=) para saber qué pasada cuesta cada ms.
 - Siguiente (03.48): con GPU TIMING, recortar pasadas/copias y shaders fijos (estela, mar, cielo,
   sombras: punto 5).
+- Resultado 03.47 (GPU TIMING en el mar, tiempos inflados): escena principal ~65 de ~90 ms;
+  `Depth_Peek` 8-9 ms; nubes a baja resolución 6-8,5 ms; escena vacía + copia al empezar ~4,6 ms.
+  CLEAR DEPTH FIRST funciona (las escenas 0 y 2 ya no cargan profundidad). Listas `98` por GX:
+  `l_shadowVolDL`/`l_shadowVolumeDL` (punto 5), `dWood` arbustos, `l_bonboriDL`, `l_YfloorDL`.
+  Tirón cada 10 s = escritura síncrona del informe del log (~400 ms). Cuerdas: no salieron.
+
+## 03.48 (por probar)
+
+- ASYNC LOG: el log va a un búfer y lo escribe un hilo de baja prioridad (`vita-async-log`).
+- Registro de tirones `vita-hitches` (frames de 150 ms o más: shaders, informe, log pendiente).
+- SPARSE DEPTH PEEK: la lectura de profundidad solo pinta parches de 32x32 en los puntos que el
+  juego consulta; una completa cada 16 (`vita-depth-peek-sparse`).
+- `vita-gpu-frame-sequence`: las escenas de un frame en orden, para decidir el recorte del inicio.
+- Prueba: mar con sol (destello del sol al taparlo con la vela o una isla), y 3-4 min con
+  GPU PROFILE AUTO en el mar.

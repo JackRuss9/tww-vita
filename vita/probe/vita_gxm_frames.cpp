@@ -1,4 +1,5 @@
 #include <psp2/kernel/sysmem.h>
+extern "C" void tww_vita_log_flush(); // 03.48 vita_game_entry.cpp
 #include <malloc.h>
 #include <pthread.h>
 #include <atomic>
@@ -29,6 +30,8 @@ extern "C" void aurora_vita_room_arrays_stats(uint32_t* mode, uint32_t* draws, u
 extern "C" void aurora_vita_material_binding_stats(uint32_t* mode, uint32_t* reused, uint32_t* built);
 extern "C" void aurora_vita_static_texture_reuse_stats(uint32_t* mode, uint32_t* reused);
 extern "C" void aurora_vita_depth_peek_stats(uint32_t* mode, uint32_t* sync, uint32_t* submitted, uint32_t* completed, uint32_t* sync_us);
+extern "C" void aurora_vita_depth_peek_sparse_stats(uint32_t* full, uint32_t* sparse, uint32_t* patches); // 03.48
+extern "C" int aurora_vita_sparse_depth_peek;
 extern "C" void aurora_vita_material_coverage_stats(uint32_t* stats);
 extern "C" void aurora_vita_prepared_material_stats(uint32_t* mode, uint32_t* packets, uint32_t* fallback,
                                                     uint32_t* registers, uint32_t* savedBytes, uint32_t* entries);
@@ -73,7 +76,7 @@ void aurora_gx_panic(const char *entry)
 {
     probe_log(boot_log, "aurora GX panic: %s\n", entry);
     if (boot_log >= 0)
-        sceIoSyncByFd(boot_log, 0);
+        { tww_vita_log_flush(); sceIoSyncByFd(boot_log, 0); }
     // Aurora still aborts so the Vita records a crash dump.
 }
 
@@ -105,7 +108,7 @@ void aurora_log(AuroraLogLevel level, const char *module, const char *message, u
 {
     probe_log(boot_log, "aurora: %s: %.*s\n", module, static_cast<int>(size), message);
     if (level >= LOG_ERROR && boot_log >= 0)
-        sceIoSyncByFd(boot_log, 0);
+        { tww_vita_log_flush(); sceIoSyncByFd(boot_log, 0); }
 }
 }
 
@@ -136,7 +139,7 @@ extern "C" int tww_vita_gxm_init(SceUID log, int argc, char **argv)
         probe_log(boot_log, "aurora: GXM startup failed: %s\n",
                   info.initializationError ? info.initializationError : "backend unavailable");
         if (boot_log >= 0)
-            sceIoSyncByFd(boot_log, 0);
+            { tww_vita_log_flush(); sceIoSyncByFd(boot_log, 0); }
         return -1;
     }
     pc_milestone("vita-gxm-ready");
@@ -202,7 +205,7 @@ static void* watchdog_main(void*)
             probe_log(boot_log, "vita-watchdog no frame ended for %u s (frames=%u, last milestone %s)\n", stalled, now,
                       g_lastMilestone.load());
             if (boot_log >= 0)
-                sceIoSyncByFd(boot_log, 0);
+                { tww_vita_log_flush(); sceIoSyncByFd(boot_log, 0); }
         }
     }
     return nullptr;
@@ -279,6 +282,22 @@ extern "C" uint32_t GXVitaLitQuads();
 extern "C" uint32_t GXVitaShapeCensus(uintptr_t* addrs, uint32_t* counts, uint32_t* bytes, uint32_t* first, uint32_t max); // 03.46
 extern "C" const char* tww_vita_list_name(const void* list, int* kind);
 extern "C" uint32_t GXVitaLateTextureDraws();      // 03.47
+// 03.48 hitch log and async log (vita_game_entry.cpp)
+extern "C" void aurora_vita_shader_totals(uint32_t* local, uint32_t* compiled);
+extern "C" void tww_vita_log_stats(uint32_t* bytes, uint32_t* drops, uint32_t* writes, uint32_t* max_us, uint32_t* backlog, uint32_t* sync_drains);
+extern "C" void tww_vita_log_stats_peek(uint32_t* backlog);
+extern "C" int tww_vita_async_log;
+namespace {
+struct Hitch {
+    uint32_t t_ms, gap_ms, local, compiled;
+    bool report;
+    uint32_t backlog;
+};
+Hitch hitches[64];
+uint32_t hitch_count = 0;
+bool hitch_dummy = false;
+bool* hitch_reported_flag = &hitch_dummy;
+}
 extern "C" void GXVitaWhy2Shape(uint32_t* out);   // 03.47
 extern unsigned tww_vita_shape_stats[3];          // d_a_bg.cpp: data address for symbolizing
 extern "C" uint32_t GXVitaBeginCensus2(uintptr_t* callers, uint32_t* calls, uint32_t* verts, uint32_t* layout, uint32_t max);
@@ -347,8 +366,41 @@ extern "C" void pc_frame_end()
         if (gap >= 250000)
             ++stalls;
     }
+    // 03.48 HITCH LOG: every frame that took 150 ms or more, with what happened since the last
+    // one: shaders loaded from the cache or compiled, the 10 s report, log lines waiting.
+    {
+        static uint32_t last_local, last_compiled;
+        static bool reported_last;
+        uint32_t local_total, compiled_total;
+        aurora_vita_shader_totals(&local_total, &compiled_total);
+        if (previous_end != 0 && now - previous_end >= 150000 && hitch_count < 64) {
+            uint32_t b, d, w, mx, backlog, sd;
+            tww_vita_log_stats_peek(&backlog);
+            (void)b; (void)d; (void)w; (void)mx; (void)sd;
+            hitches[hitch_count++] = Hitch{static_cast<uint32_t>(now / 1000), static_cast<uint32_t>((now - previous_end) / 1000),
+                                           local_total - last_local, compiled_total - last_compiled, reported_last, backlog};
+        }
+        last_local = local_total;
+        last_compiled = compiled_total;
+        reported_last = false;
+        hitch_reported_flag = &reported_last;
+    }
     previous_end = now;
     if (now - last_report >= 10000000) {
+        *hitch_reported_flag = true;
+        {
+            char line[900];
+            int len = snprintf(line, sizeof line, "vita-hitches(t_ms:gap_ms:shaders_cache:shaders_compiled:report:log_backlog_kb) n=%u", hitch_count);
+            for (uint32_t k = 0; k < hitch_count && len < (int)sizeof line - 48; ++k)
+                len += snprintf(line + len, sizeof line - len, " %u:%u:%u:%u:%d:%u", unsigned(hitches[k].t_ms), unsigned(hitches[k].gap_ms),
+                                unsigned(hitches[k].local), unsigned(hitches[k].compiled), hitches[k].report ? 1 : 0, unsigned(hitches[k].backlog >> 10));
+            probe_log(boot_log, "%s\n", line);
+            hitch_count = 0;
+            uint32_t bytes, drops, writes, max_us, backlog, sync_drains;
+            tww_vita_log_stats(&bytes, &drops, &writes, &max_us, &backlog, &sync_drains);
+            probe_log(boot_log, "vita-async-log enabled=%d kb=%u writes=%u max_write_ms=%.1f dropped=%u sync_drains=%u backlog_kb=%u\n",
+                      tww_vita_async_log, unsigned(bytes >> 10), unsigned(writes), max_us / 1000.0, unsigned(drops), unsigned(sync_drains), unsigned(backlog >> 10));
+        }
         uint32_t shaders[4];
         aurora_vita_shader_seed_stats(shaders);
         probe_log(boot_log, "vita-shader-window local=%u bank=%u compiled=%u queue=%u stalls_250ms=%lu max_gap_ms=%lu t_ms=%llu\n",
@@ -400,6 +452,12 @@ extern "C" void pc_frame_end()
         probe_log(boot_log, "vita-depth-peek mode=%u sync=%u submitted=%u completed=%u sync_us=%u\n",
                   static_cast<unsigned>(depth_mode), static_cast<unsigned>(depth_sync),
                   static_cast<unsigned>(depth_submitted), static_cast<unsigned>(depth_completed), static_cast<unsigned>(depth_sync_us));
+        {
+            uint32_t full, sparse, patches;
+            aurora_vita_depth_peek_sparse_stats(&full, &sparse, &patches);
+            probe_log(boot_log, "vita-depth-peek-sparse enabled=%d full=%u sparse=%u points_per_sparse=%.1f\n", aurora_vita_sparse_depth_peek,
+                      unsigned(full), unsigned(sparse), sparse ? double(patches) / sparse : 0.0);
+        }
         uint32_t material_mode, material_packets, material_fallback, material_regs, material_bytes, material_entries;
         aurora_vita_prepared_material_stats(&material_mode, &material_packets, &material_fallback,
                                            &material_regs, &material_bytes, &material_entries);

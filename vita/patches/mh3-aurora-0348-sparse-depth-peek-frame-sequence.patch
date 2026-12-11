@@ -1,0 +1,246 @@
+diff --git a/lib/gfx/depth_peek.cpp b/lib/gfx/depth_peek.cpp
+--- a/lib/gfx/depth_peek.cpp
++++ b/lib/gfx/depth_peek.cpp
+@@ -10,6 +10,7 @@
+ #include <atomic>
+ #endif
+ #include <chrono>
++#include <cstring>
+ #include <mutex>
+ #include <string>
+ #include <utility>
+@@ -50,6 +51,30 @@
+ std::atomic<uint32_t> g_asyncReads{};
+ std::atomic<uint32_t> g_asyncCompletions{};
+ #endif
++// 03.48 SPARSE DEPTH PEEK: the game peeks a few points (sun flare, fireflies). A snapshot shades
++// only a 32x32 patch around each point peeked since the last one (and its row mirror, whatever the
++// target's row order); the rest of the target keeps the last full snapshot. A full snapshot every
++// kFullEvery snapshots, or when no point was recorded, refreshes everything.
++constexpr unsigned kMaxPoints = 32, kPatch = 32, kFullEvery = 16;
++uint16_t g_points[kMaxPoints][2];
++unsigned g_pointCount = 0; // under g_mutex
++bool g_pointsOverflow = false;
++unsigned g_sinceFull = kFullEvery;
++std::atomic<uint32_t> g_sparseSnapshots{}, g_fullSnapshots{}, g_sparsePatches{};
++} // namespace
++extern "C" int aurora_vita_sparse_depth_peek;
++int aurora_vita_sparse_depth_peek = 1; // 03.48 vita_menu.cpp SPARSE DEPTH PEEK
++extern "C" void aurora_vita_depth_peek_sparse_stats(uint32_t* full, uint32_t* sparse, uint32_t* patches) {
++  *full = g_fullSnapshots.exchange(0, std::memory_order_relaxed);
++  *sparse = g_sparseSnapshots.exchange(0, std::memory_order_relaxed);
++  *patches = g_sparsePatches.exchange(0, std::memory_order_relaxed);
++}
++namespace {
++
++bool g_latest_empty() {
++  std::lock_guard lock{g_mutex};
++  return g_latest.data.empty();
++}
+ 
+ void publish_snapshot(LatestSnapshot data) {
+   for (auto& value : data.data)
+@@ -116,6 +141,17 @@
+   }
+ 
+   z = g_latest.data[static_cast<size_t>(y) * g_latest.width + x] & 0x00ffffffu;
++  bool known = false;
++  for (unsigned i = 0; i < g_pointCount && !known; ++i)
++    known = g_points[i][0] == x && g_points[i][1] == y;
++  if (!known) {
++    if (g_pointCount < kMaxPoints) {
++      g_points[g_pointCount][0] = x;
++      g_points[g_pointCount][1] = y;
++      ++g_pointCount;
++    } else
++      g_pointsOverflow = true;
++  }
+   return true;
+ }
+ 
+@@ -151,6 +187,8 @@
+   }
+ #endif
+   const auto now = Clock::now();
++  uint16_t points[kMaxPoints][2];
++  unsigned pointCount = 0;
+   {
+     std::lock_guard lock{g_mutex};
+ 
+@@ -160,6 +198,10 @@
+ 
+     g_snapshotRequested = false;
+     g_nextSnapshotTime = now + SnapshotInterval;
++    pointCount = g_pointsOverflow ? 0 : g_pointCount;
++    std::memcpy(points, g_points, sizeof points);
++    g_pointCount = 0;
++    g_pointsOverflow = false;
+   }
+ 
+   const auto dstSize = mapping.logicalSize;
+@@ -176,6 +218,7 @@
+ 
+   if (!g_target || g_target->width != dstSize.x || g_target->height != dstSize.y) {
+     g_target = gl::create_texture(dstSize.x, dstSize.y, 1, gl::Format::RGBA8, "Depth Peek");
++    g_sinceFull = kFullEvery; // a new target has no earlier contents: full snapshot
+   }
+ 
+   const Params params = make_params(width, height, mapping);
+@@ -186,7 +229,29 @@
+   gl::bind_texture(0, depth->gl(), gl::sampler(gl::NearestClamp));
+   gl::use_program(program);
+   gl::uniform4(program, "params", params.offsetX, params.offsetY, params.scaleX, params.scaleY);
+-  gl::draw_fullscreen(program);
++  // 03.48 SPARSE DEPTH PEEK (see above). The first snapshot of a target size is always full.
++  const bool sparse = aurora_vita_sparse_depth_peek && pointCount > 0 && g_sinceFull < kFullEvery && !g_latest_empty();
++  if (sparse) {
++    ++g_sinceFull;
++    const int32_t w = static_cast<int32_t>(dstSize.x), h = static_cast<int32_t>(dstSize.y);
++    gl::set_scissor_enabled(true);
++    for (unsigned i = 0; i < pointCount; ++i) {
++      const int32_t px = std::clamp<int32_t>(points[i][0] - int32_t(kPatch / 2), 0, std::max(w - int32_t(kPatch), 0));
++      const int32_t rows[2] = {points[i][1], h - 1 - points[i][1]};
++      for (int32_t row : rows) {
++        const int32_t py = std::clamp<int32_t>(row - int32_t(kPatch / 2), 0, std::max(h - int32_t(kPatch), 0));
++        gl::set_scissor(px, py, std::min<int32_t>(kPatch, w), std::min<int32_t>(kPatch, h));
++        gl::draw_fullscreen(program);
++      }
++    }
++    gl::set_scissor_enabled(false);
++    g_sparseSnapshots.fetch_add(1, std::memory_order_relaxed);
++    g_sparsePatches.fetch_add(pointCount, std::memory_order_relaxed);
++  } else {
++    g_sinceFull = 0;
++    gl::draw_fullscreen(program);
++    g_fullSnapshots.fetch_add(1, std::memory_order_relaxed);
++  }
+ 
+   // 03.24: allocated without throwing; the Vita's operator new returns null when the heap is
+   // full, and the vector wrote through it (Ganon's Tower crash). No memory: no snapshot.
+diff --git a/lib/gxm/device.cpp b/lib/gxm/device.cpp
+--- a/lib/gxm/device.cpp
++++ b/lib/gxm/device.cpp
+@@ -1,5 +1,6 @@
+ #include "../logging.hpp"
+ #include "device.hpp"
++#include <mutex>
+ #include <aurora/fatal.hpp>
+ #include "raster.hpp"
+ #include "vita_profile.hpp"
+@@ -505,6 +506,16 @@
+ std::atomic<int> g_vitaProfileSkip{0};
+ char g_vitaSceneTag[28]{};
+ unsigned g_vitaSceneBeginKind = 0, g_vitaShapeBeginKind = 0;
++// 03.48: the scenes of one frame in order (display scene included), for vita-gpu-frame-sequence.
++struct VitaSeqEntry {
++  uint16_t w, h, draws;
++  uint8_t dl, ds, begin;
++  char tag[20];
++};
++VitaSeqEntry g_vitaSeq[24], g_vitaSeqLast[24];
++unsigned g_vitaSeqCount = 0, g_vitaSeqLastCount = 0;
++std::mutex g_vitaSeqMutex;
++bool g_vitaBeginDisplay = false, g_vitaShapeIsDisplay = false; // the scene draws to the display surface
+ VitaSceneShape g_vitaSceneShapes[16];
+ unsigned g_vitaShapeIndex = 0, g_vitaShapeDraws = 0;
+ bool g_vitaShapeDepthLoad = false, g_vitaShapeDepthStore = false;
+@@ -526,6 +537,8 @@
+   if (depth)
+     g_vitaDepthPasses.fetch_add(uint64_t(depthScene.load) + uint64_t(depthScene.store), std::memory_order_relaxed);
+   g_vitaShapeDraws = g_vitaDraws.load(std::memory_order_relaxed);
++  g_vitaShapeIsDisplay = g_vitaBeginDisplay;
++  g_vitaBeginDisplay = false;
+   g_vitaShapeBeginKind = g_vitaSceneBeginKind < 4 ? g_vitaSceneBeginKind : 0;
+   g_vitaSceneBeginKind = 0;
+   g_vitaShapeDepthLoad = depth && depthScene.load;
+@@ -659,6 +672,23 @@
+     shape.w = g_vitaSceneW;
+     shape.h = g_vitaSceneH;
+     ++shape.begins[g_vitaShapeBeginKind];
++    if (g_vitaSeqCount < 24) {
++      auto& e = g_vitaSeq[g_vitaSeqCount++];
++      e.w = uint16_t(g_vitaSceneW);
++      e.h = uint16_t(g_vitaSceneH);
++      e.draws = uint16_t(std::min<uint64_t>(g_vitaDraws.load(std::memory_order_relaxed) - g_vitaShapeDraws, 65535));
++      e.dl = g_vitaShapeDepthLoad;
++      e.ds = g_vitaShapeDepthStore;
++      e.begin = uint8_t(g_vitaShapeBeginKind);
++      std::memcpy(e.tag, g_vitaSceneTag, sizeof e.tag - 1);
++      e.tag[sizeof e.tag - 1] = '\0';
++    }
++    if (g_vitaShapeIsDisplay) {
++      std::lock_guard guard(g_vitaSeqMutex);
++      std::memcpy(g_vitaSeqLast, g_vitaSeq, sizeof g_vitaSeq);
++      g_vitaSeqLastCount = g_vitaSeqCount;
++      g_vitaSeqCount = 0;
++    }
+     if (g_vitaGpuTiming.load(std::memory_order_relaxed) && g_vitaSceneTag[0])
+       std::memcpy(g_vitaScenesTimed[std::min(g_vitaSceneIndex, 15u)].tag, g_vitaSceneTag, sizeof g_vitaSceneTag);
+     if (g_vitaSceneTag[0])
+@@ -701,6 +731,7 @@
+ 
+ void Device::begin_display() {
+   const unsigned back = m_frames.slot();
++  g_vitaBeginDisplay = true; // 03.48: frame boundary for vita-gpu-frame-sequence
+   begin(Width, Height, &m_display[back], nullptr, m_sync[back]);
+ }
+ 
+@@ -1070,6 +1101,20 @@
+     }
+     if (!line.empty())
+       ShapeLog.info("vita-gpu-scene-shapes frames~{}{}", frames, line);
++    // 03.48: one whole frame in order: WxH draws, depth load/store, begin (d draw, c colour
++    // clear, z depth clear without load, Z depth clear after a load), first program; * = display.
++    std::string seq;
++    {
++      std::lock_guard guard(g_vitaSeqMutex);
++      static const char kBegin[] = "dczZ";
++      for (unsigned i = 0; i < g_vitaSeqLastCount; ++i) {
++        const auto& e = g_vitaSeqLast[i];
++        seq += fmt::format(" {}:{}x{}:d{}:{}{}{}:{}", i, e.w, e.h, e.draws, e.dl ? "L" : "-", e.ds ? "S" : "-",
++                           kBegin[e.begin & 3], e.tag[0] ? e.tag : "-");
++      }
++    }
++    if (!seq.empty())
++      ShapeLog.info("vita-gpu-frame-sequence(i:WxH:draws:load,store,begin:program){}", seq);
+   }
+   {
+     // 02.43: draws per frame of each painter group: all/blended/alpha-tested.
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -192,6 +192,7 @@
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ std::atomic_bool g_useSeed{true};
+ std::atomic<uint32_t> g_localHits{}, g_seedHits{}, g_compiled{};
++std::atomic<uint32_t> g_localTotal{}, g_compiledTotal{}; // 03.48: never reset (hitch log)
+ 
+ void load_seed(Store& s) {
+   if (s.seedLoaded)
+@@ -575,6 +576,7 @@
+   if (tryPack(s.pack, s.glslIndex)) {
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+     g_localHits.fetch_add(1, std::memory_order_relaxed);
++    g_localTotal.fetch_add(1, std::memory_order_relaxed);
+ #endif
+     return true;
+   }
+@@ -1058,6 +1060,7 @@
+     ioUs += sceKernelGetSystemTimeWide() - ioStart;
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+     g_compiled.fetch_add(1, std::memory_order_relaxed);
++    g_compiledTotal.fetch_add(1, std::memory_order_relaxed);
+ #endif
+   }
+   const uint64_t glsl = glsl_key(entry, key);
+@@ -1550,6 +1553,10 @@
+ extern "C" void aurora_vita_set_shader_seed(int enabled) {
+   aurora::gxm::g_useSeed.store(enabled != 0, std::memory_order_relaxed);
+ }
++extern "C" void aurora_vita_shader_totals(uint32_t* local, uint32_t* compiled) {
++  *local = aurora::gxm::g_localTotal.load(std::memory_order_relaxed);
++  *compiled = aurora::gxm::g_compiledTotal.load(std::memory_order_relaxed);
++}
+ extern "C" void aurora_vita_shader_seed_stats(uint32_t* stats) {
+   using namespace aurora::gxm;
+   stats[0] = g_localHits.exchange(0, std::memory_order_relaxed);

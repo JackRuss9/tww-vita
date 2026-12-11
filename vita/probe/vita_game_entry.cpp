@@ -24,6 +24,7 @@ extern "C" uint64_t aurora_vita_guest_write_generation(const void* p, size_t siz
 extern "C" void aurora_vita_guest_write_notify(const void* p, size_t size);
 
 extern "C" {
+int tww_vita_async_log = 1; // 03.48 vita_menu.cpp ASYNC LOG (logv below)
 unsigned int _newlib_heap_size_user = 96 * 1024 * 1024;
 unsigned int _pthread_stack_default_user = 1024 * 1024;
 unsigned int _sceUserMainThreadStackSize = 2 * 1024 * 1024;
@@ -63,6 +64,117 @@ void thread_start(OSThread *thread, void *heap)
     sceKernelChangeThreadCpuAffinityMask(sceKernelGetThreadId(), int(tww_vita_helper_cpu_mask()));
 }
 
+// 03.48 ASYNC LOG: the lines go to a ring buffer in memory and a low-priority thread writes them
+// to the card every 50 ms, so the 10 s report (~100 lines, ~400 ms of synchronous writes) no
+// longer stops the game. Milestones, fatal messages and a full buffer drain it at once.
+namespace {
+constexpr uint32_t kLogRing = 256u << 10;
+char g_logRing[kLogRing];
+uint32_t g_logHead = 0, g_logTail = 0; // bytes; entries [int fd][u16 len][text]
+SceKernelLwMutexWork g_logLock, g_logIoLock;
+bool g_logStarted = false;
+volatile uint32_t g_logBytes = 0, g_logDrops = 0, g_logWrites = 0, g_logMaxUs = 0, g_logSyncDrains = 0;
+char g_logBatch[kLogRing];
+
+uint32_t log_used() { return g_logHead - g_logTail; }
+
+void log_ring_put(const void* data, uint32_t n)
+{
+    const auto* b = static_cast<const char*>(data);
+    for (uint32_t i = 0; i < n; ++i)
+        g_logRing[(g_logHead + i) % kLogRing] = b[i];
+    g_logHead += n;
+}
+
+// Writes every queued line (in order, consecutive lines of one file in one write).
+void log_drain()
+{
+    sceKernelLockLwMutex(&g_logIoLock, 1, nullptr);
+    sceKernelLockLwMutex(&g_logLock, 1, nullptr);
+    const uint32_t n = log_used();
+    for (uint32_t i = 0; i < n; ++i)
+        g_logBatch[i] = g_logRing[(g_logTail + i) % kLogRing];
+    g_logTail += n;
+    sceKernelUnlockLwMutex(&g_logLock, 1);
+    const uint64_t start = sceKernelGetProcessTimeWide();
+    uint32_t pos = 0;
+    while (pos + 6 <= n) {
+        int fd;
+        uint16_t len;
+        std::memcpy(&fd, g_logBatch + pos, 4);
+        std::memcpy(&len, g_logBatch + pos + 4, 2);
+        uint32_t end = pos + 6 + len, runStart = pos + 6, runLen = len;
+        // join the following entries of the same file into one write
+        char* out = g_logBatch + runStart;
+        while (end + 6 <= n) {
+            int fd2;
+            uint16_t len2;
+            std::memcpy(&fd2, g_logBatch + end, 4);
+            std::memcpy(&len2, g_logBatch + end + 4, 2);
+            if (fd2 != fd)
+                break;
+            std::memmove(out + runLen, g_logBatch + end + 6, len2);
+            runLen += len2;
+            end += 6 + len2;
+        }
+        if (fd >= 0 && runLen) {
+            sceIoWrite(fd, out, runLen);
+            ++g_logWrites;
+        }
+        pos = end;
+    }
+    const uint32_t us = uint32_t(sceKernelGetProcessTimeWide() - start);
+    if (us > g_logMaxUs)
+        g_logMaxUs = us;
+    sceKernelUnlockLwMutex(&g_logIoLock, 1);
+}
+
+int log_thread(SceSize, void*)
+{
+    for (;;) {
+        sceKernelDelayThread(50000);
+        if (log_used())
+            log_drain();
+    }
+    return 0;
+}
+
+void log_start()
+{
+    sceKernelCreateLwMutex(&g_logLock, "tww_log", 0, 0, nullptr);
+    sceKernelCreateLwMutex(&g_logIoLock, "tww_log_io", 0, 0, nullptr);
+    // Lowest user priority, any core: it only runs when the game threads wait.
+    const SceUID thread = sceKernelCreateThread("tww_log_writer", log_thread, 0x10000100 + 60, 64 * 1024, 0, 0, nullptr);
+    if (thread >= 0)
+        sceKernelStartThread(thread, 0, nullptr);
+    g_logStarted = true;
+}
+} // namespace
+
+extern "C" void tww_vita_log_flush()
+{
+    if (g_logStarted && log_used()) {
+        ++g_logSyncDrains;
+        log_drain();
+    }
+}
+
+extern "C" void tww_vita_log_stats_peek(uint32_t* backlog)
+{
+    *backlog = g_logStarted ? log_used() : 0;
+}
+
+extern "C" void tww_vita_log_stats(uint32_t* bytes, uint32_t* drops, uint32_t* writes, uint32_t* max_us, uint32_t* backlog, uint32_t* sync_drains)
+{
+    *bytes = g_logBytes;
+    *drops = g_logDrops;
+    *writes = g_logWrites;
+    *max_us = g_logMaxUs;
+    *backlog = g_logStarted ? log_used() : 0;
+    *sync_drains = g_logSyncDrains;
+    g_logBytes = g_logDrops = g_logWrites = g_logMaxUs = g_logSyncDrains = 0;
+}
+
 void logv(SceUID log, const char *format, va_list arguments)
 {
     char message[768];
@@ -71,7 +183,37 @@ void logv(SceUID log, const char *format, va_list arguments)
         return;
     const size_t count = static_cast<size_t>(length) < sizeof(message)
         ? static_cast<size_t>(length) : sizeof(message) - 1;
-    sceIoWrite(log, message, count);
+    if (!tww_vita_async_log) {
+        tww_vita_log_flush(); // keep the order with lines queued before the switch
+        sceIoWrite(log, message, count);
+        return;
+    }
+    if (!g_logStarted)
+        log_start();
+    const int fd = log;
+    const uint16_t len = static_cast<uint16_t>(count);
+    sceKernelLockLwMutex(&g_logLock, 1, nullptr);
+    bool full = log_used() + 6 + len > kLogRing;
+    if (!full) {
+        log_ring_put(&fd, 4);
+        log_ring_put(&len, 2);
+        log_ring_put(message, len);
+        g_logBytes += len;
+    }
+    sceKernelUnlockLwMutex(&g_logLock, 1);
+    if (full) {
+        // The writer is behind: drain here (synchronous, as before) and queue the line.
+        tww_vita_log_flush();
+        sceKernelLockLwMutex(&g_logLock, 1, nullptr);
+        if (log_used() + 6 + len <= kLogRing) {
+            log_ring_put(&fd, 4);
+            log_ring_put(&len, 2);
+            log_ring_put(message, len);
+            g_logBytes += len;
+        } else
+            ++g_logDrops;
+        sceKernelUnlockLwMutex(&g_logLock, 1);
+    }
 }
 
 // Homebrew starts at 333 MHz CPU and 111 MHz GPU; the game needs the maximum.
@@ -128,15 +270,18 @@ extern "C" void pc_milestone(const char *name)
 {
     tww_vita_watchdog_note(name);
     probe_log(game_log, "%s\n", name);
+    tww_vita_log_flush();
     if (game_log >= 0)
-        sceIoSyncByFd(game_log, 0);
+        { tww_vita_log_flush(); sceIoSyncByFd(game_log, 0); }
 }
 
 extern "C" void probe_scheduler_diagnostic(const char *message, bool fatal)
 {
     probe_log(game_log, "scheduler%s: %s\n", fatal ? " fatal" : "", message);
+    if (fatal)
+        tww_vita_log_flush();
     if (fatal && game_log >= 0)
-        sceIoSyncByFd(game_log, 0);
+        { tww_vita_log_flush(); sceIoSyncByFd(game_log, 0); }
 }
 
 extern "C" void tww_vita_settings_load();
@@ -189,7 +334,7 @@ extern "C" [[noreturn]] void pc_exit(int status)
 {
     probe_log(game_log, "vita-process-exit %d\n", status);
     if (game_log >= 0)
-        sceIoSyncByFd(game_log, 0);
+        { tww_vita_log_flush(); sceIoSyncByFd(game_log, 0); }
     sceKernelExitProcess(status);
     std::abort();
 }

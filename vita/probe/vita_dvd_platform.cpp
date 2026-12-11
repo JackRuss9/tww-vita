@@ -1,4 +1,5 @@
 #include "vita_dvd_platform.h"
+extern "C" void tww_vita_log_flush(); // 03.48 vita_game_entry.cpp
 #include "disc.h"
 #include "gpu.h"
 
@@ -55,7 +56,7 @@ void tww_vita_dvd_log(const char *severity, const char *message)
 {
     if (log_fd >= 0) {
         probe_log(log_fd, "dvd: %s: %s\n", severity, message);
-        sceIoSyncByFd(log_fd, 0);
+        { tww_vita_log_flush(); sceIoSyncByFd(log_fd, 0); }
     } else {
         std::fprintf(stderr, "dvd: %s: %s\n", severity, message);
     }

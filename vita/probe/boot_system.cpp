@@ -1,4 +1,5 @@
 #include "disc.h"
+extern "C" void tww_vita_log_flush(); // 03.48 vita_game_entry.cpp
 #include "gpu.h"
 #include <aurora/aurora.h>
 #include <dolphin/arq.h>
@@ -63,7 +64,7 @@ void system_checkpoint(SceUID log, const char *message)
 {
     probe_log(log, "%s\n", message);
     if (log >= 0)
-        sceIoSyncByFd(log, 0);
+        { tww_vita_log_flush(); sceIoSyncByFd(log, 0); }
 }
 
 void scheduler_alarm(OSAlarm *, OSContext *)
@@ -88,7 +89,7 @@ extern "C" void probe_scheduler_diagnostic(const char *message, bool fatal)
 {
     probe_log(boot_log, "scheduler%s: %s\n", fatal ? " fatal" : "", message);
     if (fatal && boot_log >= 0)
-        sceIoSyncByFd(boot_log, 0);
+        { tww_vita_log_flush(); sceIoSyncByFd(boot_log, 0); }
 }
 
 namespace aurora {
