@@ -880,7 +880,7 @@ ordenar, no para ms exactos):
   quitar o fundir.
 - Falta el A/B de SHADOW CLEAR RECT.
 
-## 03.58 (por probar) — SHADOW MERGE FRONT
+## 03.58 (probada: state=1, ~90-360 sombras fundidas por ventana; falta A/B con GPU TIMING) — SHADOW MERGE FRONT
 
 - Materiales de las sombras (volcado 03.57): volumen trasero con z GEQUAL suma A; frontal con z
   LEQUAL suma A; frontal sin z resta A; receptores oscurecen por alfa de destino (y prueba alfa
@@ -891,3 +891,10 @@ ordenar, no para ms exactos):
 - `vita-shader-dump.txt` ya no se crea.
 - A probar: sombras iguales ON/OFF (Link, barco, enemigos, también con la cámara cerca) y GPU
   TIMING ON/OFF en el mismo sitio.
+
+## 03.59 (por probar) — Settings en orden alfabético
+
+- SHOW FPS y RESOLUTION primero; el resto por orden alfabético de su nombre.
+- Guardado de `settings.txt`: el búfer de 1024 bytes ya no cabía (~1,7 KB) y se salía de él;
+  ahora 8 KB y se detiene al llenarse. Comprobar que las opciones del final de la lista se
+  guardan al reiniciar.

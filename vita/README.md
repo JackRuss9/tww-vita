@@ -4106,3 +4106,9 @@ se dibujan las dos pasadas originales. Opción SHADOW MERGE FRONT (ON), log
 `vita-shadow-merge-front`. El volcado `vita-shader-dump.txt` queda desactivado.
 
 Parches: `switchwaker-0358-shadow-merge-front.patch`, `mh3-aurora-0358-no-shader-dump.patch`.
+
+## 03.59 — Settings en orden alfabético
+
+- El menú Settings mantiene SHOW FPS y RESOLUTION arriba y ordena el resto por su nombre.
+- Guardado de `ux0:data/tww/settings.txt` arreglado: el texto (~1,7 KB) no cabía en el búfer de
+  1024 bytes y la escritura se salía de él. Ahora 8 KB y sin pasarse del final.
