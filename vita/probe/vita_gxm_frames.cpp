@@ -332,6 +332,8 @@ extern "C" int aurora_vita_native_particles;
 extern "C" unsigned tww_vita_j2d_native_text_quads, tww_vita_j2d_native_window_quads;
 extern "C" void GXVitaNative2DStats(unsigned* out5);
 extern "C" void aurora_vita_worker_phase_kinds(unsigned long long* out);
+extern "C" void GXVitaImmLitStats(unsigned long long* out5); // 03.69
+extern "C" int aurora_vita_fast_imm_light; // 03.69
 extern "C" void aurora_vita_worker_phase_tokens(unsigned long long* us, unsigned long long* n, unsigned long long* slow); // 03.68
 extern "C" void aurora_vita_worker_prepared_top(unsigned long long* out); // 03.68
 extern "C" int aurora_vita_material_bp_filter;
@@ -888,6 +890,14 @@ extern "C" void pc_frame_end()
                                 probe_log(boot_log, "vita-native-quad-timing quads_sampled=%u setup_us=%.2f vertices_us=%.2f record_us=%.2f total_us=%.2f worker_blocks_per_frame=%.1f quads_per_block=%.1f\n",
                                           unsigned(qt[0]), qt[1] / n, qt[2] / n, qt[3] / n, (qt[1] + qt[2] + qt[3]) / n,
                                           qt[4] / fr, qt[4] ? double(qt[5]) / qt[4] : 0.0);
+                                {
+                                    // 03.69 FAST VERTEX LIGHTING: lit immediate tokens and vertices per frame, the
+                                    // worker time on their per-vertex colours and TEV fit, and fits per frame.
+                                    unsigned long long il[5];
+                                    GXVitaImmLitStats(il);
+                                    probe_log(boot_log, "vita-imm-lit fast=%d tokens_per_frame=%.1f verts_per_frame=%.0f light_ms=%.2f tev_ms=%.2f tev_fits_per_frame=%.0f\n",
+                                              aurora_vita_fast_imm_light, il[0] / fr, il[1] / fr, il[2] / fr / 1000.0, il[3] / fr / 1000.0, il[4] / fr);
+                                }
                                 unsigned* nb = aurora_vita_native_block_stats;
                                 probe_log(boot_log, "vita-native-blocks enabled=%d blocks_per_frame=%.1f quads_per_frame=%.1f joined_per_frame=%.1f moved_bp_per_frame=%.1f\n",
                                           aurora_vita_native_blocks, nb[0] / fr, nb[1] / fr, nb[2] / fr, nb[3] / fr);

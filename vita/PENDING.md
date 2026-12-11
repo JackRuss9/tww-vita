@@ -1050,9 +1050,10 @@ ordenar, no para ms exactos):
 Límite actual en todas partes: CPU (hilo del juego o worker GX). Para 30 fps, los dos < 33 ms.
 
 Worker GX:
-1. **Fase `opa` del worker** (en curso, 03.68 mide): Hyroom 97 ms con 277 dibujos nativos,
-   Bosque Prohibido sala 1 36 ms con 47. Los tokens nativos no se medían (salían del bucle con
-   `continue`).
+1. **Fase `opa` del worker** (03.69 por probar): Hyroom 48-63 ms en quads inmediatos
+   iluminados (`mDoExt_3DlineMat0_c`, ~1.200 quads con luz por vértice). 03.69 FAST VERTEX
+   LIGHTING. Después: formas preparadas (~65 us cada una, 13-17 ms en Hyroom), lotes de clima
+   del mar (~14 ms).
 2. Bloques de material (uniforms, bind groups): a medias.
 3. Sustituir la emulación GX ("GX replacement" de MH3): a medias (escenarios, modelos, 2D y
    partículas ya nativos, pero aún pasan por la FIFO).
@@ -1084,3 +1085,16 @@ Jugable de principio a fin:
   `vita-worker-prepared-top` (las 8 formas preparadas más lentas: us, vértices, índices, modo,
   fase, si cayeron a GX). El muestreo 1 de 8 por tipo de comando pasa a ser aleatorio.
 - `vita-sky-cpu-0.01ms sun lensflare stars clouds`: CPU del juego por paquete del cielo.
+
+## 03.68 probada (11 dic)
+
+- Hyroom `opa`: tokens inmediatos 48-63 ms/fotograma (100-133 tokens, ~1.200 quads iluminados de
+  `mDoExt_3DlineMat0_c`), formas preparadas 13-17 ms (200-260). Mar: lotes de clima ~14 ms en
+  `particle`, formas de Link ~4 ms. Formas preparadas sueltas de 4-24 ms al entrar en zonas
+  (creación de pipelines/texturas, una vez).
+- CPU del cielo: nubes 1-2 ms, estrellas hasta 2 ms, sol <0,1 ms.
+
+## 03.69 (por probar) — FAST VERTEX LIGHTING
+
+- Luz por vértice en una pasada por color y ajuste TEV una sola vez por vértice. Probar Hyroom
+  ON/OFF: `vita-imm-lit light_ms/tev_ms` y fps. Mirar que las líneas/estatuas se vean igual.
