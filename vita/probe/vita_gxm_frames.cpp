@@ -246,6 +246,8 @@ extern "C" int tww_vita_shadow_scissor, tww_vita_sky_alpha_skip;
 extern "C" unsigned tww_vita_shadow_scissor_draws, tww_vita_shadow_scissor_full, tww_vita_shadow_scissor_skipped;
 extern "C" unsigned long long tww_vita_shadow_scissor_area_ppm;
 extern "C" int tww_vita_shadow_clear_rect; // 03.56
+extern "C" unsigned tww_vita_shadow_near_clipped; // 03.57
+extern "C" const unsigned char* tww_vita_shadow_mat(int i, unsigned* size, const char** name);
 extern "C" unsigned tww_vita_shadow_full_overflow, tww_vita_shadow_full_behind, tww_vita_shadow_volume_fallback,
     tww_vita_shadow_clear_scissored, tww_vita_shadow_max_points;
 extern "C" unsigned tww_vita_vrkumo_frames, tww_vita_vrkumo_sprites[2], tww_vita_vrkumo_skipped;
@@ -703,9 +705,30 @@ extern "C" void pc_frame_end()
                     probe_log(boot_log, "vita-shadow-scissor on=%d scissored=%u full=%u offscreen=%u avg_rect_pct=%.1f\n", tww_vita_shadow_scissor, n,
                               tww_vita_shadow_scissor_full, tww_vita_shadow_scissor_skipped,
                               n ? double(tww_vita_shadow_scissor_area_ppm) / n / 10000.0 : 0.0);
-                    probe_log(boot_log, "vita-shadow-why overflow=%u behind=%u volume_fallback=%u max_points=%u clear_rect=%d clear_scissored=%u\n",
+                    probe_log(boot_log, "vita-shadow-why overflow=%u behind=%u volume_fallback=%u max_points=%u clear_rect=%d clear_scissored=%u near_clipped=%u\n",
                               tww_vita_shadow_full_overflow, tww_vita_shadow_full_behind, tww_vita_shadow_volume_fallback,
-                              tww_vita_shadow_max_points, tww_vita_shadow_clear_rect, tww_vita_shadow_clear_scissored);
+                              tww_vita_shadow_max_points, tww_vita_shadow_clear_rect, tww_vita_shadow_clear_scissored,
+                              tww_vita_shadow_near_clipped);
+                    tww_vita_shadow_near_clipped = 0;
+                    static bool s_shadowMatsLogged = false;
+                    if (!s_shadowMatsLogged && n) {
+                        s_shadowMatsLogged = true;
+                        for (int m = 0; m < 5; m++) {
+                            unsigned size = 0;
+                            const char* name = "";
+                            const unsigned char* dl = tww_vita_shadow_mat(m, &size, &name);
+                            if (!dl)
+                                continue;
+                            char hex[0x40 * 2 + 1];
+                            for (unsigned b = 0; b < size && b < 0x40; b++) {
+                                static const char kHex[] = "0123456789abcdef";
+                                hex[b * 2] = kHex[dl[b] >> 4];
+                                hex[b * 2 + 1] = kHex[dl[b] & 15];
+                                hex[b * 2 + 2] = 0;
+                            }
+                            probe_log(boot_log, "vita-shadow-mat %s size=%u %s\n", name, size, hex);
+                        }
+                    }
                     tww_vita_shadow_full_overflow = tww_vita_shadow_full_behind = tww_vita_shadow_volume_fallback = 0;
                     tww_vita_shadow_clear_scissored = tww_vita_shadow_max_points = 0;
                     tww_vita_shadow_scissor_draws = tww_vita_shadow_scissor_full = tww_vita_shadow_scissor_skipped = 0;

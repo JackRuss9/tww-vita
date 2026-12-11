@@ -1,0 +1,91 @@
+diff --git a/game/src/d/d_drawlist.cpp b/game/src/d/d_drawlist.cpp
+--- a/game/src/d/d_drawlist.cpp
++++ b/game/src/d/d_drawlist.cpp
+@@ -1213,6 +1213,8 @@
+ extern "C" int tww_vita_shadow_scissor;
+ int tww_vita_shadow_scissor = 2; // 03.03: 2 footprint, 1 receivers only (03.02), 0 off
+ extern "C" unsigned tww_vita_shadow_scissor_draws, tww_vita_shadow_scissor_full, tww_vita_shadow_scissor_skipped;
++extern "C" unsigned tww_vita_shadow_near_clipped; // 03.57
++unsigned tww_vita_shadow_near_clipped;
+ static Vec s_vitaFootprint[4096]; // 03.56: 1024 overflowed on the sea's receivers
+ // 03.56 why a shadow went unscissored, and SHADOW CLEAR RECT (clear pass in the same rectangle).
+ extern "C" int tww_vita_shadow_clear_rect;
+@@ -1285,6 +1287,9 @@
+     if (!MTXInverse(volumeToEye, eyeToVolume))
+         return -1;
+     MTXConcat(eyeToVolume, j3dSys.getViewMtx(), worldToVolume);
++    f32 proj[7];
++    GXGetProjectionv(proj);
++    const bool perspective = proj[0] == 0.0f;
+     Vec lo = l_shadowVolPos[0], hi = l_shadowVolPos[0];
+     for (int i = 1; i < 8; i++) {
+         const Vec& v = l_shadowVolPos[i];
+@@ -1327,6 +1332,36 @@
+             for (int k = 0; k < n; k++)
+                 poly[k] = next[k];
+         }
++        // 03.57: in eye space, clipped to the near plane (w >= 1) so a footprint that reaches
++        // behind the camera still gets a rectangle; the caller projects with an identity mtx.
++        for (int k = 0; k < n; k++) {
++            Vec eye;
++            MTXMultVec(volumeToEye, &poly[k], &eye);
++            poly[k] = eye;
++        }
++        if (perspective && n) {
++            int m = 0;
++            for (int k = 0; k < n; k++) {
++                const Vec& a = poly[k];
++                const Vec& b = poly[(k + 1) % n];
++                const f32 da = -a.z - 1.0f;
++                const f32 db = -b.z - 1.0f;
++                if (da >= 0.0f && m < 16)
++                    next[m++] = a;
++                if ((da >= 0.0f) != (db >= 0.0f) && m < 16) {
++                    const f32 f = da / (da - db);
++                    next[m].x = a.x + f * (b.x - a.x);
++                    next[m].y = a.y + f * (b.y - a.y);
++                    next[m].z = -1.0f;
++                    m++;
++                }
++            }
++            if (m < n)
++                tww_vita_shadow_near_clipped++;
++            n = m;
++            for (int k = 0; k < n; k++)
++                poly[k] = next[k];
++        }
+         for (int k = 0; k < n; k++) {
+             if (used >= capacity)
+                 return -1;
+@@ -1337,6 +1372,21 @@
+ }
+ #endif
+ 
++#ifdef __vita__
++// 03.57: the shadow materials' display lists (filled from the disc at start), for the probe log:
++// which BP registers (blend, z, alpha/colour update) each pass sets.
++extern "C" const unsigned char* tww_vita_shadow_mat(int i, unsigned* size, const char** name) {
++    switch (i) {
++    case 0: *size = 0x40; *name = "shadowVol"; return l_shadowVolMat;
++    case 1: *size = 0x20; *name = "frontZ"; return l_frontZMat;
++    case 2: *size = 0x20; *name = "frontNoZSub"; return l_frontNoZSubMat;
++    case 3: *size = 0x40; *name = "shadowProj"; return l_shadowProjMat;
++    case 4: *size = 0x40; *name = "clear"; return l_clearMat;
++    default: return nullptr;
++    }
++}
++#endif
++
+ /* 8008398C-80083B8C       .text draw__18dDlst_shadowReal_cFv */
+ void dDlst_shadowReal_c::draw() {
+     if (mState != 1)
+@@ -1370,7 +1420,8 @@
+     int vitaRect = 0;
+     if (tww_vita_shadow_scissor == 2) {
+         const int points = vita_shadow_footprint(mtx, mShadowRealPoly.getTri(), mShadowRealPoly.mCount, s_vitaFootprint, 4096);
+-        vitaRect = points < 0 ? 0 : vita_points_rect(mtx, s_vitaFootprint, points, &vitaL, &vitaT, &vitaW, &vitaH);
++        static Mtx kVitaIdentity = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}};
++        vitaRect = points < 0 ? 0 : vita_points_rect(kVitaIdentity, s_vitaFootprint, points, &vitaL, &vitaT, &vitaW, &vitaH);
+         if (points > (int)tww_vita_shadow_max_points)
+             tww_vita_shadow_max_points = points;
+         if (vitaRect == 0) {

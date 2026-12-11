@@ -850,7 +850,7 @@ ordenar, no para ms exactos):
 - A probar: A/B con GPU TIMING en el mar y en Dragon Roost; sombras iguales.
 - Siguiente: menos pasadas o volúmenes más baratos para las sombras; `b4a947ee`.
 
-## 03.56 (por probar) — sombras: recorte de vuelta y limpieza en su rectángulo
+## 03.56 (probada: sombras bien; mar 34 % de pantalla por sombra y ~58 ms GPU; sin A/B de CLEAR RECT) — sombras: recorte y limpieza en su rectángulo
 
 - En la 03.55, navegando, las sombras se dibujaban sin recorte (`full=127 scissored=0`). Causas
   posibles: la huella sobre el mar no cabía en 1024 puntos o tenía puntos detrás de la cámara.
@@ -870,3 +870,12 @@ ordenar, no para ms exactos):
   fijos); punto 5 (filtro de Molgera, motion blur, DoF, copias); cuerdas sin probar.
 - Falta: worker en general, paso variable / sincronía de cinemáticas, fotos de la Cámara
   Luminográfica, memoria en sesiones largas, zonas lentas (Molgera, Ganondorf), partida completa.
+
+## 03.57 (por probar) — huella de sombra recortada en el plano cercano
+
+- 03.56: con la cámara cerca (`sea` sala 0) `behind=101`: la huella llegaba detrás de la cámara y
+  el rectángulo del volumen también, así que pantalla completa (GPU 81 ms). Ahora la huella se
+  recorta en el plano cercano en espacio de ojo. Log `near_clipped=`; `full` debe quedar en ~0.
+- Volcado único de los materiales de las sombras (`vita-shadow-mat`) para decidir qué pasadas
+  quitar o fundir.
+- Falta el A/B de SHADOW CLEAR RECT.
