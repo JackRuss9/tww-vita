@@ -1,0 +1,69 @@
+diff --git a/game/src/d/d_drawlist.cpp b/game/src/d/d_drawlist.cpp
+--- a/game/src/d/d_drawlist.cpp
++++ b/game/src/d/d_drawlist.cpp
+@@ -1213,7 +1213,14 @@
+ extern "C" int tww_vita_shadow_scissor;
+ int tww_vita_shadow_scissor = 2; // 03.03: 2 footprint, 1 receivers only (03.02), 0 off
+ extern "C" unsigned tww_vita_shadow_scissor_draws, tww_vita_shadow_scissor_full, tww_vita_shadow_scissor_skipped;
+-static Vec s_vitaFootprint[1024];
++static Vec s_vitaFootprint[4096]; // 03.56: 1024 overflowed on the sea's receivers
++// 03.56 why a shadow went unscissored, and SHADOW CLEAR RECT (clear pass in the same rectangle).
++extern "C" int tww_vita_shadow_clear_rect;
++int tww_vita_shadow_clear_rect = 1;
++extern "C" unsigned tww_vita_shadow_full_overflow, tww_vita_shadow_full_behind, tww_vita_shadow_volume_fallback,
++    tww_vita_shadow_clear_scissored, tww_vita_shadow_max_points;
++unsigned tww_vita_shadow_full_overflow, tww_vita_shadow_full_behind, tww_vita_shadow_volume_fallback,
++    tww_vita_shadow_clear_scissored, tww_vita_shadow_max_points;
+ extern "C" unsigned long long tww_vita_shadow_scissor_area_ppm;
+ unsigned tww_vita_shadow_scissor_draws, tww_vita_shadow_scissor_full, tww_vita_shadow_scissor_skipped;
+ unsigned long long tww_vita_shadow_scissor_area_ppm;
+@@ -1362,8 +1369,21 @@
+     u32 vitaSl = 0, vitaSt = 0, vitaSw = 0, vitaSh = 0, vitaL = 0, vitaT = 0, vitaW = 0, vitaH = 0;
+     int vitaRect = 0;
+     if (tww_vita_shadow_scissor == 2) {
+-        const int points = vita_shadow_footprint(mtx, mShadowRealPoly.getTri(), mShadowRealPoly.mCount, s_vitaFootprint, 1024);
++        const int points = vita_shadow_footprint(mtx, mShadowRealPoly.getTri(), mShadowRealPoly.mCount, s_vitaFootprint, 4096);
+         vitaRect = points < 0 ? 0 : vita_points_rect(mtx, s_vitaFootprint, points, &vitaL, &vitaT, &vitaW, &vitaH);
++        if (points > (int)tww_vita_shadow_max_points)
++            tww_vita_shadow_max_points = points;
++        if (vitaRect == 0) {
++            // 03.56: footprint too big or behind the eye: fall back to the volume's rectangle
++            // (03.02 mode 1), still far smaller than the whole screen.
++            if (points < 0)
++                tww_vita_shadow_full_overflow++;
++            else
++                tww_vita_shadow_full_behind++;
++            vitaRect = vita_points_rect(mtx, l_shadowVolPos, 8, &vitaL, &vitaT, &vitaW, &vitaH);
++            if (vitaRect == 1)
++                tww_vita_shadow_volume_fallback++;
++        }
+     } else if (tww_vita_shadow_scissor == 1) {
+         vitaRect = vita_points_rect(mtx, l_shadowVolPos, 8, &vitaL, &vitaT, &vitaW, &vitaH);
+     }
+@@ -1404,7 +1424,9 @@
+     } else if (vitaRect == 0) {
+         mShadowRealPoly.draw();
+     }
+-    // The clear pass below runs with the scissor restored: it resets the volume as before.
++    // The clear pass below runs with the scissor restored (it resets the volume as before),
++    // unless SHADOW CLEAR RECT (03.56): the marking passes only wrote inside the rectangle, so
++    // the clear only needs it too.
+ #else
+     mShadowRealPoly.draw();
+ #endif
+@@ -1412,6 +1434,15 @@
+     GXClearVtxDesc();
+     GXSetVtxDesc(GX_VA_POS, GX_INDEX8);
+     GXSetCurrentMtx(GX_PNMTX1);
++#ifdef __vita__
++    if (vitaRect == 1 && tww_vita_shadow_scissor == 2 && tww_vita_shadow_clear_rect) {
++        GXSetScissor(vitaL, vitaT, vitaW, vitaH);
++        GXCallDisplayList(l_shadowVolDL, 0x40);
++        GXSetScissor(vitaSl, vitaSt, vitaSw, vitaSh);
++        tww_vita_shadow_clear_scissored++;
++        return;
++    }
++#endif
+     GXCallDisplayList(l_shadowVolDL, 0x40);
+ }
+ 

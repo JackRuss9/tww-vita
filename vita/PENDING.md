@@ -842,10 +842,31 @@ ordenar, no para ms exactos):
 - `b4a947ee` (fase 8, opa): iluminación por vértice, textura × color, alpha compare `a>0` con
   discard (recortes: vegetación/actores). El discard estorba al HSR. Sin cambio aún.
 
-## 03.55 (por probar) — MASKED NO FOG
+## 03.55 (probada: sombras iguales; ~3-5 ms de GPU menos en el mar, con ruido) — MASKED NO FOG
 
 - Opción MASKED NO FOG (ON por defecto): si el dibujo no escribe color (`colorUpdate` off, las
   pasadas de los volúmenes de sombra), el programa se crea sin niebla. Resultado idéntico.
 - Log `vita-masked-no-fog enabled= draws_per_frame=`.
 - A probar: A/B con GPU TIMING en el mar y en Dragon Roost; sombras iguales.
 - Siguiente: menos pasadas o volúmenes más baratos para las sombras; `b4a947ee`.
+
+## 03.56 (por probar) — sombras: recorte de vuelta y limpieza en su rectángulo
+
+- En la 03.55, navegando, las sombras se dibujaban sin recorte (`full=127 scissored=0`). Causas
+  posibles: la huella sobre el mar no cabía en 1024 puntos o tenía puntos detrás de la cámara.
+  Ahora 4096 puntos y, si falla, se usa el rectángulo del volumen (modo 1) en vez de pantalla
+  completa. Log `vita-shadow-why overflow= behind= volume_fallback= max_points=`.
+- SHADOW CLEAR RECT (ON): la pasada de limpieza de cada sombra también en su rectángulo (las de
+  marcado ya lo estaban). A probar: sombras iguales (sin manchas ni sombras dobles al cruzarse
+  dos), `full` cerca de 0 navegando, y GPU TIMING ON/OFF.
+- Siguiente: menos pasadas por sombra (necesita leer los materiales `l_*Mat` en el arranque), luego
+  `b4a947ee` (recortes con discard).
+
+## Estado frente a MH3 (11 dic, 03.56)
+
+- Hecho: dibujo nativo (2D, modelos, partículas, mar/clima/cielo); banco de shaders en la VPK sin
+  compilar en partida; log asíncrono; profundidad y destello del sol sin copias de más.
+- A medias: coste de GPU por píxel (sombras en curso; recortes, cielo, mar, partículas con shaders
+  fijos); punto 5 (filtro de Molgera, motion blur, DoF, copias); cuerdas sin probar.
+- Falta: worker en general, paso variable / sincronía de cinemáticas, fotos de la Cámara
+  Luminográfica, memoria en sesiones largas, zonas lentas (Molgera, Ganondorf), partida completa.

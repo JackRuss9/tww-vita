@@ -245,6 +245,9 @@ extern "C" int tww_vita_gpu_profile;
 extern "C" int tww_vita_shadow_scissor, tww_vita_sky_alpha_skip;
 extern "C" unsigned tww_vita_shadow_scissor_draws, tww_vita_shadow_scissor_full, tww_vita_shadow_scissor_skipped;
 extern "C" unsigned long long tww_vita_shadow_scissor_area_ppm;
+extern "C" int tww_vita_shadow_clear_rect; // 03.56
+extern "C" unsigned tww_vita_shadow_full_overflow, tww_vita_shadow_full_behind, tww_vita_shadow_volume_fallback,
+    tww_vita_shadow_clear_scissored, tww_vita_shadow_max_points;
 extern "C" unsigned tww_vita_vrkumo_frames, tww_vita_vrkumo_sprites[2], tww_vita_vrkumo_skipped;
 extern "C" unsigned long long tww_vita_vrkumo_area_milli[2];
 extern "C" int tww_vita_cloud_lowres;
@@ -700,6 +703,11 @@ extern "C" void pc_frame_end()
                     probe_log(boot_log, "vita-shadow-scissor on=%d scissored=%u full=%u offscreen=%u avg_rect_pct=%.1f\n", tww_vita_shadow_scissor, n,
                               tww_vita_shadow_scissor_full, tww_vita_shadow_scissor_skipped,
                               n ? double(tww_vita_shadow_scissor_area_ppm) / n / 10000.0 : 0.0);
+                    probe_log(boot_log, "vita-shadow-why overflow=%u behind=%u volume_fallback=%u max_points=%u clear_rect=%d clear_scissored=%u\n",
+                              tww_vita_shadow_full_overflow, tww_vita_shadow_full_behind, tww_vita_shadow_volume_fallback,
+                              tww_vita_shadow_max_points, tww_vita_shadow_clear_rect, tww_vita_shadow_clear_scissored);
+                    tww_vita_shadow_full_overflow = tww_vita_shadow_full_behind = tww_vita_shadow_volume_fallback = 0;
+                    tww_vita_shadow_clear_scissored = tww_vita_shadow_max_points = 0;
                     tww_vita_shadow_scissor_draws = tww_vita_shadow_scissor_full = tww_vita_shadow_scissor_skipped = 0;
                     tww_vita_shadow_scissor_area_ppm = 0;
                     const unsigned f = tww_vita_vrkumo_frames ? tww_vita_vrkumo_frames : 1;

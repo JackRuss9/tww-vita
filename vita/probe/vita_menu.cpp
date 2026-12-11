@@ -81,6 +81,7 @@ extern "C" int tww_vita_core_layout; // vita_cores.cpp
 extern "C" int tww_vita_core3;
 extern "C" int tww_vita_real_shadows; // d_drawlist.cpp (switchwaker-vita-real-shadows.patch)
 extern "C" int tww_vita_shadow_scissor; // 03.02 d_drawlist.cpp
+extern "C" int tww_vita_shadow_clear_rect; // 03.56 d_drawlist.cpp
 extern "C" int tww_vita_sky_alpha_skip; // 03.02 d_kankyo_rain.cpp
 extern "C" int tww_vita_cloud_lowres; // 03.04 d_kankyo_rain.cpp LOW-RES CLOUDS
 extern "C" int tww_vita_magma_batch; // 03.05 d_magma.cpp MAGMA BATCH
@@ -333,6 +334,7 @@ const Item kItems[] = {
     {"early_staging", "EARLY DRAW BUFFER RETURN", &g_earlyStaging, kOnOff, 2, ON_OFF, 0},
     {"real_shadows", "REAL SHADOWS", &tww_vita_real_shadows, kShadowModes, 3, SHADOWS, 1, -1, 0},
     {"shadow_scissor2", "SHADOW SCISSOR", &tww_vita_shadow_scissor, kScissorModes, 3, SCISSOR, 2},
+    {"shadow_clear_rect", "SHADOW CLEAR RECT", &tww_vita_shadow_clear_rect, kOnOff, 2, ON_OFF, 1},
     {"sky_alpha_skip", "SKY CLOUDS ALPHA SKIP", &tww_vita_sky_alpha_skip, kOnOff, 2, ON_OFF, 1},
     {"cloud_lowres", "LOW-RES CLOUDS", &tww_vita_cloud_lowres, kOnOff, 2, ON_OFF, 1},
     {"magma_batch", "LAVA BUBBLES IN ONE DRAW", &tww_vita_magma_batch, kOnOff, 2, ON_OFF, 1},
@@ -836,7 +838,7 @@ extern "C" void tww_vita_settings_load()
     aurora_vita_gpucap_enabled = g_gpuHwProfile;
     aurora_vita_param_buffer_mb = g_paramBuffer;
     pc::writef(2, "vita-settings-0299 gpu_hw_profile=%d param_buffer_mb=%d\n", g_gpuHwProfile, g_paramBuffer);
-    pc::writef(2, "vita-settings-0350 carry_cleared_depth=%d masked_no_fog=%d\n", aurora_vita_carry_cleared_depth, aurora_vita_masked_no_fog);
+    pc::writef(2, "vita-settings-0350 carry_cleared_depth=%d masked_no_fog=%d shadow_clear_rect=%d\n", aurora_vita_carry_cleared_depth, aurora_vita_masked_no_fog, tww_vita_shadow_clear_rect);
     pc::writef(2, "vita-settings-0348 async_log=%d sparse_depth_peek=%d\n", tww_vita_async_log, aurora_vita_sparse_depth_peek);
     pc::writef(2, "vita-settings-0347 native_late_texture=%d clear_depth_first=%d\n", aurora_vita_native_late_texture, aurora_vita_clear_depth_first);
     pc::writef(2, "vita-settings-0345 native_lighting=%d native_stages=%d native_range_fog=%d native_fog=%d native_notex=%d native_blocks=%d auto_immediate=%d auto_lists_direct=%d auto_lists=%d weather_batch=%d n2d_same_skip=%d begin_census=%d n2d_cache=%d weather_native=%d noop_alpha_test=%d bulk_vertices=%d fast_vertices=%d native_particles=%d native_patches=%d native_state_lists=%d all_native=%d link_native=%d j2d_native_text=%d shadow_scissor=%d sky_alpha_skip=%d cloud_lowres=%d magma_batch=%d star_batch=%d j2d_flat=%d j2d_shared_tev=%d j2d_native=%d material_bp_filter=%d tex_swap_join=%d\n", aurora_vita_native_lighting, aurora_vita_native_stages, aurora_vita_native_range_fog, aurora_vita_native_fog, aurora_vita_native_notex, aurora_vita_native_blocks, aurora_vita_auto_immediate, aurora_vita_auto_lists_direct, aurora_vita_auto_lists, tww_vita_weather_batch, aurora_vita_n2d_same_skip, aurora_vita_begin_census, aurora_vita_n2d_cache, tww_vita_weather_native, aurora_vita_noop_alpha_test, aurora_vita_bulk_vertices, aurora_vita_fast_vertices, aurora_vita_native_particles, aurora_vita_native_patches, aurora_vita_native_state_lists, tww_vita_all_native, tww_vita_link_native, tww_vita_j2d_native_text, tww_vita_shadow_scissor, tww_vita_sky_alpha_skip, tww_vita_cloud_lowres, tww_vita_magma_batch, tww_vita_star_batch, tww_vita_j2d_flat, tww_vita_j2d_shared_tev, tww_vita_j2d_native, aurora_vita_material_bp_filter, g_texSwapJoin);
