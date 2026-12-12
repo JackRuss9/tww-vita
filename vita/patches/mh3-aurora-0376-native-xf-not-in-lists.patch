@@ -1,0 +1,15 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -4516,7 +4516,10 @@
+ }
+ // Returns false when off: the caller writes the XF command itself.
+ extern "C" bool GXVitaLoadXfNative(u32 addr, const f32* floats, u32 count) {
+-  if (!aurora_vita_native_xf || count > 16)
++  // 03.76: never inside a display list being recorded. A recorded list is later read by the
++  // game-side list parsers (material filter, native state lists, prepared/auto lists), which
++  // know only GX commands; the token there desynchronised the title screen's lists (03.75).
++  if (!aurora_vita_native_xf || count > 16 || fifo::in_display_list())
+     return false;
+   u8 packet[7 + 16 * 4];
+   packet[0] = GX_LOAD_AURORA;

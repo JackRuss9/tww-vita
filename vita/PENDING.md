@@ -1192,3 +1192,8 @@ GPU: puntos 1-4 de la hoja de ruta hechos; sombras (5) a medias. El límite ahor
 
 - Mismas pruebas que la 03.74. Al añadir tokens: comprobar los ids en todo `GXAurora.h` (hay
   definiciones al final del fichero, no solo junto a las demás).
+
+## 03.76 (por probar) — NATIVE MATRICES solo en la FIFO en directo
+
+- 03.75 se cerraba en el título: el token acababa dentro de display lists grabadas. Si vuelve a
+  cerrarse: apagar NATIVE MATRICES en el menú antes de cargar partida.
