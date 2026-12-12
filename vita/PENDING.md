@@ -1156,3 +1156,13 @@ Orden de ataque:
 
 - Initia puntos 2 y 4: fps ON/OFF (CPU PROFILE OFF) y `vita-prepared-cache` (aciertos casi todos).
   Con CPU PROFILE ON, `vita-game-lists` shape tokens debería bajar de 6,7 ms.
+
+## 03.73-prof (12 dic) — compilación de perfil por funciones rehecha
+
+- `build-vita-gxm-prof2`: copia de la caché de `build-vita-gxm` con `-finstrument-functions`,
+  `CMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY` y `-DBUILD_SHARED_LIBS=OFF` (sin esto Aurora
+  pide zlib compartido y salen dos reglas para `libz.a`); hay que borrar `ZLIB_CONF_WRITTEN` de la
+  caché copiada. Falla solo `examples/simple` (sin ganchos de perfil), las librerías salen bien.
+- `build-vita-game-prof` apunta a `build-vita-gxm-prof2`. VPK: `tww-vita-03.73-prof.vpk`, ELF en
+  `out/elf-03.73-prof`. Log: líneas `[prof]` cada 20 s por hilo (direcciones + dirección del
+  muestreador para el desplazamiento).
