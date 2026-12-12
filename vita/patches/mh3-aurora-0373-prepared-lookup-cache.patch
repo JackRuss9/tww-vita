@@ -1,0 +1,136 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -3660,6 +3660,20 @@
+   }
+ };
+ static std::mutex s_preparedShapeMutex;
++// 03.73 PREPARED LOOKUP CACHE: the game thread looks up ~1.150 shape lists a frame in Initia and
++// the worker every prepared draw, both under this mutex (they contend). The map's membership
++// changes only on registration and retirement, which bump this generation (under the mutex);
++// each side keeps a direct-mapped copy of its answers that is valid while the generation holds.
++static std::atomic<u32> s_preparedGen{1};
++extern "C" int aurora_vita_prepared_cache;
++int aurora_vita_prepared_cache = 1; // vita_menu.cpp PREPARED LOOKUP CACHE
++static std::atomic<u32> s_prepCacheHits[2], s_prepCacheMisses[2]; // [0] game, [1] worker
++extern "C" void aurora_vita_prepared_cache_stats(u32* out4) {
++  for (int i = 0; i < 2; ++i) {
++    out4[i * 2] = s_prepCacheHits[i].exchange(0, std::memory_order_relaxed);
++    out4[i * 2 + 1] = s_prepCacheMisses[i].exchange(0, std::memory_order_relaxed);
++  }
++}
+ static std::atomic<bool> s_preparedShapeEnabled{false};
+ static std::atomic<bool> s_preparedShapeCdram{false};
+ static std::atomic<u32> s_preparedShapeCdramDraws{};
+@@ -3789,6 +3803,7 @@
+   allocated.fetch_add(static_cast<u32>(memory.size()), std::memory_order_relaxed);
+   shape->memory = std::move(memory);
+   s_preparedShapes.emplace(original, std::move(shape));
++  s_preparedGen.fetch_add(1, std::memory_order_release);
+ }
+ 
+ extern "C" void aurora_vita_unregister_prepared_shapes(const void* owner) {
+@@ -3810,6 +3825,7 @@
+     else
+       ++it;
+   }
++  s_preparedGen.fetch_add(1, std::memory_order_release);
+ }
+ 
+ // tww-vita 03.36: one prepared shape (an auto native list whose content changed).
+@@ -3822,6 +3838,7 @@
+   fifo::drain();
+   std::lock_guard lock(s_preparedShapeMutex);
+   s_preparedShapes.erase(original);
++  s_preparedGen.fetch_add(1, std::memory_order_release);
+ }
+ 
+ // Material lists are copied at preparation time. The double-buffered game lists
+@@ -4476,14 +4493,40 @@
+ extern "C" bool aurora_vita_queue_prepared_shape(const void* original, u32 size) {
+   if (!s_preparedShapeEnabled.load(std::memory_order_relaxed))
+     return false;
+-  {
++  // 03.73: the game thread's copy (present, original size, native mode) by list address.
++  struct GameEntry { const void* key; u32 gen; u32 bytes; u32 mode; bool present; };
++  static GameEntry gameCache[1024];
++  bool found = false;
++  u32 bytes = 0, mode = 0;
++  const u32 gen = s_preparedGen.load(std::memory_order_acquire);
++  GameEntry* e = nullptr;
++  if (aurora_vita_prepared_cache) {
++    const auto k = reinterpret_cast<uintptr_t>(original);
++    e = &gameCache[((k >> 5) ^ (k >> 15)) & 1023];
++    if (e->key == original && e->gen == gen) {
++      found = e->present;
++      bytes = e->bytes;
++      mode = e->mode;
++      s_prepCacheHits[0].fetch_add(1, std::memory_order_relaxed);
++      e = nullptr; // nothing to store
++    }
++  }
++  if (!aurora_vita_prepared_cache || e) {
+     std::lock_guard lock(s_preparedShapeMutex);
+     const auto it = s_preparedShapes.find(original);
+-    if (it == s_preparedShapes.end() || it->second->originalBytes != size ||
+-        (it->second->nativeMode >= WindfallIntegrated &&
+-         it->second->nativeMode > s_nativeRoomMode.load(std::memory_order_relaxed)))
+-      return false;
++    found = it != s_preparedShapes.end();
++    if (found) {
++      bytes = it->second->originalBytes;
++      mode = it->second->nativeMode;
++    }
++    if (e) {
++      *e = {original, gen, bytes, mode, found};
++      s_prepCacheMisses[0].fetch_add(1, std::memory_order_relaxed);
++    }
+   }
++  if (!found || bytes != size ||
++      (mode >= WindfallIntegrated && mode > s_nativeRoomMode.load(std::memory_order_relaxed)))
++    return false;
+   std::array<u8, 11> packet{GX_LOAD_AURORA};
+   const auto opcode = bswap(static_cast<u16>(GX_LOAD_AURORA_PREPARED_SHAPE));
+   const auto address = bswap(static_cast<u64>(reinterpret_cast<uintptr_t>(original)));
+@@ -4948,11 +4991,40 @@
+   return step;
+ }
+ static DrawStep handle_prepared_shape_body(const void* original, std::shared_ptr<PreparedShape>& shape, bool& fellBack) {
+-  {
++  // 03.73: the worker's copy of the shapes it drew, dropped whole when the generation moves (so a
++  // retired shape is not kept alive by it).
++  struct WorkerEntry { const void* key; std::shared_ptr<PreparedShape> shape; };
++  static WorkerEntry workerCache[1024];
++  static u32 workerGen = 0;
++  bool cached = false;
++  WorkerEntry* we = nullptr;
++  if (aurora_vita_prepared_cache) {
++    const u32 gen = s_preparedGen.load(std::memory_order_acquire);
++    if (gen != workerGen) {
++      for (auto& w : workerCache) {
++        w.key = nullptr;
++        w.shape.reset();
++      }
++      workerGen = gen;
++    }
++    const auto k = reinterpret_cast<uintptr_t>(original);
++    we = &workerCache[((k >> 5) ^ (k >> 15)) & 1023];
++    if (we->key == original && we->shape) {
++      shape = we->shape;
++      cached = true;
++      s_prepCacheHits[1].fetch_add(1, std::memory_order_relaxed);
++    }
++  }
++  if (!cached) {
+     std::lock_guard lock(s_preparedShapeMutex);
+     const auto it = s_preparedShapes.find(original);
+     CHECK(it != s_preparedShapes.end(), "Queued room shape was retired before FIFO drain");
+     shape = it->second;
++    if (we) {
++      we->key = original;
++      we->shape = shape;
++      s_prepCacheMisses[1].fetch_add(1, std::memory_order_relaxed);
++    }
+   }
+ 
+   constexpr auto fmt = GX_VTXFMT0;

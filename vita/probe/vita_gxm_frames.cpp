@@ -333,6 +333,8 @@ extern "C" unsigned tww_vita_j2d_native_text_quads, tww_vita_j2d_native_window_q
 extern "C" void GXVitaNative2DStats(unsigned* out5);
 extern "C" void aurora_vita_worker_phase_kinds(unsigned long long* out);
 extern "C" void GXVitaImmLitStats(unsigned long long* out5); // 03.69
+extern "C" void aurora_vita_prepared_cache_stats(uint32_t* out4); // 03.73
+extern "C" int aurora_vita_prepared_cache; // 03.73
 extern "C" unsigned long long GXVitaImmLitReused(); // 03.71
 extern "C" void GXVitaWeatherFitStats(uint32_t* out2); // 03.71
 extern "C" int aurora_vita_weather_fit_reuse; // 03.71
@@ -901,6 +903,11 @@ extern "C" void pc_frame_end()
                                     const unsigned long long reused = GXVitaImmLitReused();
                                     probe_log(boot_log, "vita-imm-lit fast=%d tokens_per_frame=%.1f verts_per_frame=%.0f light_ms=%.2f tev_ms=%.2f tev_fits_per_frame=%.0f lit_reused_per_frame=%.0f\n",
                                               aurora_vita_fast_imm_light, il[0] / fr, il[1] / fr, il[2] / fr / 1000.0, il[3] / fr / 1000.0, il[4] / fr, reused / fr);
+                                    // 03.73 PREPARED LOOKUP CACHE: lookups answered from each side's copy, per frame.
+                                    uint32_t pc[4];
+                                    aurora_vita_prepared_cache_stats(pc);
+                                    probe_log(boot_log, "vita-prepared-cache enabled=%d game_hits=%.0f game_misses=%.1f worker_hits=%.0f worker_misses=%.1f\n",
+                                              aurora_vita_prepared_cache, pc[0] / fr, pc[1] / fr, pc[2] / fr, pc[3] / fr);
                                     // 03.71 FAST WEATHER QUADS: particle-block quads that reused the previous fit, and fits made.
                                     uint32_t wf[2];
                                     GXVitaWeatherFitStats(wf);

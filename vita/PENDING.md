@@ -1144,3 +1144,15 @@ Orden de ataque:
 
 - Medir en Initia, puntos 2 y 4, 30 s con CPU PROFILE ON: `vita-game-lists`, `vita-grass-cpu`.
   Y 30 s con CPU PROFILE OFF para fps (LIST CENSUS OFF: comparar con la 03.71).
+
+## 03.72 probada (12 dic, Initia punto 2)
+
+- LIST CENSUS OFF: 10,7-10,9 fps (03.71: 10,2). Listas de forma: 1.155/fotograma, 11 ms en el hilo
+  del juego (6,7 ms buscando forma preparada). Hierba rápida 2,3 ms (el resto del paquete fuera).
+- La compilación de perfil instrumentado (`build-vita-gxm-prof`) está rota (zlib duplicado al
+  regenerar): arreglarla para tener el perfil por funciones de Initia.
+
+## 03.73 (por probar) — PREPARED LOOKUP CACHE
+
+- Initia puntos 2 y 4: fps ON/OFF (CPU PROFILE OFF) y `vita-prepared-cache` (aciertos casi todos).
+  Con CPU PROFILE ON, `vita-game-lists` shape tokens debería bajar de 6,7 ms.

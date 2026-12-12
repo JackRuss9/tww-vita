@@ -119,6 +119,7 @@ extern "C" int aurora_vita_native_lighting; // 03.45 command_processor.cpp NATIV
 extern "C" int aurora_vita_fast_imm_light; // 03.69 command_processor.cpp FAST VERTEX LIGHTING
 extern "C" int aurora_vita_weather_fit_reuse; // 03.71 command_processor.cpp FAST WEATHER QUADS
 extern "C" int aurora_vita_list_census; // 03.72 GXDispList.cpp LIST CENSUS (LOG)
+extern "C" int aurora_vita_prepared_cache; // 03.73 command_processor.cpp PREPARED LOOKUP CACHE
 extern "C" int aurora_vita_native_late_texture; // 03.47 command_processor.cpp NATIVE LATE TEXTURE
 extern "C" int aurora_vita_clear_depth_first;   // 03.47 aurora common.cpp CLEAR DEPTH FIRST
 extern "C" int tww_vita_async_log;              // 03.48 vita_game_entry.cpp ASYNC LOG
@@ -359,6 +360,7 @@ const Item kItems[] = {
     {"weather_native", "NATIVE WEATHER (RAIN/SNOW)", &tww_vita_weather_native, kOnOff, 2, ON_OFF, 1},
     {"efb_copy_pairs", "PAIR FRAMEBUFFER COPIES", &g_efbCopyPairs, kOnOff, 2, ON_OFF, 0},
     {"param_buffer", "PARAM BUFFER (NEXT START)", &g_paramBuffer, kParamBuffers, 3, MEGABYTES, 16},
+    {"prepared_cache", "PREPARED LOOKUP CACHE", &aurora_vita_prepared_cache, kOnOff, 2, ON_OFF, 1},
     {"prepared_materials2", "PREPARED MATERIALS", &g_preparedMaterials, kOnOff, 2, ON_OFF, 1},
     {"prepared_shapes", "PREPARED ROOM SHAPES", &g_preparedShapes, kOnOff, 2, ON_OFF, 1, 0},
     {"n2d_same_skip", "QUAD CACHE SAME-VALUE SKIP", &aurora_vita_n2d_same_skip, kOnOff, 2, ON_OFF, 1},
