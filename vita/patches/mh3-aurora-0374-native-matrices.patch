@@ -1,0 +1,93 @@
+diff --git a/include/dolphin/gx/GXAurora.h b/include/dolphin/gx/GXAurora.h
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -71,6 +71,9 @@
+ #define GX_LOAD_AURORA_PATCHED_MATERIAL 0x003A
+ // tww-vita 03.22 NATIVE PARTICLES: a 4-vertex particle quad, carrying the exact GX draw bytes.
+ #define GX_LOAD_AURORA_NATIVE_PARTICLE 0x003B
++// tww-vita 03.74 NATIVE MATRICES: an XF matrix load with its floats already in host order:
++// u16 XF address, u16 float count, u8 pad, then the floats.
++#define GX_LOAD_AURORA_NATIVE_XF 0x003C
+ 
+ 
+ /*
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -67,7 +67,7 @@
+ // shapes) leave the command loop with `continue`, so the sampled kinds above never timed them.
+ // With CPU PROFILE on, every one is timed, by painter phase: [phase][particle, immediate,
+ // weather, prepared] (us, count). The slowest prepared shapes of the window are kept too.
+-static unsigned long long s_vprofTokUs[24][4], s_vprofTokN[24][4];
++static unsigned long long s_vprofTokUs[24][5], s_vprofTokN[24][5]; // [4] native XF (03.74)
+ struct VitaPreparedTop { unsigned long long us; u32 verts, indices, mode, phase, fallback; };
+ static VitaPreparedTop s_vprofPreparedTop[8];
+ static unsigned long long s_vprofPreparedSlow[24]; // prepared shapes over 1 ms, by phase
+@@ -78,9 +78,13 @@
+   s_vprofTokUs[p][type] += sceKernelGetProcessTimeWide() - t0;
+   ++s_vprofTokN[p][type];
+ }
++static std::atomic<u32> s_nativeXfTokens{0}, s_nativeXfWritten{0}; // 03.74 NATIVE MATRICES
+ extern "C" void aurora_vita_worker_phase_tokens(unsigned long long* us, unsigned long long* n, unsigned long long* slow) {
+-  std::memcpy(us, s_vprofTokUs, sizeof(s_vprofTokUs));
+-  std::memcpy(n, s_vprofTokN, sizeof(s_vprofTokN));
++  for (int p = 0; p < 24; ++p)
++    for (int t = 0; t < 4; ++t) {
++      us[p * 4 + t] = s_vprofTokUs[p][t];
++      n[p * 4 + t] = s_vprofTokN[p][t];
++    }
+   std::memcpy(slow, s_vprofPreparedSlow, sizeof(s_vprofPreparedSlow));
+   std::memset(s_vprofTokUs, 0, sizeof(s_vprofTokUs));
+   std::memset(s_vprofTokN, 0, sizeof(s_vprofTokN));
+@@ -961,6 +965,17 @@
+         vita_vprof_token(2, tokT0);
+         continue;
+       }
++      // 03.74 NATIVE MATRICES: an XF matrix load whose floats are already in host order.
++      if (size - pos >= 7 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_NATIVE_XF) {
++        const u32 addr = read_u16(data + pos + 2, bigEndian);
++        const u32 count = read_u16(data + pos + 4, bigEndian);
++        CHECK(size - pos >= 7 + count * 4, "GX_LOAD_AURORA_NATIVE_XF read overrun");
++        copy_xf_data(addr, data + pos + 7, count, false);
++        s_nativeXfTokens.fetch_add(1, std::memory_order_relaxed);
++        pos += 7 + count * 4;
++        vita_vprof_token(4, tokT0);
++        continue;
++      }
+       if (size - pos >= 10 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_PREPARED_SHAPE) {
+         VITA_N2D_GEN();
+         const auto address = read_u64(data + pos + 2, bigEndian);
+@@ -4490,6 +4505,33 @@
+ extern "C" void aurora_vita_set_native_xlu(int enabled) { g_vitaNativeXlu.store(enabled != 0); }
+ #endif
+ 
++// 03.74 NATIVE MATRICES (vita_menu.cpp, ON): J3D's immediate matrix loads (J3DSys.cpp) go to the
++// FIFO as one token with host-order floats, instead of an XF command the game thread byte-swaps
++// float by float and the worker parses back. The worker stores them with the same XF copy.
++extern "C" int aurora_vita_native_xf;
++int aurora_vita_native_xf = 1;
++extern "C" void aurora_vita_native_xf_stats(u32* out2) {
++  out2[0] = s_nativeXfWritten.exchange(0, std::memory_order_relaxed);
++  out2[1] = s_nativeXfTokens.exchange(0, std::memory_order_relaxed);
++}
++// Returns false when off: the caller writes the XF command itself.
++extern "C" bool GXVitaLoadXfNative(u32 addr, const f32* floats, u32 count) {
++  if (!aurora_vita_native_xf || count > 16)
++    return false;
++  u8 packet[7 + 16 * 4];
++  packet[0] = GX_LOAD_AURORA;
++  const u16 op = bswap(static_cast<u16>(GX_LOAD_AURORA_NATIVE_XF));
++  const u16 a = bswap(static_cast<u16>(addr));
++  const u16 c = bswap(static_cast<u16>(count));
++  std::memcpy(packet + 1, &op, 2);
++  std::memcpy(packet + 3, &a, 2);
++  std::memcpy(packet + 5, &c, 2);
++  std::memcpy(packet + 7, floats, count * 4);
++  fifo::write_data(packet, 7 + count * 4);
++  s_nativeXfWritten.fetch_add(1, std::memory_order_relaxed);
++  return true;
++}
++
+ extern "C" bool aurora_vita_queue_prepared_shape(const void* original, u32 size) {
+   if (!s_preparedShapeEnabled.load(std::memory_order_relaxed))
+     return false;

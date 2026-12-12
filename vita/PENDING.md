@@ -1166,3 +1166,24 @@ Orden de ataque:
 - `build-vita-game-prof` apunta a `build-vita-gxm-prof2`. VPK: `tww-vita-03.73-prof.vpk`, ELF en
   `out/elf-03.73-prof`. Log: líneas `[prof]` cada 20 s por hilo (direcciones + dirección del
   muestreador para el desplazamiento).
+
+## 03.73 probada (12 dic): caché sin ganancia; perfil por funciones de Initia
+
+- Ver README 03.74. Núcleos 2 y 3 ~40 % libres: repartir trabajo del worker es otra vía.
+
+## PLAN "FUERA EL GX" (desde 12 dic)
+
+GPU: puntos 1-4 de la hoja de ruta hechos; sombras (5) a medias. El límite ahora es la CPU.
+1. Matrices nativas (03.74).
+2. Modelos J3D directos: un token por paquete de material (material preparado + formas +
+   matrices + arrays), sin BP/XF/CP intermedios.
+3. Estado de material en bloque en el worker (copiar el estado ya resuelto en vez de reaplicar
+   ~400 registros por material).
+4. Colisión de actores (medir en 03.74).
+5. Repartir trabajo del worker en los núcleos libres.
+
+## 03.74 (por probar)
+
+- Initia puntos 2 y 4: NATIVE MATRICES ON/OFF (CPU PROFILE OFF), comprobar que modelos,
+  personajes y Link se ven bien (si una matriz va mal, se nota mucho). Con CPU PROFILE ON:
+  `vita-collision-cpu`.

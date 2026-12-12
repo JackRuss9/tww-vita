@@ -311,6 +311,7 @@ unsigned long long g_slots[8];
 extern "C" void aurora_vita_game_list_prof(unsigned long long* out14); // 03.72
 extern "C" void aurora_vita_dirty_prof(unsigned long long* out2); // 03.72
 extern "C" unsigned long long tww_vita_grass_prof[4]; // 03.72 d_grass.cpp
+extern "C" unsigned long long tww_vita_crrpos_prof[2]; // 03.74 d_bg_s_acch.cpp
 void tww_vita_prof_slot(int slot, unsigned long long value)
 {
     if (slot >= 0 && slot < 8)
@@ -516,6 +517,13 @@ void tww_vita_prof_report(int fd, unsigned int frames,
             per(tww_vita_grass_prof[1]), static_cast<unsigned long>(tww_vita_grass_prof[2] / frames),
             static_cast<unsigned long>(tww_vita_grass_prof[3] / frames));
         std::memset(tww_vita_grass_prof, 0, sizeof tww_vita_grass_prof);
+    }
+    {
+        // 03.74 COLLISION CPU: dBgS_Acch::CrrPos (0.1 ms per frame) and calls per frame; and
+        // NATIVE MATRICES tokens written / processed per frame.
+        log(fd, "vita-collision-cpu-0.1ms crrpos=%lu calls=%lu\n", per(tww_vita_crrpos_prof[0]),
+            static_cast<unsigned long>(tww_vita_crrpos_prof[1] / frames));
+        tww_vita_crrpos_prof[0] = tww_vita_crrpos_prof[1] = 0;
     }
     {
         // The 12 costliest top-level packet kinds (vtable addresses; the ELF names them).

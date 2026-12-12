@@ -1,0 +1,82 @@
+diff --git a/game/src/JSystem/J3DGraphBase/J3DSys.cpp b/game/src/JSystem/J3DGraphBase/J3DSys.cpp
+--- a/game/src/JSystem/J3DGraphBase/J3DSys.cpp
++++ b/game/src/JSystem/J3DGraphBase/J3DSys.cpp
+@@ -60,8 +60,18 @@
+     J3DFifoLoadIndx(GX_CMD_LOAD_INDX_B, indx, 0x8000 | ((u16)((addr * 0x09) + 0x400)));
+ }
+ 
++#if defined(__vita__)
++// 03.74 NATIVE MATRICES: the loads below go to the FIFO as one token with host-order floats
++// (Aurora command_processor.cpp), when NATIVE MATRICES is on.
++extern "C" bool GXVitaLoadXfNative(u32 addr, const f32* floats, u32 count);
++#endif
++
+ /* 802D8BD8-802D8C58       .text J3DFifoLoadPosMtxImm__FPA4_fUl */
+ void J3DFifoLoadPosMtxImm(Mtx mtx, u32 idx) {
++#if defined(__vita__)
++    if (GXVitaLoadXfNative(idx << 2, &mtx[0][0], 12))
++        return;
++#endif
+     J3DFifoWriteXFCmdHdr(idx << 2, 12);
+     J3DGXCmd1f32ptr(&mtx[0][0]);
+     J3DGXCmd1f32ptr(&mtx[0][1]);
+@@ -79,6 +89,13 @@
+ 
+ /* 802D8C58-802D8CC4       .text J3DFifoLoadNrmMtxImm__FPA4_fUl */
+ void J3DFifoLoadNrmMtxImm(Mtx mtx, u32 idx) {
++#if defined(__vita__)
++    {
++        const f32 n[9] = {mtx[0][0], mtx[0][1], mtx[0][2], mtx[1][0], mtx[1][1], mtx[1][2], mtx[2][0], mtx[2][1], mtx[2][2]};
++        if (GXVitaLoadXfNative(0x400 + (idx * 3), n, 9))
++            return;
++    }
++#endif
+     J3DFifoWriteXFCmdHdr(0x400 + (idx * 3), 9);
+     J3DGXCmd1f32ptr(&mtx[0][0]);
+     J3DGXCmd1f32ptr(&mtx[0][1]);
+@@ -93,6 +110,10 @@
+ 
+ /* 802D8CC4-802D8D30       .text J3DFifoLoadNrmMtxImm3x3__FPA3_fUl */
+ void J3DFifoLoadNrmMtxImm3x3(Mtx33 mtx, u32 idx) {
++#if defined(__vita__)
++    if (GXVitaLoadXfNative(0x400 + (idx * 3), &mtx[0][0], 9))
++        return;
++#endif
+     J3DFifoWriteXFCmdHdr(0x400 + (idx * 3), 9);
+     J3DGXCmd1f32ptr(&mtx[0][0]);
+     J3DGXCmd1f32ptr(&mtx[0][1]);
+diff --git a/game/src/d/d_bg_s_acch.cpp b/game/src/d/d_bg_s_acch.cpp
+--- a/game/src/d/d_bg_s_acch.cpp
++++ b/game/src/d/d_bg_s_acch.cpp
+@@ -206,7 +206,31 @@
+ }
+ 
+ /* 800A3460-800A3F50       .text CrrPos__9dBgS_AcchFR4dBgS */
++#if defined(__vita__)
++// 03.74 COLLISION CPU (with CPU PROFILE): game-thread time in dBgS_Acch::CrrPos (us) and calls,
++// for vita-collision-cpu.
++extern "C" int tww_vita_cpu_profile;
++extern "C" unsigned long long tww_vita_prof_now(void);
++extern "C" unsigned long long tww_vita_crrpos_prof[2];
++unsigned long long tww_vita_crrpos_prof[2];
++namespace {
++struct VitaCrrPosTimer {
++    unsigned long long t0;
++    VitaCrrPosTimer() : t0(tww_vita_cpu_profile ? tww_vita_prof_now() : 0) {}
++    ~VitaCrrPosTimer() {
++        if (t0) {
++            tww_vita_crrpos_prof[0] += tww_vita_prof_now() - t0;
++            tww_vita_crrpos_prof[1]++;
++        }
++    }
++};
++}
++#endif
++
+ void dBgS_Acch::CrrPos(dBgS& i_bgs) {
++#if defined(__vita__)
++    VitaCrrPosTimer vitaTimer;
++#endif
+     if (m_flags & UNK_1) {
+         return;
+     }

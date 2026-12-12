@@ -334,6 +334,8 @@ extern "C" void GXVitaNative2DStats(unsigned* out5);
 extern "C" void aurora_vita_worker_phase_kinds(unsigned long long* out);
 extern "C" void GXVitaImmLitStats(unsigned long long* out5); // 03.69
 extern "C" void aurora_vita_prepared_cache_stats(uint32_t* out4); // 03.73
+extern "C" void aurora_vita_native_xf_stats(uint32_t* out2); // 03.74
+extern "C" int aurora_vita_native_xf; // 03.74
 extern "C" int aurora_vita_prepared_cache; // 03.73
 extern "C" unsigned long long GXVitaImmLitReused(); // 03.71
 extern "C" void GXVitaWeatherFitStats(uint32_t* out2); // 03.71
@@ -908,6 +910,11 @@ extern "C" void pc_frame_end()
                                     aurora_vita_prepared_cache_stats(pc);
                                     probe_log(boot_log, "vita-prepared-cache enabled=%d game_hits=%.0f game_misses=%.1f worker_hits=%.0f worker_misses=%.1f\n",
                                               aurora_vita_prepared_cache, pc[0] / fr, pc[1] / fr, pc[2] / fr, pc[3] / fr);
+                                    // 03.74 NATIVE MATRICES: matrix tokens written by the game and processed by the worker.
+                                    uint32_t nx[2];
+                                    aurora_vita_native_xf_stats(nx);
+                                    probe_log(boot_log, "vita-native-xf enabled=%d written_per_frame=%.0f processed_per_frame=%.0f\n",
+                                              aurora_vita_native_xf, nx[0] / fr, nx[1] / fr);
                                     // 03.71 FAST WEATHER QUADS: particle-block quads that reused the previous fit, and fits made.
                                     uint32_t wf[2];
                                     GXVitaWeatherFitStats(wf);

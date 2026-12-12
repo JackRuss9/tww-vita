@@ -120,6 +120,7 @@ extern "C" int aurora_vita_fast_imm_light; // 03.69 command_processor.cpp FAST V
 extern "C" int aurora_vita_weather_fit_reuse; // 03.71 command_processor.cpp FAST WEATHER QUADS
 extern "C" int aurora_vita_list_census; // 03.72 GXDispList.cpp LIST CENSUS (LOG)
 extern "C" int aurora_vita_prepared_cache; // 03.73 command_processor.cpp PREPARED LOOKUP CACHE
+extern "C" int aurora_vita_native_xf; // 03.74 command_processor.cpp NATIVE MATRICES
 extern "C" int aurora_vita_native_late_texture; // 03.47 command_processor.cpp NATIVE LATE TEXTURE
 extern "C" int aurora_vita_clear_depth_first;   // 03.47 aurora common.cpp CLEAR DEPTH FIRST
 extern "C" int tww_vita_async_log;              // 03.48 vita_game_entry.cpp ASYNC LOG
@@ -348,6 +349,7 @@ const Item kItems[] = {
     {"native_blocks", "NATIVE BLOCKS", &aurora_vita_native_blocks, kOnOff, 2, ON_OFF, 1},
     {"native_fog", "NATIVE FOG", &aurora_vita_native_fog, kOnOff, 2, ON_OFF, 1},
     {"native_late_texture", "NATIVE LATE TEXTURE", &aurora_vita_native_late_texture, kOnOff, 2, ON_OFF, 1},
+    {"native_xf", "NATIVE MATRICES", &aurora_vita_native_xf, kOnOff, 2, ON_OFF, 1},
     {"native_notex", "NATIVE NO-TEXTURE QUADS", &aurora_vita_native_notex, kOnOff, 2, ON_OFF, 1},
     {"particle_native", "NATIVE PARTICLES", &aurora_vita_native_particles, kOnOff, 2, ON_OFF, 1},
     {"n2d_cache", "NATIVE QUAD CACHE", &aurora_vita_n2d_cache, kOnOff, 2, ON_OFF, 1},
