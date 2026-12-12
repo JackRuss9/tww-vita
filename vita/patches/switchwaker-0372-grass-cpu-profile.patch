@@ -1,0 +1,51 @@
+diff --git a/game/src/d/d_grass.cpp b/game/src/d/d_grass.cpp
+--- a/game/src/d/d_grass.cpp
++++ b/game/src/d/d_grass.cpp
+@@ -274,6 +274,12 @@
+ int tww_vita_fast_grass_enabled = 1;
+ extern "C" int tww_vita_grass_density;
+ int tww_vita_grass_density = 100;
++// 03.72 GRASS CPU (with CPU PROFILE): the fast grass path's time building its lists (us), in
++// GXCallDisplayList (us), and its vertices and lists, for vita-grass-cpu.
++extern "C" int tww_vita_cpu_profile;
++extern "C" unsigned long long tww_vita_prof_now(void);
++extern "C" unsigned long long tww_vita_grass_prof[4];
++unsigned long long tww_vita_grass_prof[4];
+ 
+ namespace {
+ // One tuft's display list as triangles: (position, colour, texcoord) indices.
+@@ -456,13 +462,25 @@
+         const int step = tww_vita_grass_density >= 100 ? 1 : tww_vita_grass_density >= 50 ? 2 : 4;
+         int tuft = 0;
+         u8* out = l_fastDL;
++        const bool prof = tww_vita_cpu_profile != 0;
++        unsigned long long tBuild = prof ? tww_vita_prof_now() : 0;
+         const auto flush = [&]() {
+             if (out == l_fastDL)
+                 return;
+             u32 bytes = u32(out - l_fastDL);
+             while (bytes & 31)
+                 l_fastDL[bytes++] = 0;
++            unsigned long long tc = 0;
++            if (prof) {
++                tc = tww_vita_prof_now();
++                tww_vita_grass_prof[0] += tc - tBuild;
++            }
+             GXCallDisplayList(l_fastDL, bytes);
++            if (prof) {
++                tBuild = tww_vita_prof_now();
++                tww_vita_grass_prof[1] += tBuild - tc;
++                tww_vita_grass_prof[3]++;
++            }
+             out = l_fastDL;
+         };
+         for (dGrass_data_c* data = room->mpData; data != NULL; data = data->mpNextData) {
+@@ -475,6 +493,8 @@
+                 flush();
+             const MtxP m = data->mModelMtx;
+             const u8* ix = t.idx;
++            if (prof)
++                tww_vita_grass_prof[2] += t.count;
+             for (int p = 0; p < t.prims; p++) {
+                 const int n = t.primCount[p];
+                 *out++ = u8(t.primType[p] | GX_VTXFMT0);

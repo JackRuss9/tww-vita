@@ -1,0 +1,158 @@
+diff --git a/lib/aurora.cpp b/lib/aurora.cpp
+--- a/lib/aurora.cpp
++++ b/lib/aurora.cpp
+@@ -55,7 +55,12 @@
+ #ifdef __vita__
+ #include <psp2/kernel/processmgr.h>
+ namespace aurora::gx { extern int g_vitaWorkerProf; extern unsigned long long g_vitaWorkerProfUs[32]; }
+-extern "C" void aurora_vita_set_worker_prof(int enabled) { aurora::gx::g_vitaWorkerProf = enabled; }
++extern "C" int aurora_vita_game_prof;
++int aurora_vita_game_prof = 0; // 03.72: game-thread GX profile (GXDispList.cpp, GXManage.cpp)
++extern "C" void aurora_vita_set_worker_prof(int enabled) {
++  aurora::gx::g_vitaWorkerProf = enabled;
++  aurora_vita_game_prof = enabled;
++}
+ // Totals since the last call (command_processor.cpp lists the slots), then cleared.
+ extern "C" void aurora_vita_worker_prof(unsigned long long* out, unsigned count) {
+   for (unsigned i = 0; i < count && i < 32; ++i) {
+diff --git a/lib/dolphin/gx/GXDispList.cpp b/lib/dolphin/gx/GXDispList.cpp
+--- a/lib/dolphin/gx/GXDispList.cpp
++++ b/lib/dolphin/gx/GXDispList.cpp
+@@ -408,8 +408,47 @@
+ }
+ #endif
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++// 03.72 GAME LIST PROFILE (with CPU PROFILE): the game thread's time in GXCallDisplayList by
++// step, for material lists [0] and shape lists [1]: 0 dirty state and pending primitives,
++// 1 prepared/native token attempts, 2 census, 3 filtered or plain copy into the FIFO, 4 total;
++// [k][5] calls, [k][6] bytes.
++extern "C" unsigned long long sceKernelGetProcessTimeWide(void);
++extern int aurora_vita_game_prof; // 03.72 (aurora.cpp, with CPU PROFILE)
++static unsigned long long s_listProf[2][7];
++extern "C" void aurora_vita_game_list_prof(unsigned long long* out14) {
++  std::memcpy(out14, s_listProf, sizeof s_listProf);
++  std::memset(s_listProf, 0, sizeof s_listProf);
++}
++// 03.72 LIST CENSUS (vita_menu.cpp, OFF): the per-list census for the log (content hash of every
++// list, callers of GX lists, shape census). Off, those log lines stay empty and each list skips
++// a byte-by-byte hash.
++extern "C" int aurora_vita_list_census;
++int aurora_vita_list_census = 0;
++#endif
++
+ static void call_display_list(const void* data, u32 nbytes, [[maybe_unused]] int materialOrigin,
+                               [[maybe_unused]] const void* caller = nullptr) {
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  const bool prof = aurora_vita_game_prof != 0;
++  const int pk = materialOrigin >= 0 ? 0 : 1;
++  unsigned long long t0 = prof ? sceKernelGetProcessTimeWide() : 0, tl = t0;
++  const auto step = [&](int k) {
++    if (!prof) return;
++    const unsigned long long now = sceKernelGetProcessTimeWide();
++    s_listProf[pk][k] += now - tl;
++    tl = now;
++  };
++  struct ListProfEnd {
++    bool on; int pk; u32 bytes; unsigned long long t0;
++    ~ListProfEnd() {
++      if (!on) return;
++      s_listProf[pk][4] += sceKernelGetProcessTimeWide() - t0;
++      ++s_listProf[pk][5];
++      s_listProf[pk][6] += bytes;
++    }
++  } listProfEnd{prof, pk, nbytes, t0};
++#endif
+   // Flush any pending dirty state before calling
+   if (__gx->dirtyState != 0) {
+     __GXSetDirtyState();
+@@ -419,6 +458,9 @@
+   if (*reinterpret_cast<u32*>(&__gx->vNum) != 0) {
+     __GXSendFlushPrim();
+   }
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  step(0);
++#endif
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+   if (materialOrigin >= 0) {
+@@ -446,17 +488,22 @@
+     if (!prepared && materialOrigin < 0 && aurora_vita_native_state_lists &&
+         aurora_vita_queue_native_material(data, nbytes, 1)) {
+       ++aurora_vita_dl_counts[0];
++      step(1);
+       return;
+     }
++    step(1);
+     // tww-vita 02.49 COVERAGE: display lists by kind, counted on the game thread so the
+     // painter phase census (vita_runtime_hooks.cpp) can attribute them.
+     ++aurora_vita_dl_counts[(materialOrigin >= 0 ? 2 : 0) + (prepared ? 0 : 1)];
+-    if (!prepared || materialOrigin >= 0)
+-      note_list_content(data, nbytes, materialOrigin >= 0 ? 0 : 1);
+-    if (!prepared)
+-      note_gx_list(caller, nbytes, materialOrigin >= 0);
+-    if (!prepared && materialOrigin < 0)
+-      vita_shape_census(data, nbytes);
++    if (aurora_vita_list_census) {
++      if (!prepared || materialOrigin >= 0)
++        note_list_content(data, nbytes, materialOrigin >= 0 ? 0 : 1);
++      if (!prepared)
++        note_gx_list(caller, nbytes, materialOrigin >= 0);
++      if (!prepared && materialOrigin < 0)
++        vita_shape_census(data, nbytes);
++    }
++    step(2);
+     // 02.52: a prepared shape is geometry only; anything else may load BP registers.
+     // 03.18: every list that is not prepared goes through the filter (shape set-up lists too:
+     // in 03.17 they forgot the shadow between materials, so only 18% of the BP writes dropped).
+@@ -469,11 +516,15 @@
+         ++s_matFilterShapeLists;
+       write_material_filtered(static_cast<const u8*>(data), nbytes);
+       aurora::gx::fifo::publish_batched();
++      step(3);
+       return;
+     }
+ #endif
+     aurora::gx::fifo::write_data(data, nbytes);
+     aurora::gx::fifo::publish_batched();
++#ifdef TWW_GXM_RUNTIME_SHADERS
++    step(3);
++#endif
+     return;
+   }
+ 
+diff --git a/lib/dolphin/gx/GXManage.cpp b/lib/dolphin/gx/GXManage.cpp
+--- a/lib/dolphin/gx/GXManage.cpp
++++ b/lib/dolphin/gx/GXManage.cpp
+@@ -307,7 +307,31 @@
+ 
+ // Dirty state flush functions
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++// 03.72: the game thread's time in __GXSetDirtyState (with CPU PROFILE), us and calls.
++extern "C" unsigned long long sceKernelGetProcessTimeWide(void);
++extern int aurora_vita_game_prof; // 03.72 (aurora.cpp, with CPU PROFILE)
++static unsigned long long s_dirtyUs = 0, s_dirtyCalls = 0;
++extern "C" void aurora_vita_dirty_prof(unsigned long long* out2) {
++  out2[0] = s_dirtyUs;
++  out2[1] = s_dirtyCalls;
++  s_dirtyUs = s_dirtyCalls = 0;
++}
++static void __GXSetDirtyStateImpl();
+ void __GXSetDirtyState() {
++  if (!aurora_vita_game_prof) {
++    __GXSetDirtyStateImpl();
++    return;
++  }
++  const unsigned long long t = sceKernelGetProcessTimeWide();
++  __GXSetDirtyStateImpl();
++  s_dirtyUs += sceKernelGetProcessTimeWide() - t;
++  ++s_dirtyCalls;
++}
++static void __GXSetDirtyStateImpl() {
++#else
++void __GXSetDirtyState() {
++#endif
+   if (__gx->dirtyState & 1) {
+     __GXSetSUTexRegs();
+   }

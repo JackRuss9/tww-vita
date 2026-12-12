@@ -1118,3 +1118,29 @@ Jugable de principio a fin:
 - Hyroom: `lit_reused_per_frame`, `light_ms`, fps. Mar con lluvia o tormenta: `vita-weather-fit`
   y fps con FAST WEATHER QUADS ON/OFF. Con CPU PROFILE ON en ambos sitios para tener el
   desglose del hilo del juego (siguiente objetivo en Hyroom).
+
+## 03.71 probada (11-12 dic)
+
+- FAST WEATHER QUADS: el ajuste se reutiliza (1.000 de 1.100) pero no cambia nada (16,2/16,0 fps):
+  el coste de la lluvia está en otra parte. Reutilizar la luz de vértices repetidos tampoco bajó
+  `light_ms`. CPU PROFILE añade ~12 ms al worker: medir fps siempre sin él.
+
+## OBJETIVO ISLA INITIA (desde 12 dic) — 30 fps en los 5 puntos
+
+Puntos: 1 puente de madera junto a la torre; 2 lo alto de la torre (3 casas y barco); 3 dentro
+de la casa más alejada (Omasao); 4 fuera de esa casa; 5 bosque. Referencia 03.71 en README 03.72.
+Límite: CPU en los puntos 1, 2, 4 y 5 (juego 65-87 ms, worker 48-88 ms); GPU 13-25 ms salvo el
+bosque (36-39 ms) y la casa (espera 12 ms).
+
+Orden de ataque:
+1. Hilo del juego, modelos J3D (25-38 ms): 03.72 mide GXCallDisplayList por paso.
+2. Hierba (4-15 ms en el juego): 03.72 mide construcción contra llamada.
+3. Worker `opa` (dibujos por GX, 249/frame) y Link `opa_p` (fallbacks 203/frame en Initia).
+4. Actores (execute 15-20 ms).
+5. Bosque en GPU (`opa` 10-11 ms, 2D 6 ms, sombras 4-6 ms).
+6. Mapa 2D (`dMap_2DAGBScrDsp_c`, 254 GXBegin por fotograma).
+
+## 03.72 (por probar)
+
+- Medir en Initia, puntos 2 y 4, 30 s con CPU PROFILE ON: `vita-game-lists`, `vita-grass-cpu`.
+  Y 30 s con CPU PROFILE OFF para fps (LIST CENSUS OFF: comparar con la 03.71).

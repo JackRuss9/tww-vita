@@ -308,6 +308,9 @@ void tww_vita_scn_mark(const char *name)
 // J3DMatPacket::draw (J3DPacket.cpp): 0 material load, 1 shape matrix loads, 2 shape lists,
 // 3 material packets, 4 shape packets.
 unsigned long long g_slots[8];
+extern "C" void aurora_vita_game_list_prof(unsigned long long* out14); // 03.72
+extern "C" void aurora_vita_dirty_prof(unsigned long long* out2); // 03.72
+extern "C" unsigned long long tww_vita_grass_prof[4]; // 03.72 d_grass.cpp
 void tww_vita_prof_slot(int slot, unsigned long long value)
 {
     if (slot >= 0 && slot < 8)
@@ -492,6 +495,28 @@ void tww_vita_prof_report(int fd, unsigned int frames,
         per(g_slots[0]), per(g_slots[5]), per(g_slots[6]), per(g_slots[1]), per(g_slots[2]),
         static_cast<unsigned long>(g_slots[3] / frames), static_cast<unsigned long>(g_slots[4] / frames));
     std::memset(g_slots, 0, sizeof g_slots);
+    {
+        // 03.72 GAME LIST PROFILE: game-thread GXCallDisplayList by step (0.1 ms per frame):
+        // dirty state, token attempts, census, FIFO copy, total; calls and KB per frame;
+        // material lists then shape lists. And __GXSetDirtyState from every caller.
+        unsigned long long lp[14], dp[2];
+        aurora_vita_game_list_prof(lp);
+        aurora_vita_dirty_prof(dp);
+        log(fd, "vita-game-lists-0.1ms material=%lu/%lu/%lu/%lu/%lu;%lu;%lukb shape=%lu/%lu/%lu/%lu/%lu;%lu;%lukb dirty_all=%lu;%lu (dirty/tokens/census/copy/total;calls;kb)\n",
+            per(lp[0]), per(lp[1]), per(lp[2]), per(lp[3]), per(lp[4]),
+            static_cast<unsigned long>(lp[5] / frames), static_cast<unsigned long>(lp[6] / frames / 1024),
+            per(lp[7]), per(lp[8]), per(lp[9]), per(lp[10]), per(lp[11]),
+            static_cast<unsigned long>(lp[12] / frames), static_cast<unsigned long>(lp[13] / frames / 1024),
+            per(dp[0]), static_cast<unsigned long>(dp[1] / frames));
+    }
+    {
+        // 03.72 GRASS CPU: fast grass list building and GXCallDisplayList (0.1 ms per frame),
+        // vertices and lists per frame.
+        log(fd, "vita-grass-cpu-0.1ms build=%lu call=%lu vertices=%lu lists=%lu\n", per(tww_vita_grass_prof[0]),
+            per(tww_vita_grass_prof[1]), static_cast<unsigned long>(tww_vita_grass_prof[2] / frames),
+            static_cast<unsigned long>(tww_vita_grass_prof[3] / frames));
+        std::memset(tww_vita_grass_prof, 0, sizeof tww_vita_grass_prof);
+    }
     {
         // The 12 costliest top-level packet kinds (vtable addresses; the ELF names them).
         bool used[64]{};

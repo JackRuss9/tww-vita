@@ -118,6 +118,7 @@ extern "C" int aurora_vita_native_stages; // 03.44 command_processor.cpp NATIVE 
 extern "C" int aurora_vita_native_lighting; // 03.45 command_processor.cpp NATIVE VERTEX LIGHTING
 extern "C" int aurora_vita_fast_imm_light; // 03.69 command_processor.cpp FAST VERTEX LIGHTING
 extern "C" int aurora_vita_weather_fit_reuse; // 03.71 command_processor.cpp FAST WEATHER QUADS
+extern "C" int aurora_vita_list_census; // 03.72 GXDispList.cpp LIST CENSUS (LOG)
 extern "C" int aurora_vita_native_late_texture; // 03.47 command_processor.cpp NATIVE LATE TEXTURE
 extern "C" int aurora_vita_clear_depth_first;   // 03.47 aurora common.cpp CLEAR DEPTH FIRST
 extern "C" int tww_vita_async_log;              // 03.48 vita_game_entry.cpp ASYNC LOG
@@ -332,6 +333,7 @@ const Item kItems[] = {
     {"half_colour", "HALF PRECISION COLOUR (NEXT START)", &g_halfColour, kOnOff, 2, ON_OFF, 1, -1, -1, 0},
     {"magma_batch", "LAVA BUBBLES IN ONE DRAW", &tww_vita_magma_batch, kOnOff, 2, ON_OFF, 1},
     {"link_native", "LINK NATIVE", &tww_vita_link_native, kOnOff, 2, ON_OFF, 1},
+    {"list_census", "LIST CENSUS (LOG)", &aurora_vita_list_census, kOnOff, 2, ON_OFF, 0},
     {"cloud_lowres", "LOW-RES CLOUDS", &tww_vita_cloud_lowres, kOnOff, 2, ON_OFF, 1},
     {"lowres_fire2", "LOW-RES FIRE", &g_lowresFire, kOnOff, 2, ON_OFF, 0},
     {"lowres_mist", "LOW-RES MIST", &g_lowresMist, kOnOff, 2, ON_OFF, 1},
