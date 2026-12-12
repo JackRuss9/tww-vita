@@ -1187,3 +1187,8 @@ GPU: puntos 1-4 de la hoja de ruta hechos; sombras (5) a medias. El límite ahor
 - Initia puntos 2 y 4: NATIVE MATRICES ON/OFF (CPU PROFILE OFF), comprobar que modelos,
   personajes y Link se ven bien (si una matriz va mal, se nota mucho). Con CPU PROFILE ON:
   `vita-collision-cpu`.
+
+## 03.75 (por probar) — 03.74 arreglada (id de token repetido, cierre en el título)
+
+- Mismas pruebas que la 03.74. Al añadir tokens: comprobar los ids en todo `GXAurora.h` (hay
+  definiciones al final del fichero, no solo junto a las demás).

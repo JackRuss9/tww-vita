@@ -1,0 +1,12 @@
+diff --git a/include/dolphin/gx/GXAurora.h b/include/dolphin/gx/GXAurora.h
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -73,7 +73,7 @@
+ #define GX_LOAD_AURORA_NATIVE_PARTICLE 0x003B
+ // tww-vita 03.74 NATIVE MATRICES: an XF matrix load with its floats already in host order:
+ // u16 XF address, u16 float count, u8 pad, then the floats.
+-#define GX_LOAD_AURORA_NATIVE_XF 0x003C
++#define GX_LOAD_AURORA_NATIVE_XF 0x003E
+ 
+ 
+ /*
