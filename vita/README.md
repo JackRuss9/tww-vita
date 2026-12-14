@@ -1,5 +1,7 @@
 # SwitchWaker on Vita
 
+> **En pausa tras la 03.77.** Para retomar el proyecto, empezar por [`HANDOFF.md`](HANDOFF.md).
+
 See [Vita hardware test results](TEST_RESULTS.md) for the test index,
 measured comparisons and corresponding log names.
 
