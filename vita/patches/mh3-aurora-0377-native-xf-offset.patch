@@ -1,0 +1,23 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -966,13 +966,15 @@
+         continue;
+       }
+       // 03.74 NATIVE MATRICES: an XF matrix load whose floats are already in host order.
+-      if (size - pos >= 7 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_NATIVE_XF) {
++      // pos is past the opcode byte: sub (2), XF address (2), count (2), then the floats.
++      // 03.77: the floats start at pos + 6 (03.74-03.76 read them, and skipped, one byte late).
++      if (size - pos >= 6 && read_u16(data + pos, bigEndian) == GX_LOAD_AURORA_NATIVE_XF) {
+         const u32 addr = read_u16(data + pos + 2, bigEndian);
+         const u32 count = read_u16(data + pos + 4, bigEndian);
+-        CHECK(size - pos >= 7 + count * 4, "GX_LOAD_AURORA_NATIVE_XF read overrun");
+-        copy_xf_data(addr, data + pos + 7, count, false);
++        CHECK(size - pos >= 6 + count * 4, "GX_LOAD_AURORA_NATIVE_XF read overrun");
++        copy_xf_data(addr, data + pos + 6, count, false);
+         s_nativeXfTokens.fetch_add(1, std::memory_order_relaxed);
+-        pos += 7 + count * 4;
++        pos += 6 + count * 4;
+         vita_vprof_token(4, tokT0);
+         continue;
+       }

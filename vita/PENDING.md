@@ -1197,3 +1197,11 @@ GPU: puntos 1-4 de la hoja de ruta hechos; sombras (5) a medias. El límite ahor
 
 - 03.75 se cerraba en el título: el token acababa dentro de display lists grabadas. Si vuelve a
   cerrarse: apagar NATIVE MATRICES en el menú antes de cargar partida.
+
+## 03.77 (por probar) — NATIVE MATRICES con la lectura del token corregida
+
+- Causa real de los cierres 03.74-03.76: el worker leía los floats del token un byte tarde y se
+  comía el primer byte del siguiente.
+- Probar: título y carga de partida con NATIVE MATRICES ON; Initia puntos 2 y 4 ON/OFF (CPU PROFILE
+  OFF) mirando fps y que Link, NPC, casas y barco se vean bien; con CPU PROFILE ON,
+  `vita-native-xf` (written ≈ processed) y `vita-collision-cpu`.
