@@ -56,3 +56,14 @@ Es un cambio pequeño: un A/B rápido. Se engancha con `-Wl,--wrap=memcmp`; ver
   multiplica casi todo por los vblanks transcurridos. TWW usa paso fijo; las demos ya se cubrieron en
   la 02.62.
 - **Sus arreglos de vitaGL:** nosotros usamos GXM directamente.
+
+## Resultado de probar la técnica en Dragon Quest IX (v033, 16-12-2026)
+En DQ9 se sustituyeron por versiones nativas cinco funciones de matemáticas (división, raíz y
+vectores) que aparecían en el perfil.
+- Se comprobaron en PC contra las originales: 0 diferencias en 10 millones de llamadas.
+- **Ganancia medida en la consola: ninguna.** El log contó unas 40 divisiones y 20 normalizaciones
+  por fotograma: aparecer en el perfil no significa pesar.
+
+Conclusión para TWW: la técnica funciona y el método de prueba es bueno, pero solo hay que aplicarla
+a funciones que pesen de verdad en el perfil por funciones, como CrrPos si se confirma su 14 %.
+Y antes, lo que alivie a los dos hilos a la vez.
