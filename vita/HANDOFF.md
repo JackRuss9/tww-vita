@@ -65,6 +65,10 @@ Perfil por funciones (compilación instrumentada 03.73-prof, Initia):
 
 Del plan de GPU, los puntos 1-4 están hechos y el 5 (sombras) a medias.
 
+## Ideas pendientes de otros ports
+
+Ver `vita/IDEAS-kh1-vita.md` (16-12-2026): qué hace kh1-vita que nosotros no, y en qué orden probarlo.
+
 ## Normas del proyecto
 
 - Responder siempre en español. Versiones en formato ##.## (`TWW_VITA_GAME_VERSION` en
