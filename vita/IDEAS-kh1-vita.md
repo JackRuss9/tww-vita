@@ -93,3 +93,33 @@ kh1-vita sacó la v0.4.5 (desarrollo 0.4.1-0.4.44): la vista más pesada de Dest
 
 Demon's Souls (PS3) para Vita, de irxd: solo hay vídeos (30 fps estables en las primeras zonas,
 salida prevista el año que viene). No hay código publicado.
+
+## Revisión del 21-12-2026: Oblivion y Skyrim para Vita
+
+**Oblivion — Ultimate Vita Edition** (github.com/patrickrasmussen1996/Oblivion-Ultimate-Vita-Edition, v0.0.3):
+motor reconstruido (TES4Decomp/Viblivion) a ARMv7 con vitaGL/GXM. El repo solo tiene documentación,
+sin código. Del devlog del 19-12:
+- Método de medida: OFF → ON → ON → OFF en la misma escena; un cambio solo entra si ahorra ≥ 5 ms
+  por fotograma sin cambio visible.
+- Juntar un pase de luces dentro del pase de iluminación: −8,3 ms y 92 draws menos por fotograma.
+  Fusionar más luces fue más lento (−3,7 ms): fusionar más no siempre es más rápido.
+- Personajes invisibles actualizados cada 4 fotogramas: −7,7 a −9 ms (cambia la lógica del juego;
+  en TWW sería tocar la ejecución de actores, con riesgo de gameplay).
+
+**OpenSK-Vita** (github.com/j-w-i/OpenSK-Vita): motor nuevo para la Vita con SceGxm directo que
+carga los datos de Skyrim. No es código de Skyrim, pero `HARDWARE_CONSTRAINTS.md` tiene
+microbenchmarks medidos en una Vita real (444/222/222/166 MHz) que aplican a TWW:
+- CPU por draw: ~0,45 µs solo el draw, ~1,7 µs con `setUniformData`, ~1,0 µs copiando un bloque
+  de uniformes; cambio de textura o de programa ~2,5 µs. ~1.100 draws ≈ 1,1-1,9 ms de CPU.
+- Alpha test (discard) a pantalla completa cuesta como el blending (~0,45-0,49 ms por capa, ~16× un
+  opaco). Los opacos se pueden dibujar en cualquier orden (HSR).
+- Half precision no es más rápida en el fragment shader.
+- Sin mipmaps, minificar 4× cuesta ~6-8× más; texturas y vertex buffers en CDRAM (en RAM principal
+  +31 % en vértices, +67 % en texturas).
+- Cada escena (render target) cuesta ~0,5 ms; guardar y recargar profundidad entre escenas
+  ~1,1-2,5 ms: minimizar escenas y no guardar profundidad.
+- `sceKernelDelayThread(1)` duerme ~400 µs: no dormir para esperas cortas. lwmutex 0,29 µs frente a
+  11,4 µs de un mutex SceUID.
+- memcpy en RAM cacheada ~600 MB/s (1 MiB): los ~650 KB de listas que copia TWW por imagen son
+  ~1,1 ms solo de copia.
+- Latencia de memoria: L1 ~9 ns, L2 ~56 ns, DRAM ~250 ns: estructuras compactas.
