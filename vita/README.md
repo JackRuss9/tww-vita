@@ -4418,3 +4418,13 @@ de J3DShape llevan los punteros de los arrays de vértices.
 - NATIVE MATRICES (03.77) se queda en ON: sin cambio medible, pero correcta.
 
 Parche: `mh3-aurora-0378-native-array-lists.patch`; probe: `vita_menu.cpp`, `vita_gxm_frames.cpp`.
+
+## 03.79 — menú: NATIVE ARRAY LISTS en orden alfabético
+
+- Solo mueve la opción a su sitio (entre NATIVE ANIMATED PATCHES y NATIVE BLOCKS).
+- Resultado 03.78 (Initia, puntos 2 y 4): sin errores visuales. Con CPU PROFILE ON, la lista de
+  estado nativa gana poco: juego ~1-2 ms (copia 1,2 → 0,8 ms, tokens 8,1 → 6,8 ms,
+  J3DMatPacket 28,7 → 26,8 ms) y worker ~2 ms (BP 8,5 → 7,6 ms, XF 4,2 → 3,7 ms). fps sin cambio
+  apreciable (punto 2 ~12,8, punto 4 ~11,3). Siguen yendo por GX ~310-350 listas por imagen:
+  rechazadas por llevar dibujos (`0x98`, triángulos en tira) o por tamaño (>2 KB). Son geometría
+  sin forma preparada: sombras (~80-95), translúcidos del fondo (~140), opacos (~100-130).

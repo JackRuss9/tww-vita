@@ -1222,3 +1222,13 @@ GPU: puntos 1-4 de la hoja de ruta hechos; sombras (5) a medias. El límite ahor
 - CPU PROFILE ON (ON): `vita-all-native state_rejected` debería caer de ~490 a casi 0,
   `vita-dl-coverage` shape_gx bajar, `vita-native-arrays` decir qué queda; `vita-cpu-packets`
   (J3DMatPacket 81d31c8c), `vita-game-lists`, `vita-worker-0.1ms` bp/cp/xf.
+
+## 03.78 probada (21 dic) — NATIVE ARRAY LISTS correcta, ganancia pequeña
+
+- Ver README 03.79. Lo que queda por GX son listas con geometría (draw 0x98 o >2 KB) que no
+  tienen forma preparada: hay que saber de quién son.
+
+## 03.79 (por probar) — censo de las listas con geometría
+
+- Puntos 2 y 4 con CPU PROFILE ON y LIST CENSUS (LOG) ON, ~30 s cada uno: `vita-gx-shapes`
+  (archivo/dirección, tipo, primer comando, bytes, llamadas) y `vita-gx-lists` (quién llama).
