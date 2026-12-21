@@ -67,3 +67,29 @@ vectores) que aparecían en el perfil.
 Conclusión para TWW: la técnica funciona y el método de prueba es bueno, pero solo hay que aplicarla
 a funciones que pesen de verdad en el perfil por funciones, como CrrPos si se confirma su 14 %.
 Y antes, lo que alivie a los dos hilos a la vez.
+
+## Revisión del 21-12-2026: kh1-vita v0.4.5 (18-12) y Demon's Souls
+
+kh1-vita sacó la v0.4.5 (desarrollo 0.4.1-0.4.44): la vista más pesada de Destiny Islands ya va a
+30 fps con ~10 % de GPU libre. Lo aplicable a TWW, por orden de interés:
+
+1. **Reparto de núcleos:** el hilo que graba los comandos de GPU va al núcleo 3 con prioridad alta y
+   el mezclador de sonido baja a los núcleos 1-2 (`recprio`, `sndcore`). Su worker dejó de esperar al
+   grabador. En TWW: comprobar dónde están el render thread, el audio y el log asíncrono, y si el
+   render thread sufre expulsiones (c2/c3 están ~40 % libres, pero eso no dice si llega tarde).
+2. **Recordar resultados caros cuando las entradas se repiten exactas:** orden de P3 memorizado
+   (`rap3memo`), coeficientes de proyección de las matrices calculados una vez por cámara
+   (`rbfoldctx`), P0 memorizado. Clave = entradas completas comparadas byte a byte, nunca por
+   dirección. En TWW: el estado de material/forma que se repite entre fotogramas (ya hay cachés)
+   y la carga de matrices de forma con la misma cámara.
+3. **Prefetch en bucles calientes:** leer por adelantado las esquinas de las celdas (122 → 78 ms por
+   2 s) y el plegado de matrices (-34 % por operación). En TWW: recorrido de paquetes J3D en el
+   painter y el análisis de registros del worker (`handle_bp`/`handle_xf`).
+4. **Búsqueda por hash en vez de recorrer la tabla:** su caché de paletas dejó de recorrer 256
+   huecos. En TWW: `resolve_sampled_textures` (9 % del worker) y la búsqueda de TLUT/texobj.
+5. **Método:** cada cambio con modo 0 (viejo), 1 (nuevo, por defecto) y 2 (calcula los dos y
+   compara, ejecutando uno); repetición en PC que comprueba imágenes idénticas fotograma a
+   fotograma. Advierten no sumar tiempos de hilos que se solapan: medir el camino crítico.
+
+Demon's Souls (PS3) para Vita, de irxd: solo hay vídeos (30 fps estables en las primeras zonas,
+salida prevista el año que viene). No hay código publicado.
