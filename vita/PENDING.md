@@ -1205,3 +1205,20 @@ GPU: puntos 1-4 de la hoja de ruta hechos; sombras (5) a medias. El límite ahor
 - Probar: título y carga de partida con NATIVE MATRICES ON; Initia puntos 2 y 4 ON/OFF (CPU PROFILE
   OFF) mirando fps y que Link, NPC, casas y barco se vean bien; con CPU PROFILE ON,
   `vita-native-xf` (written ≈ processed) y `vita-collision-cpu`.
+
+## 03.77 probada (21 dic) — sin cierres, matrices correctas
+
+- NATIVE MATRICES ON/OFF: sin diferencia de tiempo (juego 89-92 ms en ambos), written = processed.
+- `CrrPos`: 3,7 ms/imagen (24 llamadas), ~4 % del juego: descartada como prioridad.
+- `J3DMatPacket::draw` ~30 ms del hilo del juego. ~520 listas de forma/imagen aún por GX; ~490
+  rechazadas como listas de estado nativas por `ARRAYBASE` (rejected_op=10010).
+- Worker ~94 ms (juego ~95 ms con perfil): igualados; c2/c3 ~40 % libres.
+
+## 03.78 (por probar) — NATIVE ARRAY LISTS
+
+- Initia punto 2 (torre) y punto 4 (frente a la casa), siempre en ese orden.
+- CPU PROFILE OFF: NATIVE ARRAY LISTS ON y OFF en cada punto, fps y que todo se vea bien
+  (modelos, Link, NPC, casas, barco; si un array va mal se ven vértices disparados).
+- CPU PROFILE ON (ON): `vita-all-native state_rejected` debería caer de ~490 a casi 0,
+  `vita-dl-coverage` shape_gx bajar, `vita-native-arrays` decir qué queda; `vita-cpu-packets`
+  (J3DMatPacket 81d31c8c), `vita-game-lists`, `vita-worker-0.1ms` bp/cp/xf.

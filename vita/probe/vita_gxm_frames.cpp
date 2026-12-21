@@ -293,6 +293,8 @@ extern "C" int aurora_vita_auto_immediate; // 03.38
 extern "C" unsigned aurora_vita_auto_immediate_stats[8];
 extern "C" void GXVitaAutoImmediateStats(uint32_t* out25);
 extern "C" uint32_t GXVitaLitQuads();
+extern "C" void aurora_vita_native_array_stats(uint32_t* out9); // 03.78
+extern "C" int aurora_vita_native_arrays;
 extern "C" uint32_t GXVitaShapeCensus(uintptr_t* addrs, uint32_t* counts, uint32_t* bytes, uint32_t* first, uint32_t max); // 03.46
 extern "C" const char* tww_vita_list_name(const void* list, int* kind);
 extern "C" uint32_t GXVitaLateTextureDraws();      // 03.47
@@ -834,6 +836,12 @@ extern "C" void pc_frame_end()
                                       nm[0] / fr, nm[1] / fr, nm[2] / fr, nm[3] / fr, unsigned(nm[4]), unsigned(nm[5] / 1024), unsigned(nm[6]));
                             probe_log(boot_log, "vita-all-native enabled=%d other_calls_per_frame=%.1f stage_resets=%u state_lists=%.1f state_rejected=%.1f patched=%.1f patch_bytes=%.0f full_resets=%u\n",
                                       tww_vita_all_native, tww_vita_all_native_calls / fr, unsigned(nm[7]), nm[8] / fr, nm[9] / fr, nm[10] / fr, nm[11] / fr, unsigned(nm[12]));
+                            {
+                                uint32_t na[9];
+                                aurora_vita_native_array_stats(na);
+                                probe_log(boot_log, "vita-native-arrays enabled=%d new_rejected(size/truncated/draw/aurora/opcode/empty)=%u/%u/%u/%u/%u/%u last_draw=%x last_aurora=%x last_opcode=%x\n",
+                                          aurora_vita_native_arrays, unsigned(na[0]), unsigned(na[1]), unsigned(na[2]), unsigned(na[3]), unsigned(na[4]), unsigned(na[5]), unsigned(na[6]), unsigned(na[7]), unsigned(na[8]));
+                            }
                             tww_vita_link_native_calls = tww_vita_all_native_calls = 0;
                             uint32_t np[14] = {};
                             GXVitaNativeParticleStats(np);

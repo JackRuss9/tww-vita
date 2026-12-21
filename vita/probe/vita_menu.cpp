@@ -97,6 +97,7 @@ extern "C" int aurora_vita_material_bp_filter; // 03.17 GXDispList.cpp MATERIAL 
 extern "C" int tww_vita_link_native; // 03.19 J3DMaterial.cpp LINK NATIVE
 extern "C" int tww_vita_all_native; // 03.20 J3DMaterial.cpp ALL MODELS NATIVE
 extern "C" int aurora_vita_native_state_lists; // 03.20 GXDispList.cpp NATIVE STATE LISTS
+extern "C" int aurora_vita_native_arrays; // 03.78 command_processor.cpp NATIVE ARRAY LISTS
 extern "C" int aurora_vita_native_patches; // 03.21 command_processor.cpp NATIVE ANIMATED PATCHES
 extern "C" int tww_vita_particle_native; // 03.22 JPADrawVisitor.cpp NATIVE PARTICLES (game side)
 extern "C" int aurora_vita_native_particles; // 03.22 command_processor.cpp (worker side)
@@ -356,6 +357,7 @@ const Item kItems[] = {
     {"native_range_fog", "NATIVE RANGE FOG", &aurora_vita_native_range_fog, kOnOff, 2, ON_OFF, 1},
     {"native_skinned", "NATIVE SKINNED MODELS (NEXT AREA)", &g_nativeSkinned, kOnOff, 2, ON_OFF, 1},
     {"native_state_lists", "NATIVE STATE LISTS", &aurora_vita_native_state_lists, kOnOff, 2, ON_OFF, 1},
+    {"native_arrays", "NATIVE ARRAY LISTS", &aurora_vita_native_arrays, kOnOff, 2, ON_OFF, 1},
     {"native_stages", "NATIVE TEV STAGES", &aurora_vita_native_stages, kOnOff, 2, ON_OFF, 1},
     {"native_xlu", "NATIVE TRANSLUCENT SHAPES", &g_nativeXlu, kOnOff, 2, ON_OFF, 1},
     {"native_lighting", "NATIVE VERTEX LIGHTING", &aurora_vita_native_lighting, kOnOff, 2, ON_OFF, 1},
