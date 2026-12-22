@@ -45,6 +45,7 @@ void aurora_vita_set_auto_mips(int enabled);      // mh3-aurora-vita-auto-mips.p
 void aurora_vita_set_fog(int mode);
 int aurora_vita_shaders_compiling();
 extern int tww_vita_fast_grass_enabled;
+extern "C" int aurora_vita_fast_pipeline; // 03.81 command_processor.cpp FAST PIPELINE LOOKUP
 extern "C" int tww_vita_grass_palette; // 03.80 d_grass.cpp GRASS PALETTE
 extern "C" int tww_vita_plant_batch;   // 03.80 d_grass.cpp PLANT BATCH
 extern "C" int tww_vita_grass_density; // d_grass.cpp (switchwaker-vita-fast-grass.patch)
@@ -315,6 +316,7 @@ const Item kItems[] = {
     {"fast_arrays", "FAST ARRAYS", &g_fastArrays, kOnOff, 2, ON_OFF, 1},
     {"float_tev", "FAST COLOUR MIXING (NEXT START)", &g_floatTev, kOnOff, 2, ON_OFF, 1, -1, -1, 0},
     {"fast_grass", "FAST GRASS", &tww_vita_fast_grass_enabled, kOnOff, 2, ON_OFF, 1},
+    {"fast_pipeline", "FAST PIPELINE LOOKUP", &aurora_vita_fast_pipeline, kOnOff, 2, ON_OFF, 1},
     {"merge_runs", "FAST STRIPS", &g_mergeRuns, kOnOff, 2, ON_OFF, 1},
     {"fast_tex", "FAST TEXCOORDS (NEXT START)", &g_fastTex, kGxThread, 3, FAST_TEX, 1, -1, -1, 0},
     {"fast_vertices", "FAST VERTICES", &aurora_vita_fast_vertices, kOnOff, 2, ON_OFF, 1},

@@ -1242,3 +1242,13 @@ GPU: puntos 1-4 de la hoja de ruta hechos; sombras (5) a medias. El límite ahor
 - CPU PROFILE ON: `vita-palette-batch`, `vita-grass-cpu` (a 0), `vita-cpu-packets` (hierba era
   12,2 ms, flores 2,7, árboles y arbustos ~3,5), `vita-worker-0.1ms` y `vita-worker-count unmerged`.
 - Riesgo: el worker puede subir por más cargas de matriz; si es así, medir cada opción aparte.
+
+## 03.80 probada (22 dic) — ver README 03.81: el juego baja 5 ms, el worker limita
+
+## 03.81 (por probar) — FAST PIPELINE LOOKUP y árboles
+
+- Puntos 2 y 4, CPU PROFILE OFF: FAST PIPELINE LOOKUP ON/OFF (GRASS PALETTE y PLANT BATCH en ON).
+- CPU PROFILE ON, un tramo con la opción ON y otro OFF: `vita-fast-pipeline us_x10` y `wrong=0`.
+- `vita-palette-batch not_understood=0`; si no, `last=`.
+- Siguiente: el worker. Etapas por dibujo (uniforms 7 ms, bind_groups 3,6, arrays 3,1) y repartir su
+  trabajo con los núcleos 2-3 (~38 % libres): es lo único que puede acercarse a 30 fps.

@@ -312,6 +312,9 @@ extern "C" void aurora_vita_game_list_prof(unsigned long long* out14); // 03.72
 extern "C" void aurora_vita_dirty_prof(unsigned long long* out2); // 03.72
 extern "C" int tww_vita_grass_palette, tww_vita_plant_batch; // 03.80
 extern "C" unsigned tww_vita_palette_stats[4];
+extern "C" unsigned tww_vita_palette_bad[4]; // 03.81
+extern "C" int aurora_vita_fast_pipeline;
+extern "C" void aurora_vita_fast_pipeline_stats(unsigned* out7);
 extern "C" unsigned long long tww_vita_grass_prof[4]; // 03.72 d_grass.cpp
 extern "C" unsigned long long tww_vita_crrpos_prof[2]; // 03.74 d_bg_s_acch.cpp
 void tww_vita_prof_slot(int slot, unsigned long long value)
@@ -520,10 +523,20 @@ void tww_vita_prof_report(int fd, unsigned int frames,
             static_cast<unsigned long>(tww_vita_grass_prof[3] / frames));
         std::memset(tww_vita_grass_prof, 0, sizeof tww_vita_grass_prof);
         // 03.80 PALETTE BATCHES: grass, trees, bushes and flowers joined ten matrices at a time.
-        log(fd, "vita-palette-batch grass=%d plants=%d lists_per_frame=%lu draws_per_frame=%lu kb_per_frame=%lu not_understood=%u\n",
+        log(fd, "vita-palette-batch grass=%d plants=%d lists_per_frame=%lu draws_per_frame=%lu kb_per_frame=%lu not_understood=%u last=%08x:%u:%08x%08x\n",
             tww_vita_grass_palette, tww_vita_plant_batch, static_cast<unsigned long>(tww_vita_palette_stats[0] / frames),
             static_cast<unsigned long>(tww_vita_palette_stats[1] / frames),
-            static_cast<unsigned long>(tww_vita_palette_stats[2] / frames / 1024), tww_vita_palette_stats[3]);
+            static_cast<unsigned long>(tww_vita_palette_stats[2] / frames / 1024), tww_vita_palette_stats[3],
+            tww_vita_palette_bad[0], tww_vita_palette_bad[1], tww_vita_palette_bad[2], tww_vita_palette_bad[3]);
+        // 03.81 FAST PIPELINE LOOKUP: resolves per frame that kept the pipeline, that were found and
+        // that took the long path; answers checked and wrong since the start; us per resolve that
+        // was not kept (with CPU PROFILE).
+        unsigned fp[7];
+        aurora_vita_fast_pipeline_stats(fp);
+        log(fd, "vita-fast-pipeline enabled=%d kept=%lu found=%lu long=%lu checked=%u wrong=%u timed=%lu us_x10=%u\n",
+            aurora_vita_fast_pipeline, static_cast<unsigned long>(fp[0] / frames), static_cast<unsigned long>(fp[1] / frames),
+            static_cast<unsigned long>(fp[2] / frames), fp[3], fp[4], static_cast<unsigned long>(fp[5] / frames),
+            fp[5] ? static_cast<unsigned>(static_cast<unsigned long long>(fp[6]) * 10 / fp[5]) : 0u);
         tww_vita_palette_stats[0] = tww_vita_palette_stats[1] = tww_vita_palette_stats[2] = 0;
     }
     {
