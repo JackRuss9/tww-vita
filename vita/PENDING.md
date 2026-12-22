@@ -1314,3 +1314,10 @@ GPU: puntos 1-4 de la hoja de ruta hechos; sombras (5) a medias. El límite ahor
 - Punto 4: RESOLUTION 100 % frente a 50-75 %. Si suben los fps o baja `begin_frame`, limita la GPU.
 - Punto 4: un tramo con GPU TIMING.
 - CPU PROFILE ON: `vita-worker-0.1ms merged` (era 74), `searched_kb` (era 162), `aurora rest` (139).
+
+## 03.88 (por probar) — cierre de RESOLUTION; medir la GPU en el punto 4
+
+- Cambiar RESOLUTION varias veces seguidas: sin cierre.
+- Punto 4 con GPU TIMING a 100 %: qué escena y qué fase cuestan los ~55 ms. Es lo que falta para
+  elegir el recorte.
+- CPU PROFILE ON: `merged`, `searched_kb`, `aurora rest` con STATIC PLANT BATCHES.

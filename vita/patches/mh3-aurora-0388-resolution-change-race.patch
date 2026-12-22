@@ -1,0 +1,31 @@
+diff --git a/lib/gl/device.cpp b/lib/gl/device.cpp
+--- a/lib/gl/device.cpp
++++ b/lib/gl/device.cpp
+@@ -9,6 +9,11 @@
+ #include <algorithm>
+ #include <array>
+ #include <cmath>
++#include <mutex>
++#ifdef TWW_GXM_RUNTIME_SHADERS
++#include <aurora/vita_host_alloc.hpp>
++#include "../gx/fifo.hpp"
++#endif
+ 
+ namespace aurora::gx {
+ void clear_display_copy_cache() noexcept;
+@@ -232,8 +237,15 @@
+ 
+ // Between frames on the game thread: rebuild the EFB targets at a new scale.
+ // The old targets' memory is retired behind the GPU's fences.
++// 03.88: with the GX worker, "between frames" is only so for the game thread. The caches were
++// cleared while the worker was still recording the last frame with them (03.87 crash dump: the
++// render thread freeing a retired bind group list with its start already null), and the list grew
++// in the game's current heap. First everything sent so far is done, then nobody else is in here.
+ extern "C" void aurora_vita_apply_efb_scale(unsigned percent) {
+   using namespace aurora::gpu;
++  aurora::VitaHostAllocScope hostAlloc;
++  aurora::gx::fifo::drain();
++  std::lock_guard gpuLock(aurora::renderer_gpu_mutex());
+   aurora_vita_set_efb_scale(percent);
+   const auto& size = g_vitaLastSize;
+   if (size[0] == 0)
