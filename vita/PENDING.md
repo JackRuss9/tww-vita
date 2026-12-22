@@ -1262,3 +1262,17 @@ GPU: puntos 1-4 de la hoja de ruta hechos; sombras (5) a medias. El límite ahor
   49/24/74/142), `vita-dirty xlu_bg draws` (era ~97) y `lists_per_frame` de las plantas (debe subir).
 - Cortar un árbol: tronco cortado y copa, y los árboles de al lado.
 - Siguiente: lo que quede de `J3DMatPacket::draw`; sombras simples; repartir el worker en 2-3.
+
+## 03.82 probada (22 dic) — ver README 03.83: +2 fps en los dos puntos, juego 63 ms y worker 65 ms
+
+## 03.83 (por probar) — SLEEPING THREADS y WORKER HELPER
+
+- Puntos 2 y 4, CPU PROFILE OFF: cada opción ON/OFF. `idle_pct c2/c3` (era 37/40) y `worker_run`.
+- `vita-worker-helper`: `by_helper` cerca de `jobs`, `wait_us` bajo. Vigilar el sonido.
+- Siguiente reparto, en el hilo del juego: grabar por adelantado los `J3DMatPacket` en otro núcleo
+  (~22 ms con perfil). Cada paquete no depende del anterior (`resetVcdVatCache` al final), pero
+  `prepareDraw` escribe en la forma compartida y las tablas de listas son del hilo del juego: hace
+  falta una versión nativa con su propio contexto, que deje al juego lo que no esté ya preparado, y
+  comparar sus bytes con los del camino normal al empezar.
+- Worker: ~390 formas preparadas a ~50 us. Partirlo por tramos de imagen exige dos estados GX y dos
+  grabaciones; antes, abaratar cada dibujo.

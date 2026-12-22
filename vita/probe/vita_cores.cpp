@@ -79,3 +79,19 @@ extern "C" void tww_vita_cores_frame()
     sceIoRemove(kPending);
     pc::writef(2, "vita-cores start-confirmed\n");
 }
+
+// 03.83 SLEEPING THREADS. The toolchain's pthread library implements a cancellable wait (every
+// pthread_cond_wait, so every std::condition_variable) as a loop: look at a "cancelled" event
+// flag, wait on the semaphore for 500 us, again. The 03.82 log: each of the game's 13 idle
+// threads took ~2.5 % of a core that way (~24 ms per frame between them), on the helper cores.
+// Nothing in the port calls pthread_cancel, so the wait is the plain one (pte_osSemaphorePend, as
+// sem_wait_nocancel uses). Linked with --wrap (CMakeLists.txt). A thread already asleep when the
+// option goes OFF starts polling after its next wake.
+extern "C" int tww_vita_sleeping_threads = 1; // vita_menu.cpp SLEEPING THREADS
+extern "C" int pte_osSemaphorePend(int semaphore, unsigned int* timeout_ms);
+extern "C" int __real_pte_osSemaphoreCancellablePend(int semaphore, unsigned int* timeout_ms);
+extern "C" int __wrap_pte_osSemaphoreCancellablePend(int semaphore, unsigned int* timeout_ms)
+{
+    return tww_vita_sleeping_threads ? pte_osSemaphorePend(semaphore, timeout_ms)
+                                     : __real_pte_osSemaphoreCancellablePend(semaphore, timeout_ms);
+}

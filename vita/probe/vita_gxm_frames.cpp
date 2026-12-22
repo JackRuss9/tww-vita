@@ -1,4 +1,6 @@
 #include <psp2/kernel/sysmem.h>
+extern "C" void aurora_vita_worker_helper_stats(unsigned* out5);
+extern "C" int aurora_vita_worker_helper, tww_vita_sleeping_threads;
 extern "C" void tww_vita_log_flush(); // 03.48 vita_game_entry.cpp
 #include <malloc.h>
 #include <pthread.h>
@@ -559,6 +561,16 @@ extern "C" void pc_frame_end()
             static unsigned previous_forced;
             unsigned long long worker, wait, publishes;
             aurora_vita_gx_thread_totals(&worker, &wait, &publishes);
+            {
+                // 03.83 WORKER HELPER: copies sent to the helper cores, those the helper itself did,
+                // their KB, and the worker's waits for one in progress (per frame; us per frame).
+                unsigned h[5];
+                aurora_vita_worker_helper_stats(h);
+                probe_log(boot_log, "vita-worker-helper enabled=%d jobs=%u by_helper=%u kb=%u waits_x10=%u wait_us=%u sleeping_threads=%d\n",
+                          aurora_vita_worker_helper, h[0] / unsigned(submitted), h[1] / unsigned(submitted),
+                          h[2] / unsigned(submitted) / 1024u, h[3] * 10u / unsigned(submitted), h[4] / unsigned(submitted),
+                          tww_vita_sleeping_threads);
+            }
             probe_log(boot_log, "vita-gx-thread-0.1ms worker=%lu game_wait=%lu publishes=%lu fifo_kb=%u forced_waits=%u\n",
                       static_cast<unsigned long>((worker - previous_worker) / submitted / 100),
                       static_cast<unsigned long>((wait - previous_wait) / submitted / 100),

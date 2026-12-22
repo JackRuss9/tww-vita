@@ -45,6 +45,8 @@ void aurora_vita_set_auto_mips(int enabled);      // mh3-aurora-vita-auto-mips.p
 void aurora_vita_set_fog(int mode);
 int aurora_vita_shaders_compiling();
 extern int tww_vita_fast_grass_enabled;
+extern "C" int aurora_vita_worker_helper; // 03.83 vita_fill.cpp WORKER HELPER
+extern "C" int tww_vita_sleeping_threads; // 03.83 vita_cores.cpp SLEEPING THREADS
 extern "C" int aurora_vita_fast_lists; // 03.82 command_processor.cpp FAST LIST CALLS
 extern "C" int aurora_vita_fast_pipeline; // 03.81 command_processor.cpp FAST PIPELINE LOOKUP
 extern "C" int tww_vita_grass_palette; // 03.80 d_grass.cpp GRASS PALETTE
@@ -397,6 +399,7 @@ const Item kItems[] = {
     {"bp_filter", "SKIP REPEATED GX STATE", &g_bpFilter, kOnOff, 2, ON_OFF, 1},
     {"skip_unused_copies", "SKIP UNUSED COPIES", &g_skipUnusedCopies, kOnOff, 2, ON_OFF, 1},
     {"sky_alpha_skip", "SKY CLOUDS ALPHA SKIP", &tww_vita_sky_alpha_skip, kOnOff, 2, ON_OFF, 1},
+    {"sleeping_threads", "SLEEPING THREADS", &tww_vita_sleeping_threads, kOnOff, 2, ON_OFF, 1},
     {"sparse_depth_peek", "SPARSE DEPTH PEEK", &aurora_vita_sparse_depth_peek, kOnOff, 2, ON_OFF, 1},
     {"star_batch", "STARS IN ONE DRAW", &tww_vita_star_batch, kOnOff, 2, ON_OFF, 1},
     {"static_texture_reuse2", "STATIC TEXTURE REUSE", &g_staticTextureReuse, kOnOff, 2, ON_OFF, 1},
@@ -404,6 +407,7 @@ const Item kItems[] = {
     {"title_sparkle", "TITLE SPARKLE", &g_titleSparkle, kOnOff, 2, ON_OFF, 1},
     {"guest_writes", "TRACK TEXTURE WRITES", &g_guestWrites, kOnOff, 2, ON_OFF, 1},
     {"weather_batch", "WEATHER BATCH", &tww_vita_weather_batch, kOnOff, 2, ON_OFF, 1},
+    {"worker_helper", "WORKER HELPER", &aurora_vita_worker_helper, kOnOff, 2, ON_OFF, 1},
 };
 constexpr int kCount = int(sizeof kItems / sizeof kItems[0]);
 

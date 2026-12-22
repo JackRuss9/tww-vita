@@ -61,7 +61,7 @@ target_include_directories(switchwaker_assets PUBLIC
   "${TWW_SWITCHWAKER_ASSETS}/include"
   "${TWW_AURORA_DIR}/include")
 
-set(TWW_VITA_GAME_VERSION 03.82)
+set(TWW_VITA_GAME_VERSION 03.83)
 set(sw_game "${TWW_SWITCHWAKER_DIR}/game")
 set(sw_native "${TWW_SWITCHWAKER_DIR}/native")
 set(aurora_os "${TWW_AURORA_DIR}/lib/dolphin/os")
@@ -322,6 +322,8 @@ if(TWW_GXM_BUILD_DIR)
     pthread_cond_signal pthread_cond_broadcast pthread_cond_destroy)
   list(TRANSFORM vita_pthread_symbols PREPEND "-Wl,--undefined=")
   target_link_options(switchwaker-vita PRIVATE ${vita_pthread_symbols})
+  # 03.83 SLEEPING THREADS (vita_cores.cpp): condition waits without the 500 us polling.
+  target_link_options(switchwaker-vita PRIVATE "-Wl,--wrap=pte_osSemaphoreCancellablePend")
   # 02.99 GPU HW PROFILE: psp2-cex-gpues4-prof's GXM observer wraps these calls (an
   # unset observer costs one branch). Same list as its GPUPROF_GXM_CALLS.
   set(tww_gpuprof_gxm_calls BeginScene EndScene MidSceneFlush Draw DrawInstanced DrawPrecomputed
