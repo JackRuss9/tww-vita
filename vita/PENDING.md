@@ -1285,3 +1285,12 @@ GPU: puntos 1-4 de la hoja de ruta hechos; sombras (5) a medias. El límite ahor
 - CPU PROFILE ON: `vita-worker-real aurora` (era ~205), `vita-fast-pipeline found` (era ~490),
   `vita-fast-registers kept_back/sent` (`sent=0`).
 - Siguiente: el hilo del juego (53 / 60 ms) limitará: grabar los `J3DMatPacket` en otro núcleo.
+
+## 03.84 probada (22 dic) — ver README 03.85: worker −7 ms, limita el juego (53 / 58 ms)
+
+## 03.85 (por probar) — MODELS ON TWO CORES
+
+- Puntos 2 y 4, CPU PROFILE OFF: ON/OFF. `game_run` (era 53 / 57,7 ms).
+- `vita-model-recorder`: `wrong=0`; `appended` frente a `taken`; `left_by`; `wait_us` bajo.
+- CPU PROFILE ON: `vita-phase` menos `vita-phase-run` = sueño del hilo del juego (~3 ms por imagen).
+- Siguiente en el juego: actores (`execute` ~17 ms, `draw_pass` ~18 ms con perfil).

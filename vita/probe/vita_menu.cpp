@@ -45,6 +45,7 @@ void aurora_vita_set_auto_mips(int enabled);      // mh3-aurora-vita-auto-mips.p
 void aurora_vita_set_fog(int mode);
 int aurora_vita_shaders_compiling();
 extern int tww_vita_fast_grass_enabled;
+extern "C" int tww_vita_model_recorder; // 03.85 vita_model_recorder.cpp MODELS ON TWO CORES
 extern "C" int aurora_vita_fast_registers; // 03.84 command_processor.cpp FAST REGISTERS
 extern "C" int aurora_vita_skip_matrix_arrays; // 03.84 GXGeometry.cpp SKIP MATRIX ARRAYS
 extern "C" int aurora_vita_worker_helper; // 03.83 vita_fill.cpp WORKER HELPER
@@ -358,6 +359,7 @@ const Item kItems[] = {
     {"colour_merge", "MERGE COLOUR-ONLY DRAWS", &g_colourMerge, kOnOff, 2, ON_OFF, 1},
     {"tex_swap_join", "MERGE PARTICLE TEXTURES", &g_texSwapJoin, kOnOff, 2, ON_OFF, 1},
     {"tex_id_merge", "MERGE SAME-TEXTURE DRAWS", &g_texIdMerge, kOnOff, 2, ON_OFF, 1},
+    {"model_recorder", "MODELS ON TWO CORES", &tww_vita_model_recorder, kOnOff, 2, ON_OFF, 1},
     {"native_patches", "NATIVE ANIMATED PATCHES", &aurora_vita_native_patches, kOnOff, 2, ON_OFF, 1},
     {"native_arrays", "NATIVE ARRAY LISTS", &aurora_vita_native_arrays, kOnOff, 2, ON_OFF, 1},
     {"native_blocks", "NATIVE BLOCKS", &aurora_vita_native_blocks, kOnOff, 2, ON_OFF, 1},

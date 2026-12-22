@@ -1,4 +1,5 @@
 #include <psp2/kernel/sysmem.h>
+extern "C" void tww_vita_perf_run_take(unsigned long long *out);
 extern "C" void aurora_vita_worker_helper_stats(unsigned* out5);
 extern "C" int aurora_vita_worker_helper, tww_vita_sleeping_threads;
 extern "C" void tww_vita_log_flush(); // 03.48 vita_game_entry.cpp
@@ -555,6 +556,15 @@ extern "C" void pc_frame_end()
                   per_frame(2), per_frame(3), per_frame(6), per_frame(1), per_frame(0),
                   static_cast<unsigned long>((drain_us - previous_drain_us) / submitted),
                   stats ? static_cast<unsigned int>(stats->drawCallCount) : 0u);
+        {
+            unsigned long long run[7]{};
+            tww_vita_perf_run_take(run);
+            if (run[2])
+                probe_log(boot_log, "vita-phase-run-0.1ms game=%lu painter=%lu after_draw=%lu audio=%lu pad=%lu\n",
+                          static_cast<unsigned long>(run[2] / submitted / 100), static_cast<unsigned long>(run[3] / submitted / 100),
+                          static_cast<unsigned long>(run[6] / submitted / 100), static_cast<unsigned long>(run[1] / submitted / 100),
+                          static_cast<unsigned long>(run[0] / submitted / 100));
+        }
         if (aurora_vita_gx_thread()) {
             // Worker busy time, the game thread's waits for it, and hand-offs per frame.
             static unsigned long long previous_worker, previous_wait, previous_publishes;

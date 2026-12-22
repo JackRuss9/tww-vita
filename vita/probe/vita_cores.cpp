@@ -14,6 +14,7 @@
 // that far, and this start uses CLASSIC (logged as vita-cores fallback).
 
 #include <psp2/io/fcntl.h>
+#include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 
 #include <cstdint>
@@ -21,6 +22,8 @@
 namespace pc {
 void writef(int, const char* format, ...);
 }
+
+extern "C" void tww_vita_thread_register(const char* name);
 
 namespace {
 constexpr char kPending[] = "ux0:data/tww/cores_pending";
@@ -94,4 +97,78 @@ extern "C" int __wrap_pte_osSemaphoreCancellablePend(int semaphore, unsigned int
 {
     return tww_vita_sleeping_threads ? pte_osSemaphorePend(semaphore, timeout_ms)
                                      : __real_pte_osSemaphoreCancellablePend(semaphore, timeout_ms);
+}
+
+// 03.85 MODELS ON TWO CORES (vita_model_recorder.cpp): one thread on the helper cores that runs a
+// job of the game thread. Jobs come one after another while the frame is drawn, so it looks for the
+// next one a little before it sleeps.
+namespace {
+SceUID g_modelWake = -1;
+int g_modelState; // 0 not started, 1 running, 2 could not start
+void (*g_modelJob)();
+unsigned g_modelAsked, g_modelDone, g_modelUs; // jobs asked for / finished
+bool g_modelSleeping;
+
+int model_helper_main(SceSize, void*)
+{
+    tww_vita_thread_register("models");
+    unsigned done = 0;
+    for (;;) {
+        for (int i = 0; i < 6000 && __atomic_load_n(&g_modelAsked, __ATOMIC_ACQUIRE) == done; ++i)
+            __asm__ volatile("yield");
+        if (__atomic_load_n(&g_modelAsked, __ATOMIC_ACQUIRE) == done) {
+            __atomic_store_n(&g_modelSleeping, true, __ATOMIC_SEQ_CST);
+            if (__atomic_load_n(&g_modelAsked, __ATOMIC_SEQ_CST) == done)
+                sceKernelWaitSema(g_modelWake, 1, nullptr);
+            __atomic_store_n(&g_modelSleeping, false, __ATOMIC_SEQ_CST);
+            continue;
+        }
+        const unsigned start = sceKernelGetProcessTimeLow();
+        g_modelJob();
+        g_modelUs += sceKernelGetProcessTimeLow() - start;
+        __atomic_store_n(&g_modelDone, ++done, __ATOMIC_RELEASE);
+    }
+    return 0;
+}
+} // namespace
+
+extern "C" bool tww_vita_model_helper_start(void (*job)())
+{
+    if (g_modelState == 0) {
+        g_modelState = 2;
+        g_modelWake = sceKernelCreateSema("tww_models_wake", 0, 0, 0x7fffffff, nullptr);
+        const SceUID thread = sceKernelCreateThread("tww_models", model_helper_main, sceKernelGetThreadCurrentPriority() - 1,
+                                                    0x10000, 0, int(g_helperMask), nullptr);
+        if (g_modelWake >= 0 && thread >= 0 && sceKernelStartThread(thread, 0, nullptr) >= 0)
+            g_modelState = 1;
+    }
+    if (g_modelState != 1)
+        return false;
+    g_modelJob = job;
+    __atomic_store_n(&g_modelAsked, g_modelAsked + 1, __ATOMIC_SEQ_CST);
+    if (__atomic_exchange_n(&g_modelSleeping, false, __ATOMIC_SEQ_CST))
+        sceKernelSignalSema(g_modelWake, 1);
+    return true;
+}
+
+// A wait on the helper: it has a core to itself most of the time, but may have lost it.
+extern "C" void tww_vita_model_helper_relax(unsigned spins)
+{
+    if ((spins & 4095) == 4095)
+        sceKernelDelayThread(50);
+    else
+        __asm__ volatile("yield");
+}
+
+extern "C" void tww_vita_model_helper_join()
+{
+    for (unsigned spins = 0; __atomic_load_n(&g_modelDone, __ATOMIC_ACQUIRE) != g_modelAsked; ++spins)
+        tww_vita_model_helper_relax(spins);
+}
+
+extern "C" unsigned tww_vita_model_helper_us()
+{
+    const unsigned us = g_modelUs;
+    g_modelUs = 0;
+    return us;
 }

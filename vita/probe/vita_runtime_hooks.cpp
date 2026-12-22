@@ -313,6 +313,9 @@ extern "C" void aurora_vita_dirty_prof(unsigned long long* out2); // 03.72
 extern "C" int tww_vita_grass_palette, tww_vita_plant_batch; // 03.80
 extern "C" unsigned tww_vita_palette_stats[4];
 extern "C" unsigned tww_vita_palette_bad[4]; // 03.81
+extern "C" int tww_vita_model_recorder;
+extern "C" unsigned tww_vita_model_recorder_stats[16], tww_vita_model_recorder_wrong[4];
+extern "C" unsigned tww_vita_model_helper_us();
 extern "C" int aurora_vita_fast_registers, aurora_vita_skip_matrix_arrays;
 extern "C" unsigned aurora_vita_matrix_array_counts[2];
 extern "C" int aurora_vita_fast_lists;
@@ -543,6 +546,23 @@ void tww_vita_prof_report(int fd, unsigned int frames,
                 static_cast<unsigned long>(fl[3] / frames), fl[4]);
             for (int k = 0; k < 5; ++k) fl[k] = 0;
         }
+        // 03.85 MODELS ON TWO CORES, per frame: packets recorded by the helper and appended, packets it
+        // left, packets the game thread drew first, draw buffers; waits for the packet in progress
+        // (x10) and their us; the helper's own time (0.1 ms). Since the start: packets drawn both ways
+        // and different ones. left_by: material list, shape list, draw list, matrix, bump, room.
+        {
+            unsigned* m = tww_vita_model_recorder_stats;
+            const unsigned f = unsigned(frames);
+            log(fd, "vita-model-recorder enabled=%d appended=%u left=%u taken=%u buffers=%u waits_x10=%u wait_us=%u helper=%u checked=%u wrong=%u left_by=%u/%u/%u/%u/%u/%u\n",
+                tww_vita_model_recorder, m[0] / f, m[1] / f, m[2] / f, m[3] / f, m[4] * 10 / f, m[5] / f,
+                tww_vita_model_helper_us() / f / 100, m[6], m[7], m[8] / f, m[9] / f, m[10] / f, m[11] / f, m[12] / f, m[13] / f);
+            if (m[7])
+                log(fd, "vita-model-recorder-wrong packet=%u drawn=%u recorded=%u same=%u\n", tww_vita_model_recorder_wrong[0],
+                    tww_vita_model_recorder_wrong[1], tww_vita_model_recorder_wrong[2], tww_vita_model_recorder_wrong[3]);
+            for (int k = 0; k < 14; ++k)
+                if (k != 6 && k != 7)
+                    m[k] = 0;
+        }
         // 03.84: FAST REGISTERS, and the matrix arrays kept back and sent per frame.
         log(fd, "vita-fast-registers enabled=%d skip_matrix_arrays=%d kept_back=%u sent=%u\n", aurora_vita_fast_registers,
             aurora_vita_skip_matrix_arrays, aurora_vita_matrix_array_counts[0] / unsigned(frames),
@@ -602,8 +622,27 @@ void tww_vita_perf_totals(unsigned long long *out, unsigned int count)
         out[i] = perf_total_us[i];
 }
 
+// 03.85, with CPU PROFILE: the game thread's own CPU time in each phase; the phase's time minus
+// this is time it was asleep (vita-phase-run).
+static unsigned long long perf_run_start[PC_PERF_PHASES], perf_run_us[PC_PERF_PHASES];
+static unsigned long long own_run_clock()
+{
+    SceKernelThreadInfo info{};
+    info.size = sizeof info;
+    return sceKernelGetThreadInfo(sceKernelGetThreadId(), &info) == 0 ? info.runClocks : 0;
+}
+void tww_vita_perf_run_take(unsigned long long *out)
+{
+    for (int i = 0; i < PC_PERF_PHASES; ++i) {
+        out[i] = perf_run_us[i];
+        perf_run_us[i] = 0;
+    }
+}
+
 void pc_perf_begin(int phase)
 {
+    if (tww_vita_cpu_profile && phase >= 0 && phase < PC_PERF_PHASES)
+        perf_run_start[phase] = own_run_clock();
     if (phase >= 0 && phase < PC_PERF_PHASES)
         perf_start_us[phase] = sceKernelGetProcessTimeWide();
     if (phase == PC_PERF_PAINTER)
@@ -625,6 +664,10 @@ void pc_perf_begin(int phase)
 
 void pc_perf_end(int phase)
 {
+    if (phase >= 0 && phase < PC_PERF_PHASES && perf_run_start[phase]) {
+        perf_run_us[phase] += own_run_clock() - perf_run_start[phase];
+        perf_run_start[phase] = 0;
+    }
     if (phase >= 0 && phase < PC_PERF_PHASES && perf_start_us[phase] != 0)
         perf_total_us[phase] += sceKernelGetProcessTimeWide() - perf_start_us[phase];
     if (phase == PC_PERF_PAINTER && g_bucketName) {
