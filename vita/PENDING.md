@@ -1342,5 +1342,16 @@ del 5 dic); 5) búsquedas TLS cortas (fast_tls.c de MH3; quedan ~247 llamadas a 
 Worker: 1) materiales compilados (no repetir ~62 registros por lista); 2) bloque de vista compartido y
 uniforms solo si cambian; 3) no enviar formas fuera de pantalla (culling por forma); 4) partirlo en dos.
 GPU: 1) desglose por grupos (GPU PROFILE AUTO); 2) follaje con recorte alfa, sin bajar densidad ni
-resolución; 3) escenas vacías y copias; 4) vértices en CDRAM (`cdram_draws=0`); 5) shaders fijos.
+resolución; 3) escenas vacías y copias; 4) más vértices en CDRAM (~18 % de los dibujos en el punto 4); 5) shaders fijos.
 Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH1).
+
+## 03.89 (por probar) — SKY AFTER GROUND, SOLID BEFORE CUTOUTS, SKIP EMPTY SCENES
+
+- Punto 4 con GPU TIMING: todo ON, y las tres en OFF. `vita-draw-order`: `moved` = `passes`, `ahead`
+  (cuántos opacos van antes del cielo) y qué lo corta (`stop_alpha`, `stop_other`).
+- fps sin GPU TIMING en los puntos 2 y 4. Ojo: sin medir, `begin_frame` era 1-2 ms en el punto 4: el juego
+  (~49 ms) limita antes que la GPU, así que los fps pueden subir poco.
+- Imagen: cielo, nubes, sol, horizonte, hierba y calcomanías sobre paredes.
+- La copia 0x8920bfc0 (320x240) no se usa, pero cada 8 imágenes se rehace y parte la escena (~8 ms en esa
+  imagen): estudiar cómo evitarla.
+- Siguiente en GPU: vértices contra píxeles del follaje (GPU HW PROFILE). Siguiente en CPU: hilo del juego.

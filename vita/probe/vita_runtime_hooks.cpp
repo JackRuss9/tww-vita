@@ -315,6 +315,8 @@ extern "C" void aurora_vita_dirty_prof(unsigned long long* out2); // 03.72
 extern "C" int tww_vita_grass_palette, tww_vita_plant_batch; // 03.80
 extern "C" unsigned tww_vita_palette_stats[4];
 extern "C" unsigned tww_vita_palette_bad[4]; // 03.81
+extern "C" int aurora_vita_sky_late, aurora_vita_solid_first, aurora_vita_skip_empty_scenes;
+extern "C" unsigned aurora_vita_order_stats[11];
 extern "C" int tww_vita_static_plants;
 extern "C" unsigned tww_vita_static_plant_stats[2];
 extern "C" int tww_vita_gd_own_lock, aurora_vita_fast_list_tables;
@@ -578,6 +580,15 @@ void tww_vita_prof_report(int fd, unsigned int frames,
             log(fd, "vita-os-lock own_gd_lock=%d list_tables=%d game_waits_x10=%u game_us=%u others_waits_x10=%u others_us=%u pace_us=%u\n",
                 tww_vita_gd_own_lock, aurora_vita_fast_list_tables, w[0] * 10 / f, w[1] / f, w[2] * 10 / f, w[3] / f, unsigned(g_paceUs / f));
             g_paceUs = 0;
+        }
+        // 03.89: draw order of the main scene, and the scenes saved (totals of this window).
+        {
+            unsigned o[11];
+            for (int k = 0; k < 11; ++k)
+                o[k] = __atomic_exchange_n(&aurora_vita_order_stats[k], 0u, __ATOMIC_RELAXED);
+            log(fd, "vita-draw-order sky_late=%d passes=%u moved=%u sky_draws=%u ahead=%u kept=%u stop_alpha=%u stop_other=%u solid_first=%d runs=%u solids=%u empty_scenes=%d depth_clears=%u dropped=%u frames=%u\n",
+                aurora_vita_sky_late, o[0], o[1], o[2], o[3], o[4], o[5], o[6], aurora_vita_solid_first, o[7], o[8],
+                aurora_vita_skip_empty_scenes, o[9], o[10], unsigned(frames));
         }
         // 03.87: plant batches drawn from the GPU's own copy, per frame, and batches registered so far.
         log(fd, "vita-static-plants enabled=%d draws=%u registered=%u\n", tww_vita_static_plants,
