@@ -1252,3 +1252,13 @@ GPU: puntos 1-4 de la hoja de ruta hechos; sombras (5) a medias. El límite ahor
 - `vita-palette-batch not_understood=0`; si no, `last=`.
 - Siguiente: el worker. Etapas por dibujo (uniforms 7 ms, bind_groups 3,6, arrays 3,1) y repartir su
   trabajo con los núcleos 2-3 (~38 % libres): es lo único que puede acercarse a 30 fps.
+
+## 03.81 probada (22 dic) — ver README 03.82: el worker baja 11 ms, vuelve a limitar el juego
+
+## 03.82 (por probar) — FAST LIST CALLS y árboles
+
+- Puntos 2 y 4, CPU PROFILE OFF: FAST LIST CALLS ON/OFF. Mirar `game_run` y `worker_run`.
+- CPU PROFILE ON: `vita-fast-lists` (`no_room=0`, `full_resets=0`), `vita-cpu-j3d` (era
+  49/24/74/142), `vita-dirty xlu_bg draws` (era ~97) y `lists_per_frame` de las plantas (debe subir).
+- Cortar un árbol: tronco cortado y copa, y los árboles de al lado.
+- Siguiente: lo que quede de `J3DMatPacket::draw`; sombras simples; repartir el worker en 2-3.

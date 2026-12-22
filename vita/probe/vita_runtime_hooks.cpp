@@ -313,6 +313,8 @@ extern "C" void aurora_vita_dirty_prof(unsigned long long* out2); // 03.72
 extern "C" int tww_vita_grass_palette, tww_vita_plant_batch; // 03.80
 extern "C" unsigned tww_vita_palette_stats[4];
 extern "C" unsigned tww_vita_palette_bad[4]; // 03.81
+extern "C" int aurora_vita_fast_lists;
+extern "C" unsigned aurora_vita_fast_list_counts[5];
 extern "C" int aurora_vita_fast_pipeline;
 extern "C" void aurora_vita_fast_pipeline_stats(unsigned* out7);
 extern "C" unsigned long long tww_vita_grass_prof[4]; // 03.72 d_grass.cpp
@@ -528,6 +530,17 @@ void tww_vita_prof_report(int fd, unsigned int frames,
             static_cast<unsigned long>(tww_vita_palette_stats[1] / frames),
             static_cast<unsigned long>(tww_vita_palette_stats[2] / frames / 1024), tww_vita_palette_stats[3],
             tww_vita_palette_bad[0], tww_vita_palette_bad[1], tww_vita_palette_bad[2], tww_vita_palette_bad[3]);
+        // 03.82 FAST LIST CALLS: KB per frame searched for array pointers and KB spared, native lists
+        // answered from their decoded copy, lists that did not fit in the cache (all per frame) and
+        // resets of the full cache in this report.
+        {
+            unsigned* fl = aurora_vita_fast_list_counts;
+            log(fd, "vita-fast-lists enabled=%d searched_kb=%lu spared_kb=%lu reused=%lu no_room=%lu full_resets=%u\n",
+                aurora_vita_fast_lists, static_cast<unsigned long>(fl[0] / frames / 1024),
+                static_cast<unsigned long>(fl[1] / frames / 1024), static_cast<unsigned long>(fl[2] / frames),
+                static_cast<unsigned long>(fl[3] / frames), fl[4]);
+            for (int k = 0; k < 5; ++k) fl[k] = 0;
+        }
         // 03.81 FAST PIPELINE LOOKUP: resolves per frame that kept the pipeline, that were found and
         // that took the long path; answers checked and wrong since the start; us per resolve that
         // was not kept (with CPU PROFILE).
