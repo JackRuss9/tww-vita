@@ -1294,3 +1294,14 @@ GPU: puntos 1-4 de la hoja de ruta hechos; sombras (5) a medias. El límite ahor
 - `vita-model-recorder`: `wrong=0`; `appended` frente a `taken`; `left_by`; `wait_us` bajo.
 - CPU PROFILE ON: `vita-phase` menos `vita-phase-run` = sueño del hilo del juego (~3 ms por imagen).
 - Siguiente en el juego: actores (`execute` ~17 ms, `draw_pass` ~18 ms con perfil).
+
+## 03.85 probada (22 dic) — ver README 03.86: MODELS ON TWO CORES +1,2 / +0,8 fps, wrong=0
+
+## 03.86 (por probar) — FAST LIST TABLES y MODEL LISTS WITHOUT OS LOCK
+
+- Puntos 2 y 4, CPU PROFILE OFF: cada opción ON/OFF. `idle_pct c0` (era 5-7) y `game_run` (48 / 54 ms).
+- CPU PROFILE ON: `vita-model-recorder left` (era 26-29), `vita-prepared-cache game_misses` (era ~247),
+  `vita-os-lock`, `vita-phase` menos `vita-phase-run`.
+- Candidatos para el ayudante: hierba, árboles y flores (`d_grass_exec` + `d_grass_draw` + ... ~3 ms),
+  que necesitan su propio recorte y pila de matrices.
+- El worker (45 / 52 ms) queda a 2-3 ms del juego: el siguiente ahorro tiene que ser en los dos.

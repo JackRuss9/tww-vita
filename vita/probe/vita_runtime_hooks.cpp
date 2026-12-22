@@ -32,6 +32,7 @@ extern "C" u32 SIProbe(s32 channel)
     return channel == 0 ? SI_GC_CONTROLLER : SI_ERROR_NO_RESPONSE;
 }
 
+static unsigned long long g_paceUs; // 03.86: slept in the frame limiter
 extern "C" void pc_frame_pace(unsigned long long period_ns)
 {
     static uint64_t previous_us;
@@ -40,6 +41,7 @@ extern "C" void pc_frame_pace(unsigned long long period_ns)
     if (now_us < deadline_us)
         sceKernelDelayThread(static_cast<unsigned int>(deadline_us - now_us));
     previous_us = sceKernelGetProcessTimeWide();
+    g_paceUs += previous_us - now_us;
 }
 
 extern "C" void pc_heaps_created() { pc_milestone("vita-game-heaps-ready"); }
@@ -313,6 +315,8 @@ extern "C" void aurora_vita_dirty_prof(unsigned long long* out2); // 03.72
 extern "C" int tww_vita_grass_palette, tww_vita_plant_batch; // 03.80
 extern "C" unsigned tww_vita_palette_stats[4];
 extern "C" unsigned tww_vita_palette_bad[4]; // 03.81
+extern "C" int tww_vita_gd_own_lock, aurora_vita_fast_list_tables;
+extern "C" void tww_vita_os_lock_take(unsigned* out4);
 extern "C" int tww_vita_model_recorder;
 extern "C" unsigned tww_vita_model_recorder_stats[16], tww_vita_model_recorder_wrong[4];
 extern "C" unsigned tww_vita_model_helper_us();
@@ -562,6 +566,16 @@ void tww_vita_prof_report(int fd, unsigned int frames,
             for (int k = 0; k < 14; ++k)
                 if (k != 6 && k != 7)
                     m[k] = 0;
+        }
+        // 03.86: waits for the OS lock (interrupts disabled) held by another thread, per frame: how many
+        // (x10) and us, of the game thread and of the others; and the frame limiter's sleep.
+        {
+            unsigned w[4];
+            tww_vita_os_lock_take(w);
+            const unsigned f = unsigned(frames);
+            log(fd, "vita-os-lock own_gd_lock=%d list_tables=%d game_waits_x10=%u game_us=%u others_waits_x10=%u others_us=%u pace_us=%u\n",
+                tww_vita_gd_own_lock, aurora_vita_fast_list_tables, w[0] * 10 / f, w[1] / f, w[2] * 10 / f, w[3] / f, unsigned(g_paceUs / f));
+            g_paceUs = 0;
         }
         // 03.84: FAST REGISTERS, and the matrix arrays kept back and sent per frame.
         log(fd, "vita-fast-registers enabled=%d skip_matrix_arrays=%d kept_back=%u sent=%u\n", aurora_vita_fast_registers,

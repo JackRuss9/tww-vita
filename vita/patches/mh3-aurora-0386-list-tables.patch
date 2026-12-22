@@ -1,0 +1,140 @@
+diff --git a/lib/dolphin/gx/GXTexture.cpp b/lib/dolphin/gx/GXTexture.cpp
+--- a/lib/dolphin/gx/GXTexture.cpp
++++ b/lib/dolphin/gx/GXTexture.cpp
+@@ -169,16 +169,26 @@
+ }
+ 
+ void emit_loaded_texobj_metadata(const GXTexObj_& obj, GXTexMapID id) {
+-  GX_WRITE_AURORA(GX_LOAD_AURORA_TEXOBJ);
+-  GX_WRITE_U8(static_cast<u8>(id));
+-  GX_WRITE_U64(reinterpret_cast<u64>(obj.data));
+-  GX_WRITE_U32(obj.width());
+-  GX_WRITE_U32(obj.height());
+-  GX_WRITE_U32(obj.format());
+-  GX_WRITE_U32(static_cast<u32>(obj.tlut));
+-  GX_WRITE_U8(static_cast<u8>(obj.has_mips()));
+-  GX_WRITE_U32(obj.texObjId);
+-  GX_WRITE_U32(obj.texDataVersion);
++  // 03.86: ~770 a frame; one write of the same 37 bytes (it was eleven).
++  u8 packet[37];
++  u8* p = packet;
++  const auto put = [&p](auto value) {
++    value = bswap(value);
++    std::memcpy(p, &value, sizeof(value));
++    p += sizeof(value);
++  };
++  *p++ = GX_LOAD_AURORA;
++  put(static_cast<u16>(GX_LOAD_AURORA_TEXOBJ));
++  *p++ = static_cast<u8>(id);
++  put(static_cast<u64>(reinterpret_cast<uintptr_t>(obj.data)));
++  put(static_cast<u32>(obj.width()));
++  put(static_cast<u32>(obj.height()));
++  put(static_cast<u32>(obj.format()));
++  put(static_cast<u32>(obj.tlut));
++  *p++ = static_cast<u8>(obj.has_mips());
++  put(static_cast<u32>(obj.texObjId));
++  put(static_cast<u32>(obj.texDataVersion));
++  GX_WRITE_DATA(packet, sizeof packet);
+ }
+ 
+ void emit_loaded_tlut_metadata(const GXTlutObj_& obj, u32 idx) {
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -4436,7 +4436,30 @@
+   u32 contents;
+   u32 rejectedSize; // 03.20: a list that holds something else (vertices, array pointers)
+ };
+-static std::array<NativeMaterialSlot, 4096> s_nativeMaterialSlots{};
++// tww-vita 03.86 FAST LIST TABLES (vita_menu.cpp). ~650 lists a frame shared 4096 slots, one list
++// each: about 100 of them had to take turns with another one, so every frame they were looked up
++// the long way, and MODELS ON TWO CORES left ~28 models a frame to the game thread for that alone
++// (left_by, 03.85 log). Two lists per slot now. The same for the game thread's table of prepared
++// shapes: 247 of ~1030 lookups a frame missed and took a lock.
++extern "C" int aurora_vita_fast_list_tables;
++int aurora_vita_fast_list_tables = 1;
++static std::array<NativeMaterialSlot, 8192> s_nativeMaterialSlots{};
++static inline u32 list_table_set(uintptr_t key) { return u32(key >> 5) * 2654435761u >> 20; } // 4096 sets
++// The slot of a list: its own, or the one it should take.
++static NativeMaterialSlot& native_material_slot(const void* data) {
++  const auto key = reinterpret_cast<uintptr_t>(data);
++  if (!aurora_vita_fast_list_tables)
++    return s_nativeMaterialSlots[((key >> 5) ^ (key >> 14)) % 4096];
++  auto* set = &s_nativeMaterialSlots[list_table_set(key) * 2];
++  if (set[0].address == data)
++    return set[0];
++  if (set[1].address == data || !set[1].address)
++    return set[0].address ? set[1] : set[0];
++  static u8 turn[4096 / 8];
++  const u32 n = list_table_set(key);
++  turn[n >> 3] ^= 1u << (n & 7);
++  return set[turn[n >> 3] >> (n & 7) & 1];
++}
+ static u32 s_nativeMaterialLists = 0, s_nativeMaterialFallbacks = 0, s_nativeMaterialBlocked = 0,
+            s_nativeMaterialBp = 0;
+ constexpr u32 NativeMaterialMaxContents = 2; // 03.21: was 8 (the cache filled up in the sea)
+@@ -4528,7 +4551,7 @@
+     return false;
+   }
+   const auto key = reinterpret_cast<uintptr_t>(data);
+-  auto& slot = s_nativeMaterialSlots[((key >> 5) ^ (key >> 14)) % s_nativeMaterialSlots.size()];
++  auto& slot = native_material_slot(data);
+   const PreparedMaterial* known = nullptr; // 03.82: what the list held last time, and still does
+   if (slot.address != data) {
+     slot = {data, nullptr, 0, 0};
+@@ -4861,14 +4884,20 @@
+     return false;
+   // 03.73: the game thread's copy (present, original size, native mode) by list address.
+   struct GameEntry { const void* key; u32 gen; u32 bytes; u32 mode; bool present; };
+-  static GameEntry gameCache[1024];
++  static GameEntry gameCache[8192]; // 03.86: FAST LIST TABLES, two per slot (1024 single ones before)
+   bool found = false;
+   u32 bytes = 0, mode = 0;
+   const u32 gen = s_preparedGen.load(std::memory_order_acquire);
+   GameEntry* e = nullptr;
+   if (aurora_vita_prepared_cache) {
+     const auto k = reinterpret_cast<uintptr_t>(original);
+-    e = &gameCache[((k >> 5) ^ (k >> 15)) & 1023];
++    if (aurora_vita_fast_list_tables) {
++      e = &gameCache[list_table_set(k) * 2];
++      if (e->key != original && (e[1].key == original || (e->key && !e[1].key) || (e->key && e->gen == gen)))
++        ++e;
++    } else {
++      e = &gameCache[((k >> 5) ^ (k >> 15)) & 1023];
++    }
+     if (e->key == original && e->gen == gen) {
+       found = e->present;
+       bytes = e->bytes;
+@@ -4944,10 +4973,13 @@
+   if (!isMaterial) {
+     // As aurora_vita_queue_prepared_shape, with this thread's own copy of the table.
+     struct Entry { const void* key; u32 gen; u32 bytes; u32 mode; bool present; };
+-    static Entry cache[1024];
++    static Entry cache[8192];
+     const u32 gen = s_preparedGen.load(std::memory_order_acquire);
+     const auto k = reinterpret_cast<uintptr_t>(data);
+-    auto& e = cache[((k >> 5) ^ (k >> 15)) & 1023];
++    Entry* way = &cache[list_table_set(k) * 2];
++    if (way->key != data && (way[1].key == data || (way->key && way->gen == gen)))
++      ++way;
++    auto& e = *way;
+     if (e.key != data || e.gen != gen) {
+       std::lock_guard lock(s_preparedShapeMutex);
+       const auto it = s_preparedShapes.find(data);
+@@ -4987,10 +5019,13 @@
+   // is read once: whatever content it is, it is a complete record that lives until the frame ends,
+   // and its bytes are compared with the list here.
+   const auto key = reinterpret_cast<uintptr_t>(data);
+-  const auto& slot = s_nativeMaterialSlots[((key >> 5) ^ (key >> 14)) % s_nativeMaterialSlots.size()];
+-  if (__atomic_load_n(&slot.address, __ATOMIC_ACQUIRE) != data)
++  const NativeMaterialSlot* slot = aurora_vita_fast_list_tables ? &s_nativeMaterialSlots[list_table_set(key) * 2]
++                                                                : &s_nativeMaterialSlots[((key >> 5) ^ (key >> 14)) % 4096];
++  if (aurora_vita_fast_list_tables && __atomic_load_n(&slot->address, __ATOMIC_ACQUIRE) != data)
++    ++slot;
++  if (__atomic_load_n(&slot->address, __ATOMIC_ACQUIRE) != data)
+     return false;
+-  const PreparedMaterial* last = __atomic_load_n(&slot.last, __ATOMIC_ACQUIRE);
++  const PreparedMaterial* last = __atomic_load_n(&slot->last, __ATOMIC_ACQUIRE);
+   if (!last || last->source.size() != size)
+     return false;
+   if (vita_lists_equal(last->source.data(), bytes, size)) {

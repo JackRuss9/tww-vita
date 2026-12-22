@@ -172,3 +172,56 @@ extern "C" unsigned tww_vita_model_helper_us()
     g_modelUs = 0;
     return us;
 }
+
+// 03.86 MODEL LISTS WITHOUT OS LOCK. J3D writes a material's list with interrupts disabled, which in
+// this port is one lock for the whole console: the game thread and the audio threads waited for each
+// other at every animated material. What has to be exclusive is the GD library's current list, also
+// used by the code that loads models: it has its own lock now.
+extern "C" int tww_vita_gd_own_lock = 1; // vita_menu.cpp
+extern "C" int OSDisableInterrupts(void);
+extern "C" int OSRestoreInterrupts(int level);
+namespace {
+SceKernelLwMutexWork g_gdLock;
+const bool g_gdLockMade = sceKernelCreateLwMutex(&g_gdLock, "tww_gd", SCE_KERNEL_MUTEX_ATTR_RECURSIVE, 0, nullptr) >= 0;
+int g_gdDepth, g_gdLevel; // under the lock
+bool g_gdOsLock;
+SceUID g_gameThread;
+unsigned g_osWaits[2], g_osWaitUs[2]; // the game thread's, the others'
+} // namespace
+
+extern "C" void tww_vita_gd_begin()
+{
+    if (g_gdLockMade)
+        sceKernelLockLwMutex(&g_gdLock, 1, nullptr);
+    if (g_gdDepth++ == 0) {
+        g_gdOsLock = !tww_vita_gd_own_lock || !g_gdLockMade;
+        if (g_gdOsLock)
+            g_gdLevel = OSDisableInterrupts();
+    }
+}
+
+extern "C" void tww_vita_gd_end()
+{
+    if (--g_gdDepth == 0 && g_gdOsLock)
+        OSRestoreInterrupts(g_gdLevel);
+    if (g_gdLockMade)
+        sceKernelUnlockLwMutex(&g_gdLock, 1);
+}
+
+// Called with the lock taken.
+extern "C" void tww_vita_os_lock_waited(unsigned us)
+{
+    const int k = sceKernelGetThreadId() == g_gameThread ? 0 : 1;
+    ++g_osWaits[k];
+    g_osWaitUs[k] += us;
+}
+
+extern "C" void tww_vita_os_lock_take(unsigned* out4)
+{
+    g_gameThread = sceKernelGetThreadId(); // the report runs on the game thread
+    for (int k = 0; k < 2; ++k) {
+        out4[k * 2] = g_osWaits[k];
+        out4[k * 2 + 1] = g_osWaitUs[k];
+        g_osWaits[k] = g_osWaitUs[k] = 0;
+    }
+}

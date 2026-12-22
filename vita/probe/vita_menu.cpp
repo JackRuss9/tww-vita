@@ -45,6 +45,8 @@ void aurora_vita_set_auto_mips(int enabled);      // mh3-aurora-vita-auto-mips.p
 void aurora_vita_set_fog(int mode);
 int aurora_vita_shaders_compiling();
 extern int tww_vita_fast_grass_enabled;
+extern "C" int aurora_vita_fast_list_tables; // 03.86 command_processor.cpp FAST LIST TABLES
+extern "C" int tww_vita_gd_own_lock; // 03.86 vita_cores.cpp MODEL LISTS WITHOUT OS LOCK
 extern "C" int tww_vita_model_recorder; // 03.85 vita_model_recorder.cpp MODELS ON TWO CORES
 extern "C" int aurora_vita_fast_registers; // 03.84 command_processor.cpp FAST REGISTERS
 extern "C" int aurora_vita_skip_matrix_arrays; // 03.84 GXGeometry.cpp SKIP MATRIX ARRAYS
@@ -323,6 +325,7 @@ const Item kItems[] = {
     {"float_tev", "FAST COLOUR MIXING (NEXT START)", &g_floatTev, kOnOff, 2, ON_OFF, 1, -1, -1, 0},
     {"fast_grass", "FAST GRASS", &tww_vita_fast_grass_enabled, kOnOff, 2, ON_OFF, 1},
     {"fast_lists", "FAST LIST CALLS", &aurora_vita_fast_lists, kOnOff, 2, ON_OFF, 1},
+    {"fast_list_tables", "FAST LIST TABLES", &aurora_vita_fast_list_tables, kOnOff, 2, ON_OFF, 1},
     {"fast_pipeline", "FAST PIPELINE LOOKUP", &aurora_vita_fast_pipeline, kOnOff, 2, ON_OFF, 1},
     {"fast_registers", "FAST REGISTERS", &aurora_vita_fast_registers, kOnOff, 2, ON_OFF, 1},
     {"merge_runs", "FAST STRIPS", &g_mergeRuns, kOnOff, 2, ON_OFF, 1},
@@ -359,6 +362,7 @@ const Item kItems[] = {
     {"colour_merge", "MERGE COLOUR-ONLY DRAWS", &g_colourMerge, kOnOff, 2, ON_OFF, 1},
     {"tex_swap_join", "MERGE PARTICLE TEXTURES", &g_texSwapJoin, kOnOff, 2, ON_OFF, 1},
     {"tex_id_merge", "MERGE SAME-TEXTURE DRAWS", &g_texIdMerge, kOnOff, 2, ON_OFF, 1},
+    {"gd_own_lock", "MODEL LISTS WITHOUT OS LOCK", &tww_vita_gd_own_lock, kOnOff, 2, ON_OFF, 1},
     {"model_recorder", "MODELS ON TWO CORES", &tww_vita_model_recorder, kOnOff, 2, ON_OFF, 1},
     {"native_patches", "NATIVE ANIMATED PATCHES", &aurora_vita_native_patches, kOnOff, 2, ON_OFF, 1},
     {"native_arrays", "NATIVE ARRAY LISTS", &aurora_vita_native_arrays, kOnOff, 2, ON_OFF, 1},
