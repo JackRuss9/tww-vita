@@ -1,0 +1,11 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -4322,6 +4322,7 @@
+   u32 unchanged = 0;
+ #endif
+   for (const auto& op : material.operations) {
++    __builtin_prefetch(reinterpret_cast<const u8*>(&op) + 96); // 03.87: a list is read once a frame, always cold
+     switch (op.kind) {
+     case MaterialRegister::BP: {
+       const u32 value = patched ? read_u32(src + op.offset, true) : op.value;

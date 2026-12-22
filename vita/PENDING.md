@@ -1305,3 +1305,12 @@ GPU: puntos 1-4 de la hoja de ruta hechos; sombras (5) a medias. El límite ahor
 - Candidatos para el ayudante: hierba, árboles y flores (`d_grass_exec` + `d_grass_draw` + ... ~3 ms),
   que necesitan su propio recorte y pila de matrices.
 - El worker (45 / 52 ms) queda a 2-3 ms del juego: el siguiente ahorro tiene que ser en los dos.
+
+## 03.86 probada (22 dic) — ver README 03.87: candado +1,3-1,8 fps, tablas +1 / +0,2 fps
+
+## 03.87 (por probar) — STATIC PLANT BATCHES, y saber si la GPU limita
+
+- Puntos 2 y 4, CPU PROFILE OFF: ON/OFF. `vita-static-plants draws` cerca de `draws_per_frame`.
+- Punto 4: RESOLUTION 100 % frente a 50-75 %. Si suben los fps o baja `begin_frame`, limita la GPU.
+- Punto 4: un tramo con GPU TIMING.
+- CPU PROFILE ON: `vita-worker-0.1ms merged` (era 74), `searched_kb` (era 162), `aurora rest` (139).

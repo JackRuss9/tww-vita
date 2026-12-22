@@ -315,6 +315,8 @@ extern "C" void aurora_vita_dirty_prof(unsigned long long* out2); // 03.72
 extern "C" int tww_vita_grass_palette, tww_vita_plant_batch; // 03.80
 extern "C" unsigned tww_vita_palette_stats[4];
 extern "C" unsigned tww_vita_palette_bad[4]; // 03.81
+extern "C" int tww_vita_static_plants;
+extern "C" unsigned tww_vita_static_plant_stats[2];
 extern "C" int tww_vita_gd_own_lock, aurora_vita_fast_list_tables;
 extern "C" void tww_vita_os_lock_take(unsigned* out4);
 extern "C" int tww_vita_model_recorder;
@@ -577,6 +579,10 @@ void tww_vita_prof_report(int fd, unsigned int frames,
                 tww_vita_gd_own_lock, aurora_vita_fast_list_tables, w[0] * 10 / f, w[1] / f, w[2] * 10 / f, w[3] / f, unsigned(g_paceUs / f));
             g_paceUs = 0;
         }
+        // 03.87: plant batches drawn from the GPU's own copy, per frame, and batches registered so far.
+        log(fd, "vita-static-plants enabled=%d draws=%u registered=%u\n", tww_vita_static_plants,
+            tww_vita_static_plant_stats[0] / unsigned(frames), tww_vita_static_plant_stats[1]);
+        tww_vita_static_plant_stats[0] = 0;
         // 03.84: FAST REGISTERS, and the matrix arrays kept back and sent per frame.
         log(fd, "vita-fast-registers enabled=%d skip_matrix_arrays=%d kept_back=%u sent=%u\n", aurora_vita_fast_registers,
             aurora_vita_skip_matrix_arrays, aurora_vita_matrix_array_counts[0] / unsigned(frames),

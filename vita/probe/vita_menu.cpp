@@ -45,6 +45,7 @@ void aurora_vita_set_auto_mips(int enabled);      // mh3-aurora-vita-auto-mips.p
 void aurora_vita_set_fog(int mode);
 int aurora_vita_shaders_compiling();
 extern int tww_vita_fast_grass_enabled;
+extern "C" int tww_vita_static_plants; // 03.87 d_grass.cpp STATIC PLANT BATCHES
 extern "C" int aurora_vita_fast_list_tables; // 03.86 command_processor.cpp FAST LIST TABLES
 extern "C" int tww_vita_gd_own_lock; // 03.86 vita_cores.cpp MODEL LISTS WITHOUT OS LOCK
 extern "C" int tww_vita_model_recorder; // 03.85 vita_model_recorder.cpp MODELS ON TWO CORES
@@ -412,6 +413,7 @@ const Item kItems[] = {
     {"sleeping_threads", "SLEEPING THREADS", &tww_vita_sleeping_threads, kOnOff, 2, ON_OFF, 1},
     {"sparse_depth_peek", "SPARSE DEPTH PEEK", &aurora_vita_sparse_depth_peek, kOnOff, 2, ON_OFF, 1},
     {"star_batch", "STARS IN ONE DRAW", &tww_vita_star_batch, kOnOff, 2, ON_OFF, 1},
+    {"static_plants", "STATIC PLANT BATCHES", &tww_vita_static_plants, kOnOff, 2, ON_OFF, 1},
     {"static_texture_reuse2", "STATIC TEXTURE REUSE", &g_staticTextureReuse, kOnOff, 2, ON_OFF, 1},
     {"study_tour", "STUDY TOUR (AUTO, ~20 MIN)", &g_studyTour, kOnOff, 2, ON_OFF, 0},
     {"title_sparkle", "TITLE SPARKLE", &g_titleSparkle, kOnOff, 2, ON_OFF, 1},
