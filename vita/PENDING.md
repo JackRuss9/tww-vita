@@ -1321,3 +1321,26 @@ GPU: puntos 1-4 de la hoja de ruta hechos; sombras (5) a medias. El límite ahor
 - Punto 4 con GPU TIMING a 100 %: qué escena y qué fase cuestan los ~55 ms. Es lo que falta para
   elegir el recorte.
 - CPU PROFILE ON: `merged`, `searched_kb`, `aurora rest` con STATIC PLANT BATCHES.
+
+## 03.88 probada (22 dic) — sin cierre al cambiar RESOLUTION; GPU medida en el punto 4
+
+- GPU TIMING a 100 % (cada escena por separado): ~69 ms por imagen, de ellos ~56,5 en la escena
+  principal (960x594, ~590 dibujos) y ~1,7 + 3,0 + 0,9 + 1,7 + 1,2 en cinco escenas sin dibujos propios
+  (guardar profundidad y copias). Sin medir, ~55 ms por imagen.
+- CPU con perfil: juego `execute` 17,8, `draw_pass` 14,1, `painter` 28,2 ms; worker: formas preparadas
+  ~18, repetir listas ~14, dibujos GX 5, cuadros ~6. STATIC PLANT BATCHES: `merged` 7,4 → 0,9 ms, 87 de
+  87 tandas, 16 registradas.
+- Descartar primero una regresión: la tabla de la 03.72 daba 16-25 ms de GPU, pero era una estimación,
+  y la 03.80 cambió ~5.650 vértices de hierba ya transformados por ~39.000 con índice de matriz.
+  Prueba: GPU TIMING con GRASS PALETTE y PLANT BATCH en OFF.
+
+## Lo que falta frente a MH3 y otros ports (revisado el 22 dic)
+
+Juego: 1) dibujar la imagen N en otro núcleo mientras se calcula la N+1 (MH3 pipelined draw);
+2) partículas, hierba y plantas en el ayudante; 3) paso variable; 4) ThinLTO y PGO nueva (la actual es
+del 5 dic); 5) búsquedas TLS cortas (fast_tls.c de MH3; quedan ~247 llamadas a emutls en el ELF).
+Worker: 1) materiales compilados (no repetir ~62 registros por lista); 2) bloque de vista compartido y
+uniforms solo si cambian; 3) no enviar formas fuera de pantalla (culling por forma); 4) partirlo en dos.
+GPU: 1) desglose por grupos (GPU PROFILE AUTO); 2) follaje con recorte alfa, sin bajar densidad ni
+resolución; 3) escenas vacías y copias; 4) vértices en CDRAM (`cdram_draws=0`); 5) shaders fijos.
+Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH1).
