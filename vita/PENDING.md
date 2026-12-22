@@ -1366,3 +1366,11 @@ Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH
 - `vita-scenes-saved`: `spared` = `frames`, `made` = 0, `unstored` > 0. `vita-draw-order`: `moved` = `passes`.
 - Imagen: cielo, sol y destello (lee la profundidad), pantallas de carga, fundidos, menús, fotos.
 - El punto 2 lo limita el hilo del juego (45,8 ms de CPU).
+
+## 03.90 probada (22 dic) — punto 4 de 17,9 a 19,0 fps; GPU ~6,5 ms menos
+
+## 03.91 (por probar) — SKY AFTER GROUND actúa por primera vez
+
+- `vita-draw-order`: `moved` = `passes`, `no_clear` = 0, `ahead` alto. GPU TIMING ON/OFF en el punto 4.
+- Es la primera vez que se ejecuta en consola: mirar cielo, nubes, sol, horizonte, mar.
+- Ahora los puntos 2 y 4 los limita el hilo del juego (45 y 48 ms de CPU): pedir CPU PROFILE en los dos.

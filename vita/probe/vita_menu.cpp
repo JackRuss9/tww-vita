@@ -416,7 +416,7 @@ const Item kItems[] = {
     {"sky_late", "SKY AFTER GROUND", &aurora_vita_sky_late, kOnOff, 2, ON_OFF, 1},
     {"sky_alpha_skip", "SKY CLOUDS ALPHA SKIP", &tww_vita_sky_alpha_skip, kOnOff, 2, ON_OFF, 1},
     {"sleeping_threads", "SLEEPING THREADS", &tww_vita_sleeping_threads, kOnOff, 2, ON_OFF, 1},
-    {"solid_first", "SOLID BEFORE CUTOUTS", &aurora_vita_solid_first, kOnOff, 2, ON_OFF, 1},
+    {"solid_first2", "SOLID BEFORE CUTOUTS", &aurora_vita_solid_first, kOnOff, 2, ON_OFF, 0},
     {"sparse_depth_peek", "SPARSE DEPTH PEEK", &aurora_vita_sparse_depth_peek, kOnOff, 2, ON_OFF, 1},
     {"star_batch", "STARS IN ONE DRAW", &tww_vita_star_batch, kOnOff, 2, ON_OFF, 1},
     {"static_plants", "STATIC PLANT BATCHES", &tww_vita_static_plants, kOnOff, 2, ON_OFF, 1},
