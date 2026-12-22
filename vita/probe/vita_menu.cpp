@@ -45,6 +45,8 @@ void aurora_vita_set_auto_mips(int enabled);      // mh3-aurora-vita-auto-mips.p
 void aurora_vita_set_fog(int mode);
 int aurora_vita_shaders_compiling();
 extern int tww_vita_fast_grass_enabled;
+extern "C" int aurora_vita_fast_registers; // 03.84 command_processor.cpp FAST REGISTERS
+extern "C" int aurora_vita_skip_matrix_arrays; // 03.84 GXGeometry.cpp SKIP MATRIX ARRAYS
 extern "C" int aurora_vita_worker_helper; // 03.83 vita_fill.cpp WORKER HELPER
 extern "C" int tww_vita_sleeping_threads; // 03.83 vita_cores.cpp SLEEPING THREADS
 extern "C" int aurora_vita_fast_lists; // 03.82 command_processor.cpp FAST LIST CALLS
@@ -321,6 +323,7 @@ const Item kItems[] = {
     {"fast_grass", "FAST GRASS", &tww_vita_fast_grass_enabled, kOnOff, 2, ON_OFF, 1},
     {"fast_lists", "FAST LIST CALLS", &aurora_vita_fast_lists, kOnOff, 2, ON_OFF, 1},
     {"fast_pipeline", "FAST PIPELINE LOOKUP", &aurora_vita_fast_pipeline, kOnOff, 2, ON_OFF, 1},
+    {"fast_registers", "FAST REGISTERS", &aurora_vita_fast_registers, kOnOff, 2, ON_OFF, 1},
     {"merge_runs", "FAST STRIPS", &g_mergeRuns, kOnOff, 2, ON_OFF, 1},
     {"fast_tex", "FAST TEXCOORDS (NEXT START)", &g_fastTex, kGxThread, 3, FAST_TEX, 1, -1, -1, 0},
     {"fast_vertices", "FAST VERTICES", &aurora_vita_fast_vertices, kOnOff, 2, ON_OFF, 1},
@@ -395,6 +398,7 @@ const Item kItems[] = {
     {"shadow_offscreen", "SHADOWS IN OWN TARGET", &tww_vita_shadow_offscreen, kOnOff, 2, ON_OFF, 1},
     {"tex_alias", "SHARE TEXTURE READS", &g_texAlias, kOnOff, 2, ON_OFF, 1},
     {"skip_intro", "SKIP INTRO (NEXT START)", &g_skipIntro, kOnOff, 2, ON_OFF, 0},
+    {"skip_matrix_arrays", "SKIP MATRIX ARRAYS", &aurora_vita_skip_matrix_arrays, kOnOff, 2, ON_OFF, 1},
     {"noop_alpha_test", "SKIP NO-OP ALPHA TEST", &aurora_vita_noop_alpha_test, kOnOff, 2, ON_OFF, 1},
     {"bp_filter", "SKIP REPEATED GX STATE", &g_bpFilter, kOnOff, 2, ON_OFF, 1},
     {"skip_unused_copies", "SKIP UNUSED COPIES", &g_skipUnusedCopies, kOnOff, 2, ON_OFF, 1},
@@ -407,7 +411,7 @@ const Item kItems[] = {
     {"title_sparkle", "TITLE SPARKLE", &g_titleSparkle, kOnOff, 2, ON_OFF, 1},
     {"guest_writes", "TRACK TEXTURE WRITES", &g_guestWrites, kOnOff, 2, ON_OFF, 1},
     {"weather_batch", "WEATHER BATCH", &tww_vita_weather_batch, kOnOff, 2, ON_OFF, 1},
-    {"worker_helper", "WORKER HELPER", &aurora_vita_worker_helper, kOnOff, 2, ON_OFF, 1},
+    {"worker_helper2", "WORKER HELPER", &aurora_vita_worker_helper, kOnOff, 2, ON_OFF, 0}, // 03.84: OFF, no gain (03.83 log)
 };
 constexpr int kCount = int(sizeof kItems / sizeof kItems[0]);
 

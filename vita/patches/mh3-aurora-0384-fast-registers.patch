@@ -1,0 +1,255 @@
+diff --git a/lib/dolphin/gx/GXDispList.cpp b/lib/dolphin/gx/GXDispList.cpp
+--- a/lib/dolphin/gx/GXDispList.cpp
++++ b/lib/dolphin/gx/GXDispList.cpp
+@@ -362,6 +362,7 @@
+ static inline u32 dl_be32(const u8* p) { return (u32(p[0]) << 24) | (u32(p[1]) << 16) | (u32(p[2]) << 8) | u32(p[3]); }
+ static inline u16 dl_be16(const u8* p) { return u16((u32(p[0]) << 8) | u32(p[1])); }
+ 
++extern "C" void GXVitaFlushMatrixArrays(); // 03.84 GXGeometry.cpp
+ static void write_material_filtered(const u8* data, u32 size) {
+   namespace fifo = aurora::gx::fifo;
+   ++s_matFilterLists;
+@@ -385,6 +386,7 @@
+     } else if (cmd == 0x10 && size - pos >= 5) {
+       len = 5 + (u32(dl_be16(data + pos + 1)) + 1) * 4;
+     } else if (cmd == 0x20 || cmd == 0x28 || cmd == 0x30 || cmd == 0x38) {
++      GXVitaFlushMatrixArrays();
+       len = 5;
+     } else if (cmd == GX_LOAD_AURORA && size - pos >= 3) {
+       const u16 sub = dl_be16(data + pos + 1);
+@@ -395,6 +397,9 @@
+     }
+     if (len == 0 || len > size - pos) {
+       ++s_matFilterFallbacks;
++      // (cmd 0x80 and above: vertices up to the end, nothing can load a matrix by index)
++      if (cmd < 0x80)
++        GXVitaFlushMatrixArrays();
+       fifo::write_data(data + pos, size - pos);
+       // A rest without any 0x61 byte cannot hold a BP write (vertex data usually has some).
+       if (std::memchr(data + pos, 0x61, size - pos) != nullptr)
+@@ -555,6 +560,7 @@
+       step(3);
+       return;
+     }
++    GXVitaFlushMatrixArrays();
+ #endif
+     aurora::gx::fifo::write_data(data, nbytes);
+     aurora::gx::fifo::publish_batched();
+diff --git a/lib/dolphin/gx/GXGeometry.cpp b/lib/dolphin/gx/GXGeometry.cpp
+--- a/lib/dolphin/gx/GXGeometry.cpp
++++ b/lib/dolphin/gx/GXGeometry.cpp
+@@ -294,6 +294,39 @@
+ u8 g_vitaArrayLe[16];
+ u8 g_vitaArrayValid[16];
+ }
++// The array's base (GX_LOAD_AURORA_ARRAYBASE) and stride (CP), in one write (03.84; it was eight).
++static void write_array(u32 cpIdx, const void* data, u32 size, u8 stride, bool le) {
++  const u16 sub = static_cast<u16>(GX_LOAD_AURORA_ARRAYBASE | cpIdx);
++  const u32 address = static_cast<u32>(reinterpret_cast<uintptr_t>(data));
++  static_assert(sizeof(void*) == 4);
++  const u8 packet[22] = {GX_LOAD_AURORA, u8(sub >> 8), u8(sub),
++                         0, 0, 0, 0, u8(address >> 24), u8(address >> 16), u8(address >> 8), u8(address),
++                         u8(size >> 24), u8(size >> 16), u8(size >> 8), u8(size), u8(le ? 1 : 0),
++                         0x08, u8(CP_REG_ARRAYSTRIDE_ID | cpIdx), 0, 0, 0, stride};
++  GX_WRITE_DATA(packet, sizeof packet);
++}
++
++// tww-vita 03.84 SKIP MATRIX ARRAYS (vita_menu.cpp). J3D points GX at its matrix arrays before
++// every shape, and again for each matrix of the usual kind of model; only GX_LOAD_INDX_A..D read
++// them, and the models of this game load their matrices directly (vita-worker-0.1ms xf_indexed=0
++// in every log). They wait here and are only sent if an indexed load comes
++// (GXVitaFlushMatrixArrays, called before those are written).
++extern "C" int aurora_vita_skip_matrix_arrays;
++int aurora_vita_skip_matrix_arrays = 1;
++extern "C" u32 aurora_vita_matrix_array_counts[2]; // kept back, sent
++u32 aurora_vita_matrix_array_counts[2];
++static struct { const void* data; u32 size; u8 stride; bool le; bool waiting; } s_matrixArrays[4];
++extern "C" void GXVitaFlushMatrixArrays() {
++  for (u32 i = 0; i < 4; ++i) {
++    auto& a = s_matrixArrays[i];
++    if (!a.waiting)
++      continue;
++    a.waiting = false;
++    write_array(12 + i, a.data, a.size, a.stride, a.le);
++    ++aurora_vita_matrix_array_counts[1];
++  }
++}
++
+ void GXSetArray(GXAttr attr, const void* data, u32 size, u8 stride, bool le) {
+   GXAttr cpAttr = static_cast<GXAttr>(attr);
+   if (attr == GX_VA_NBT) {
+@@ -303,14 +336,16 @@
+ 
+   assert((cpIdx & ~0xF) == 0);
+ 
+-  // Write array base
+-  GX_WRITE_AURORA(GX_LOAD_AURORA_ARRAYBASE | cpIdx);
+-  GX_WRITE_U64(reinterpret_cast<u64>(data));
+-  GX_WRITE_U32(size);
+-  GX_WRITE_U8(le ? 1 : 0);
+-
+-  // Write array stride
+-  GX_WRITE_CP_REG(CP_REG_ARRAYSTRIDE_ID | cpIdx, stride);
++#ifdef __vita__
++  if (cpIdx > GX_VA_TEX7 - GX_VA_POS && aurora_vita_skip_matrix_arrays && !aurora::gx::fifo::in_display_list()) {
++    s_matrixArrays[cpIdx & 3] = {data, size, stride, le, true};
++    ++aurora_vita_matrix_array_counts[0];
++    return;
++  }
++  if (cpIdx > GX_VA_TEX7 - GX_VA_POS)
++    s_matrixArrays[cpIdx & 3].waiting = false;
++#endif
++  write_array(cpIdx, data, size, stride, le);
+   if (!aurora::gx::fifo::in_display_list()) {
+     g_vitaArrayBase[cpIdx] = data;
+     g_vitaArraySize[cpIdx] = size;
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -122,6 +122,8 @@
+ int g_vitaTexIdMerge = 1;   // 02.72: same image under a new texture object id keeps merging
+ static u32 s_texIdOnlyLoads = 0;
+ } // namespace aurora::gx::fifo
++extern "C" int aurora_vita_fast_registers;
++int aurora_vita_fast_registers = 1; // 03.84, below
+ extern "C" void aurora_vita_set_tex_id_merge(int enabled) { aurora::gx::fifo::g_vitaTexIdMerge = enabled; }
+ // 02.91: a static texture on map 0 replaced by another of the same size and format marks only
+ // the colours dirty; the colour table then gives the segment its own texture slot.
+@@ -141,7 +143,14 @@
+ static unsigned long long s_dirtyPending = 0;
+ static unsigned s_dirtyDraws[24], s_dirtyCleanDraws[24];
+ static unsigned s_dirtySite[24][64], s_dirtyAlone[24][64];
+-static inline void vita_dirty_site(unsigned line) noexcept {
++// tww-vita 03.84 FAST REGISTERS (vita_menu.cpp). The census below (which code line dirtied each
++// draw, for the vita-dirty log lines) ran on every register that changed, always: a search in up
++// to 64 lines, expanded at ~60 places (handle_bp alone was 25 KB of code, most of the instruction
++// cache). The 03.83 log put a register at ~0.65 us and the replayed lists at ~19 ms per frame.
++// ON: no census, a table for the texture registers, and a new array address no longer makes the
++// next draw look its pipeline up again (the pipeline only reads an array's stride and byte order).
++extern "C" int aurora_vita_fast_registers;
++__attribute__((noinline, cold)) static void vita_dirty_site(unsigned line) noexcept {
+   for (unsigned i = 0; i < s_dirtyLineCount; ++i)
+     if (s_dirtyLines[i] == line) {
+       s_dirtyPending |= 1ull << i;
+@@ -154,6 +163,10 @@
+ }
+ static inline void vita_dirty_draw(bool dirty) noexcept {
+   const unsigned p = g_vitaDirtyPhase < 24 ? g_vitaDirtyPhase : 23;
++  if (aurora_vita_fast_registers) {
++    ++(dirty ? s_dirtyDraws : s_dirtyCleanDraws)[p];
++    return;
++  }
+   if (!dirty) {
+     ++s_dirtyCleanDraws[p];
+   } else {
+@@ -167,9 +180,9 @@
+   }
+   s_dirtyPending = 0;
+ }
+-#define VITA_STATE_DIRTY() do { g_gxState.stateDirty = true; g_vitaNonColorDirty = true; vita_dirty_site(__LINE__); } while (0)
++#define VITA_STATE_DIRTY() do { g_gxState.stateDirty = true; g_vitaNonColorDirty = true; if (!aurora_vita_fast_registers) [[unlikely]] vita_dirty_site(__LINE__); } while (0)
+ // 02.63: TEV colour / konst colour writes; a draw that only these dirtied can join the colour table.
+-#define VITA_COLOR_DIRTY() do { g_gxState.stateDirty = true; vita_dirty_site(__LINE__); } while (0)
++#define VITA_COLOR_DIRTY() do { g_gxState.stateDirty = true; if (!aurora_vita_fast_registers) [[unlikely]] vita_dirty_site(__LINE__); } while (0)
+ #else
+ #define VITA_STATE_DIRTY() (g_gxState.stateDirty = true, g_vitaNonColorDirty = true)
+ #define VITA_COLOR_DIRTY() (g_gxState.stateDirty = true)
+@@ -407,7 +420,7 @@
+   enum class Kind : uint8_t { Mode0, Mode1, Image0, Image1, Image2, Image3, Tlut } kind;
+ };
+ 
+-static std::optional<TexBpRegMapping> decode_tex_bp_reg(u32 regId) {
++static constexpr std::optional<TexBpRegMapping> search_tex_bp_reg(u32 regId) {
+   constexpr std::array mode0Ids{0x80u, 0x81u, 0x82u, 0x83u, 0xA0u, 0xA1u, 0xA2u, 0xA3u};
+   constexpr std::array mode1Ids{0x84u, 0x85u, 0x86u, 0x87u, 0xA4u, 0xA5u, 0xA6u, 0xA7u};
+   constexpr std::array image0Ids{0x88u, 0x89u, 0x8Au, 0x8Bu, 0xA8u, 0xA9u, 0xAAu, 0xABu};
+@@ -416,7 +429,7 @@
+   constexpr std::array image3Ids{0x94u, 0x95u, 0x96u, 0x97u, 0xB4u, 0xB5u, 0xB6u, 0xB7u};
+   constexpr std::array tlutIds{0x98u, 0x99u, 0x9Au, 0x9Bu, 0xB8u, 0xB9u, 0xBAu, 0xBBu};
+ 
+-  for (u8 i = 0; i < MaxTextures; ++i) {
++  for (u8 i = 0; i < 8; ++i) {
+     if (regId == mode0Ids[i]) {
+       return TexBpRegMapping{.texMapId = i, .kind = TexBpRegMapping::Kind::Mode0};
+     }
+@@ -449,6 +462,17 @@
+   return std::nullopt;
+ }
+ 
++// 03.84: the search above, done once per register at compile time (it was up to 56 comparisons
++// per changed register).
++static_assert(MaxTextures == 8);
++static constexpr auto kTexBpRegs = [] {
++  std::array<std::optional<TexBpRegMapping>, 256> table{};
++  for (u32 reg = 0; reg < 256; ++reg)
++    table[reg] = search_tex_bp_reg(reg);
++  return table;
++}();
++static inline const std::optional<TexBpRegMapping>& decode_tex_bp_reg(u32 regId) { return kTexBpRegs[regId & 0xFF]; }
++
+ // Helper to convert packed RGBA8 to Vec4<float>
+ static Vec4<float> unpack_color(u32 packed) {
+   return {
+@@ -4294,14 +4318,16 @@
+   // 03.82: a value the register already holds changes nothing (handle_bp's own test), unless a
+   // mask write is pending.
+   const bool direct = aurora_vita_fast_lists && material.plainBp;
++#ifdef __vita__
++  u32 unchanged = 0;
++#endif
+   for (const auto& op : material.operations) {
+     switch (op.kind) {
+     case MaterialRegister::BP: {
+       const u32 value = patched ? read_u32(src + op.offset, true) : op.value;
+       if (direct && g_gxState.bpRegCache[value >> 24] == value && g_gxState.bpRegCache[0xFE] == 0x00FFFFFF) {
+ #ifdef __vita__
+-        ++g_vitaCensusCmd[0];
+-        ++g_vitaCensusCmd[1];
++        ++unchanged;
+ #endif
+         break;
+       }
+@@ -4323,6 +4349,10 @@
+     }
+     }
+   }
++#ifdef __vita__
++  g_vitaCensusCmd[0] += unchanged;
++  g_vitaCensusCmd[1] += unchanged;
++#endif
+   s_materialRegisters.fetch_add(material.operations.size(), std::memory_order_relaxed);
+ }
+ 
+@@ -7079,6 +7109,20 @@
+     auto& array = g_gxState.arrays[attrIdx];
+     const auto newData = reinterpret_cast<void*>(arrayAddr);
+ 
++#ifdef __vita__
++    if (aurora_vita_fast_registers && array.le == le) {
++      if (array.data != newData || array.size != arraySize) {
++        array.data = newData;
++        array.size = arraySize;
++        // Matrix arrays (above TEX7) are only read by indexed loads: no draw depends on them.
++        if (attrIdx <= GX_VA_TEX7) {
++          array.cachedRange = {};
++          VITA_STATE_DIRTY();
++        }
++      }
++      return true;
++    }
++#endif
+     if (array.data != newData || array.size != arraySize || array.le != le) {
+       array.data = newData;
+       array.size = arraySize;
+diff --git a/lib/gx/vita_fill.cpp b/lib/gx/vita_fill.cpp
+--- a/lib/gx/vita_fill.cpp
++++ b/lib/gx/vita_fill.cpp
+@@ -15,7 +15,7 @@
+ #include <thread>
+ #endif
+ 
+-int aurora_vita_worker_helper = 1;
++int aurora_vita_worker_helper = 0; // 03.84: ~1.5 ms off the worker, no fps, ~5.6 ms on the helper cores
+ 
+ namespace aurora::gx {
+ namespace {

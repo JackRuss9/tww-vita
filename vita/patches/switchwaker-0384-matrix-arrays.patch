@@ -1,0 +1,51 @@
+diff --git a/game/src/JSystem/J3DGraphBase/J3DShapeMtx.cpp b/game/src/JSystem/J3DGraphBase/J3DShapeMtx.cpp
+--- a/game/src/JSystem/J3DGraphBase/J3DShapeMtx.cpp
++++ b/game/src/JSystem/J3DGraphBase/J3DShapeMtx.cpp
+@@ -14,6 +14,13 @@
+ #include "JSystem/J3DGraphAnimator/J3DModel.h"
+ #include "JSystem/J3DGraphAnimator/J3DModelData.h"
+ 
++#if defined(__vita__)
++extern "C" void GXVitaFlushMatrixArrays(); // 03.84 SKIP MATRIX ARRAYS (Aurora GXGeometry.cpp)
++#define VITA_FLUSH_MATRIX_ARRAYS() GXVitaFlushMatrixArrays()
++#else
++#define VITA_FLUSH_MATRIX_ARRAYS() ((void)0)
++#endif
++
+ u32 J3DShapeMtx::sCurrentPipeline;
+ #if TARGET_PC
+ // The normal-matrix loaders index sCurrentScaleFlag, the model's joint scale flags
+@@ -37,6 +44,7 @@
+ 
+ /* 802DB9D8-802DBA1C       .text loadMtxIndx_PNGP__11J3DShapeMtxCFiUs */
+ void J3DShapeMtx::loadMtxIndx_PNGP(int mtxNo, u16 index) const {
++    VITA_FLUSH_MATRIX_ARRAYS();
+     J3DFifoLoadIndx(GX_CMD_LOAD_INDX_A, index, 0xB000 | ((u16)(mtxNo * 0x0C)));
+     J3DFifoLoadIndx(GX_CMD_LOAD_INDX_B, index, 0x8000 | ((u16)((mtxNo * 0x09) + 0x400)));
+ }
+diff --git a/game/src/JSystem/J3DGraphBase/J3DSys.cpp b/game/src/JSystem/J3DGraphBase/J3DSys.cpp
+--- a/game/src/JSystem/J3DGraphBase/J3DSys.cpp
++++ b/game/src/JSystem/J3DGraphBase/J3DSys.cpp
+@@ -50,13 +50,22 @@
+     }
+ }
+ 
++#if defined(__vita__)
++extern "C" void GXVitaFlushMatrixArrays(); // 03.84 SKIP MATRIX ARRAYS (Aurora GXGeometry.cpp)
++#define VITA_FLUSH_MATRIX_ARRAYS() GXVitaFlushMatrixArrays()
++#else
++#define VITA_FLUSH_MATRIX_ARRAYS() ((void)0)
++#endif
++
+ /* 802D8B8C-802D8BB0       .text loadPosMtxIndx__6J3DSysCFiUs */
+ void J3DSys::loadPosMtxIndx(int addr, u16 indx) const {
++    VITA_FLUSH_MATRIX_ARRAYS();
+     J3DFifoLoadIndx(GX_CMD_LOAD_INDX_A, indx, 0xB000 | ((u16)(addr * 0x0C)));
+ }
+ 
+ /* 802D8BB0-802D8BD8       .text loadNrmMtxIndx__6J3DSysCFiUs */
+ void J3DSys::loadNrmMtxIndx(int addr, u16 indx) const {
++    VITA_FLUSH_MATRIX_ARRAYS();
+     J3DFifoLoadIndx(GX_CMD_LOAD_INDX_B, indx, 0x8000 | ((u16)((addr * 0x09) + 0x400)));
+ }
+ 

@@ -313,6 +313,8 @@ extern "C" void aurora_vita_dirty_prof(unsigned long long* out2); // 03.72
 extern "C" int tww_vita_grass_palette, tww_vita_plant_batch; // 03.80
 extern "C" unsigned tww_vita_palette_stats[4];
 extern "C" unsigned tww_vita_palette_bad[4]; // 03.81
+extern "C" int aurora_vita_fast_registers, aurora_vita_skip_matrix_arrays;
+extern "C" unsigned aurora_vita_matrix_array_counts[2];
 extern "C" int aurora_vita_fast_lists;
 extern "C" unsigned aurora_vita_fast_list_counts[5];
 extern "C" int aurora_vita_fast_pipeline;
@@ -541,6 +543,11 @@ void tww_vita_prof_report(int fd, unsigned int frames,
                 static_cast<unsigned long>(fl[3] / frames), fl[4]);
             for (int k = 0; k < 5; ++k) fl[k] = 0;
         }
+        // 03.84: FAST REGISTERS, and the matrix arrays kept back and sent per frame.
+        log(fd, "vita-fast-registers enabled=%d skip_matrix_arrays=%d kept_back=%u sent=%u\n", aurora_vita_fast_registers,
+            aurora_vita_skip_matrix_arrays, aurora_vita_matrix_array_counts[0] / unsigned(frames),
+            aurora_vita_matrix_array_counts[1] / unsigned(frames));
+        aurora_vita_matrix_array_counts[0] = aurora_vita_matrix_array_counts[1] = 0;
         // 03.81 FAST PIPELINE LOOKUP: resolves per frame that kept the pipeline, that were found and
         // that took the long path; answers checked and wrong since the start; us per resolve that
         // was not kept (with CPU PROFILE).

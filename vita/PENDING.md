@@ -1276,3 +1276,12 @@ GPU: puntos 1-4 de la hoja de ruta hechos; sombras (5) a medias. El límite ahor
   comparar sus bytes con los del camino normal al empezar.
 - Worker: ~390 formas preparadas a ~50 us. Partirlo por tramos de imagen exige dos estados GX y dos
   grabaciones; antes, abaratar cada dibujo.
+
+## 03.83 probada (22 dic) — ver README 03.84: SLEEPING THREADS +1,3/+0,6 fps, WORKER HELPER sin ganancia
+
+## 03.84 (por probar) — FAST REGISTERS y SKIP MATRIX ARRAYS
+
+- Puntos 2 y 4, CPU PROFILE OFF: cada opción ON/OFF. `worker_run` (era 52 / 59 ms).
+- CPU PROFILE ON: `vita-worker-real aurora` (era ~205), `vita-fast-pipeline found` (era ~490),
+  `vita-fast-registers kept_back/sent` (`sent=0`).
+- Siguiente: el hilo del juego (53 / 60 ms) limitará: grabar los `J3DMatPacket` en otro núcleo.
