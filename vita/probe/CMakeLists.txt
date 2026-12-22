@@ -128,7 +128,7 @@ if(TWW_GXM_AURORA_DIR)
     "${TWW_GXM_AURORA_DIR}/include" "${sw_native}/include")
   if(TWW_BUILD_RUNTIME_DVD)
     add_library(tww_vita_game_entry STATIC vita_game_entry.cpp)
-    target_compile_definitions(tww_vita_game_entry PRIVATE TWW_VITA_GAME_VERSION="${TWW_VITA_GAME_VERSION}")
+    target_compile_definitions(tww_vita_game_entry PRIVATE TWW_VITA_GAME_VERSION="${TWW_VITA_GAME_VERSION}$<$<STREQUAL:${TWW_VITA_PGO},generate>:-pgo>")
     target_link_libraries(tww_vita_game_entry PRIVATE tww_game_headers switchwaker_assets tww_vita_dvd)
     target_include_directories(tww_vita_game_entry PRIVATE
       "${sw_native}/src/pc" "${tww_nod}")

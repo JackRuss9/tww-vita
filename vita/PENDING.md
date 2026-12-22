@@ -1374,3 +1374,10 @@ Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH
 - `vita-draw-order`: `moved` = `passes`, `no_clear` = 0, `ahead` alto. GPU TIMING ON/OFF en el punto 4.
 - Es la primera vez que se ejecuta en consola: mirar cielo, nubes, sol, horizonte, mar.
 - Ahora los puntos 2 y 4 los limita el hilo del juego (45 y 48 ms de CPU): pedir CPU PROFILE en los dos.
+
+## 03.91 probada; 03.91-pgo (por probar) — entrenar el perfil
+
+- Con los `pgo-0391-N.stream`: `gcov-tool merge-stream` sobre un directorio nuevo y compilar la 03.92 con él.
+  Las zonas sin entrenar pierden el perfil viejo: decidir si se conservan los `.gcda` de los objetos sin cambios.
+- Después: solapar cálculo y dibujo del juego (execute 17 ms, draw_pass 14, painter 25 con perfil), y
+  materiales resueltos en el worker (2.386 comandos de Aurora por imagen, 14 ms).

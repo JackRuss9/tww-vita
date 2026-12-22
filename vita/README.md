@@ -4734,3 +4734,23 @@ Log de la 03.90 (Initia, 100 %, por defecto):
 - Prueba en PC repetida con el valor real: 60.531 pasadas con el cielo movido, 0 diferencias.
 
 Parche: `mh3-aurora-0391-far-plane.patch`.
+
+### 03.91 probada (22 dic) — el cielo ya se mueve
+
+- `vita-draw-order`: `moved` = `passes` jugando, ~47 dibujos opacos antes del cielo; lo corta siempre el
+  primer dibujo mezclado (`stop_other`).
+- GPU TIMING, punto 4: 56,3-56,5 ms con SKY AFTER GROUND y 63,1-66,4 sin él (escena principal 48,6 y
+  55,6-58,6). Con él, el tamaño de las nubes apenas cambia el tiempo.
+- Sin medir: punto 2 20,1-20,3 fps, punto 4 18,9-19,0. El worker ya no espera a la GPU (`begin_frame` 0,1 ms
+  en los dos). Limita el hilo del juego: 45,4 y 48,8 ms de CPU; el worker, 41 y 44,5.
+
+## 03.91-pgo — tercera versión de entrenamiento PGO
+
+El perfil de la 02.98 ya no describe el código de los caminos calientes: al compilar
+`command_processor.cpp` con `-Wmissing-profile`, 81 avisos de función sin perfil y 17 con contadores que no
+cuadran. Entre ellas `handle_prepared_shape_body`, `replay_material`, `vita_native_quads` y
+`fast_pipeline_state`. En `common.cpp` 19 avisos, `renderer.cpp` 14, `d_grass.cpp` 7.
+
+- Código de la 03.91 con contadores (`build-vita-gxm-pgogen`, `build-vita-game-pgogen`). En el log,
+  `vita-build-03.91-pgo`. Escribe `ux0:data/tww/pgo-0391-N.stream`.
+- `TWW_VITA_SHADER_BANK_DIR` va ahora también en la compilación de entrenamiento.
