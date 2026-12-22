@@ -1,0 +1,526 @@
+diff --git a/game/include/d/d_vita_palette.h b/game/include/d/d_vita_palette.h
+--- a/game/include/d/d_vita_palette.h
++++ b/game/include/d/d_vita_palette.h
+@@ -0,0 +1,44 @@
++#ifndef D_VITA_PALETTE_H
++#define D_VITA_PALETTE_H
++
++#if defined(__vita__)
++// tww-vita 03.80 PALETTE BATCHES. Grass tufts, trees, bushes, flowers and their ground shadows
++// are the same few small lists drawn once per plant, each with its own GX_PNMTX0: one worker
++// draw per plant (03.79 census: ~250 lists a frame in Outset), or, for FAST GRASS, ~20,000
++// vertices transformed here and ~290 KB sent (12 ms of the game thread).
++// GX has ten position matrices: here up to ten plants load one each and are drawn by a single
++// list whose vertices carry the matrix index. The lists are converted once per matrix slot
++// (the index byte goes in front of every vertex) and then only copied. The order of the plants
++// and of their lists does not change, so blending and depth ties stay as they were.
++#include "dolphin/gx/GX.h"
++#include <string.h>
++
++extern "C" int tww_vita_plant_batch;  // trees, bushes, flowers and their shadows
++extern "C" int tww_vita_grass_palette;
++extern "C" unsigned tww_vita_palette_stats[4]; // lists joined, draws, bytes, lists not understood
++
++struct dVitaPalList {
++    const u8* source;
++    u32 size;
++    u32 bytes;      // of one converted copy
++    const u8* copy; // ten copies, one per matrix slot
++    bool ok;
++};
++
++// The converted copies of a list of FMT0 draws with `stride` bytes per vertex; NULL if it holds
++// anything else (the caller then draws as always). Answers are kept by address.
++const dVitaPalList* dVitaPal_get(const void* dl, u32 size, u32 stride);
++
++class dVitaPalBatch {
++public:
++    dVitaPalBatch() : mCount(0), mBytes(0) {}
++    void add(const dVitaPalList* list, Mtx mtx);
++    void flush();
++
++private:
++    int mCount;
++    u32 mBytes;
++};
++#endif
++
++#endif /* D_VITA_PALETTE_H */
+diff --git a/game/src/d/d_flower.cpp b/game/src/d/d_flower.cpp
+--- a/game/src/d/d_flower.cpp
++++ b/game/src/d/d_flower.cpp
+@@ -10,6 +10,7 @@
+ #include "SSystem/SComponent/c_counter.h"
+ #include "d/actor/d_a_player.h"
+ 
++#include "d/d_vita_palette.h"
+ #include "assets/l_Txq_bessou_hanaTEX.h"
+ const u16 l_Txq_bessou_hanaTEX__width = 0x40;
+ const u16 l_Txq_bessou_hanaTEX__height = 0x80;
+@@ -346,6 +347,35 @@
+     GXCallDisplayList(l_matDL, 0xA0);
+ 
+     dFlower_room_c* pRoom = &mRoom[0];
++#if defined(__vita__)
++    // 03.80 PLANT BATCH: up to ten flowers per draw, in the same order (d_vita_palette.h).
++    {
++    const dVitaPalList* palFull = tww_vita_plant_batch ? dVitaPal_get(l_OhanaDL, 0x100, 3) : NULL;
++    const dVitaPalList* palCut = tww_vita_plant_batch ? dVitaPal_get(l_Ohana_gutDL, 0xA0, 3) : NULL;
++    if(palFull != NULL && palCut != NULL) {
++        GXSetVtxDesc(GX_VA_PNMTXIDX, GX_DIRECT);
++        for(int i = 0; i < ARRAY_SSIZE(mRoom); i++) {
++            bool first = true;
++            dVitaPalBatch batch;
++            for(dFlower_data_c* pData = mRoom[i].field_0x0; pData; pData = pData->field_0x40) {
++                if(cLib_checkBit<u8>(pData->field_0x00, 0x4) || cLib_checkBit<u8>(pData->field_0x00, 0x20))
++                    continue;
++                if(first) {
++                    dKy_tevstr_c* tevstr = dComIfGp_roomControl_getTevStr(i);
++                    GXSetTevColorS10(GX_TEVREG0, tevstr->mColorC0);
++                    GXSetTevColor(GX_TEVREG1, tevstr->mColorK0);
++                    dKy_GxFog_tevstr_set(tevstr);
++                    first = false;
++                }
++                batch.add(!cLib_checkBit<u8>(pData->field_0x00, 0x8) ? palFull : palCut, pData->field_0x10);
++            }
++            batch.flush();
++        }
++        GXSetVtxDesc(GX_VA_PNMTXIDX, GX_NONE);
++        // The second kind of flower is drawn with the fog the loop below leaves: the last room's.
++        dKy_GxFog_tevstr_set(dComIfGp_roomControl_getTevStr(ARRAY_SSIZE(mRoom) - 1));
++    } else
++#endif
+     for(int i = 0; i < ARRAY_SSIZE(mRoom); pRoom++, i++) {
+         dKy_tevstr_c* tevstr = dComIfGp_roomControl_getTevStr(i);
+         GXSetTevColorS10(GX_TEVREG0, tevstr->mColorC0);
+@@ -368,6 +398,9 @@
+             pNext = pNext->field_0x40;
+         }
+     }
++#if defined(__vita__)
++    }
++#endif
+ 
+ #if TARGET_PC
+     GXSETARRAY(GX_VA_POS, mPosArray,
+@@ -389,6 +422,32 @@
+     GXCallDisplayList(mDL1, mDL1Size);
+ 
+     pRoom = &mRoom[0];
++#if defined(__vita__)
++    // 03.80 PLANT BATCH: up to ten flowers per draw, in the same order (d_vita_palette.h).
++    {
++    const dVitaPalList* palFull = tww_vita_plant_batch ? dVitaPal_get(mDL2, mDL2Size, 3) : NULL;
++    const dVitaPalList* palCut = tww_vita_plant_batch ? dVitaPal_get(mDL3, mDL3Size, 3) : NULL;
++    if(palFull != NULL && palCut != NULL) {
++        GXSetVtxDesc(GX_VA_PNMTXIDX, GX_DIRECT);
++        for(int i = 0; i < ARRAY_SSIZE(mRoom); i++) {
++            bool first = true;
++            dVitaPalBatch batch;
++            for(dFlower_data_c* pData = mRoom[i].field_0x0; pData; pData = pData->field_0x40) {
++                if(cLib_checkBit<u8>(pData->field_0x00, 0x4) || !cLib_checkBit<u8>(pData->field_0x00, 0x20))
++                    continue;
++                if(first) {
++                    dKy_tevstr_c* tevstr = dComIfGp_roomControl_getTevStr(i);
++                    GXSetTevColorS10(GX_TEVREG0, tevstr->mColorC0);
++                    GXSetTevColor(GX_TEVREG1, tevstr->mColorK0);
++                    first = false;
++                }
++                batch.add(!cLib_checkBit<u8>(pData->field_0x00, 0x8) ? palFull : palCut, pData->field_0x10);
++            }
++            batch.flush();
++        }
++        GXSetVtxDesc(GX_VA_PNMTXIDX, GX_NONE);
++    } else
++#endif
+     for(int i = 0; i < ARRAY_SSIZE(mRoom); pRoom++, i++) {
+         dKy_tevstr_c* tevstr = dComIfGp_roomControl_getTevStr(i);
+         GXSetTevColorS10(GX_TEVREG0, tevstr->mColorC0);
+@@ -410,6 +469,9 @@
+             pNext = pNext->field_0x40;
+         }
+     }
++#if defined(__vita__)
++    }
++#endif
+ 
+ #if VERSION > VERSION_JPN
+     J3DShape::resetVcdVatCache();
+diff --git a/game/src/d/d_grass.cpp b/game/src/d/d_grass.cpp
+--- a/game/src/d/d_grass.cpp
++++ b/game/src/d/d_grass.cpp
+@@ -16,6 +16,7 @@
+ #include "m_Do/m_Do_graphic.h"
+ #include "SSystem/SComponent/c_counter.h"
+ #include "dolphin/gf/GF.h"
++#include "d/d_vita_palette.h"
+ #include <string.h>
+ 
+ #include "assets/l_K_kusa_00TEX.h"
+@@ -281,6 +282,102 @@
+ extern "C" unsigned long long tww_vita_grass_prof[4];
+ unsigned long long tww_vita_grass_prof[4];
+ 
++// 03.80 PALETTE BATCHES (d_vita_palette.h).
++int tww_vita_plant_batch = 1;
++int tww_vita_grass_palette = 1;
++unsigned tww_vita_palette_stats[4];
++
++namespace {
++const int kPalSlots = 10;                // GX_PNMTX0..9
++const u32 kPalBufferBytes = 24 * 1024;
++u8 l_palBuffer[kPalBufferBytes] ATTRIBUTE_ALIGN(32);
++u8 l_palPool[160 * 1024];                // converted copies; the lists are static data
++u32 l_palPoolUsed = 0;
++dVitaPalList l_palLists[32];
++int l_palListCount = 0;
++}
++
++const dVitaPalList* dVitaPal_get(const void* dl, u32 size, u32 stride) {
++    const u8* src = (const u8*)dl;
++    for (int i = 0; i < l_palListCount; i++) {
++        const dVitaPalList& l = l_palLists[i];
++        if (l.source == src && l.size == size)
++            return l.ok ? &l : NULL;
++    }
++    if (src == NULL || l_palListCount >= (int)ARRAY_SIZE(l_palLists))
++        return NULL;
++    dVitaPalList& l = l_palLists[l_palListCount++];
++    l.source = src; l.size = size; l.bytes = 0; l.copy = l_palPool + l_palPoolUsed; l.ok = true;
++    // First pass: only FMT0 triangle primitives and NOPs, and the size of a copy.
++    for (u32 pos = 0; pos < size;) {
++        const u8 cmd = src[pos++];
++        if (cmd == 0)
++            continue;
++        const u8 type = cmd & 0xF8;
++        if ((cmd & 7) != GX_VTXFMT0 || size - pos < 2 ||
++            (type != GX_TRIANGLES && type != GX_TRIANGLESTRIP && type != GX_TRIANGLEFAN && type != GX_QUADS)) {
++            l.ok = false;
++            break;
++        }
++        const u32 n = (u32(src[pos]) << 8) | src[pos + 1];
++        pos += 2;
++        if (n * stride > size - pos) {
++            l.ok = false;
++            break;
++        }
++        l.bytes += 3 + n * (stride + 1);
++        pos += n * stride;
++    }
++    if (l.bytes > kPalBufferBytes || l.bytes * kPalSlots > sizeof(l_palPool) - l_palPoolUsed)
++        l.ok = false;
++    if (!l.ok) {
++        ++tww_vita_palette_stats[3];
++        return NULL;
++    }
++    u8* out = l_palPool + l_palPoolUsed;
++    for (int slot = 0; slot < kPalSlots; slot++) {
++        for (u32 pos = 0; pos < size;) {
++            const u8 cmd = src[pos++];
++            if (cmd == 0)
++                continue;
++            const u32 n = (u32(src[pos]) << 8) | src[pos + 1];
++            *out++ = cmd;
++            *out++ = src[pos];
++            *out++ = src[pos + 1];
++            pos += 2;
++            for (u32 v = 0; v < n; v++, pos += stride) {
++                *out++ = u8(slot * 3); // GX_PNMTX0 + 3 * slot
++                memcpy(out, src + pos, stride);
++                out += stride;
++            }
++        }
++    }
++    l_palPoolUsed += l.bytes * kPalSlots;
++    return &l;
++}
++
++void dVitaPalBatch::add(const dVitaPalList* list, Mtx mtx) {
++    if (list->bytes == 0)
++        return;
++    if (mCount == kPalSlots || mBytes + list->bytes > kPalBufferBytes)
++        flush();
++    GXLoadPosMtxImm(mtx, mCount * 3);
++    memcpy(l_palBuffer + mBytes, list->copy + mCount * list->bytes, list->bytes);
++    mBytes += list->bytes;
++    mCount++;
++}
++
++void dVitaPalBatch::flush() {
++    if (mCount == 0)
++        return;
++    GXCallDisplayList(l_palBuffer, mBytes);
++    tww_vita_palette_stats[0] += mCount;
++    tww_vita_palette_stats[1]++;
++    tww_vita_palette_stats[2] += mBytes;
++    mCount = 0;
++    mBytes = 0;
++}
++
+ namespace {
+ // One tuft's display list as triangles: (position, colour, texcoord) indices.
+ struct GrassTris {
+@@ -345,6 +442,7 @@
+ }
+ 
+ static bool tww_vita_draw_grass_fast(dGrass_packet_c* pkt, bool vmori);
++static bool tww_vita_draw_grass_palette(dGrass_packet_c* pkt);
+ #endif
+ 
+ /* 80077CDC-80077E58       .text draw__15dGrass_packet_cFv */
+@@ -392,6 +490,10 @@
+     // tww-vita FAST GRASS: one draw per room instead of one per tuft. The tufts'
+     // positions are transformed here by their model-view matrices and drawn with
+     // an identity PNMTX0; colours and texture coordinates keep their indices.
++    if (tww_vita_grass_palette && tww_vita_draw_grass_palette(this)) {
++        GFSetVtxDescv(l_vtxDescList); // no matrix index for whoever draws next
++        goto done;
++    }
+     if (tww_vita_fast_grass_enabled && tww_vita_draw_grass_fast(this, vmori))
+         goto done;
+ #endif
+@@ -424,6 +526,47 @@
+ 
+ 
+ #if defined(__vita__)
++// 03.80 GRASS PALETTE: ten tufts per draw, no vertex transformed here (d_vita_palette.h).
++static bool tww_vita_draw_grass_palette(dGrass_packet_c* pkt) {
++    const dVitaPalList* full = dVitaPal_get(pkt->mpDL, pkt->mDLSize, 3);
++    const dVitaPalList* cut = dVitaPal_get(pkt->mpDLCut, pkt->mDLCutSize, 3);
++    if (full == NULL || cut == NULL)
++        return false;
++
++    static GXVtxDescList l_palDesc[] = {
++        {GX_VA_PNMTXIDX, GX_DIRECT},
++        {GX_VA_POS, GX_INDEX8},
++        {GX_VA_CLR0, GX_INDEX8},
++        {GX_VA_TEX0, GX_INDEX8},
++        {GX_VA_NULL, GX_NONE},
++    };
++    GFSetVtxDescv(l_palDesc);
++
++    const int step = tww_vita_grass_density >= 100 ? 1 : tww_vita_grass_density >= 50 ? 2 : 4;
++    dGrass_room_c* room = &pkt->mGrassRoom[0];
++    for (s32 i = 0; i < (s32)ARRAY_SIZE(pkt->mGrassRoom); room++, i++) {
++        bool first = true;
++        int tuft = 0;
++        dVitaPalBatch batch;
++        for (dGrass_data_c* data = room->mpData; data != NULL; data = data->mpNextData) {
++            if (cLib_checkBit<u8>(data->mInitFlags, 0x02))
++                continue;
++            if ((tuft++ % step) != 0)
++                continue;
++            if (first) {
++                dKy_tevstr_c* tevstr = dComIfGp_roomControl_getTevStr(i);
++                GFSetTevColorS10(GX_TEVREG0, tevstr->mColorC0);
++                GFSetTevColor(GX_TEVREG1, tevstr->mColorK0);
++                dKy_GfFog_tevstr_set(tevstr);
++                first = false;
++            }
++            batch.add(data->mAnimIdx >= 0 ? full : cut, data->mModelMtx);
++        }
++        batch.flush();
++    }
++    return true;
++}
++
+ static bool tww_vita_draw_grass_fast(dGrass_packet_c* pkt, bool vmori) {
+     const GrassTris& full = grass_parse(0, (const u8*)pkt->mpDL, pkt->mDLSize);
+     const GrassTris& cut = grass_parse(1, (const u8*)pkt->mpDLCut, pkt->mDLCutSize);
+diff --git a/game/src/d/d_tree.cpp b/game/src/d/d_tree.cpp
+--- a/game/src/d/d_tree.cpp
++++ b/game/src/d/d_tree.cpp
+@@ -2,6 +2,7 @@
+ #include "d/d_tree.h"
+ #include "d/actor/d_a_player.h"
+ #include "dolphin/gf/GF.h"
++#include "d/d_vita_palette.h"
+ #include "SSystem/SComponent/c_counter.h"
+ #include "m_Do/m_Do_lib.h"
+ #include "f_op/f_op_overlap_mng.h"
+@@ -411,6 +412,34 @@
+     GFSetTevColor(GX_TEVREG0, l_shadowColor);
+ 
+     dTree_room_c* room = &mRoom[0];
++#if defined(__vita__)
++    // 03.80 PLANT BATCH: up to ten shadows per draw (d_vita_palette.h).
++    const dVitaPalList* palShadow =
++        tww_vita_plant_batch ? dVitaPal_get(g_dTree_Oba_kage_32DL, 0x20, 2) : NULL;
++    if (palShadow != NULL) {
++        static GXVtxDescList l_palShadowDesc[] = {
++            {GX_VA_PNMTXIDX, GX_DIRECT},
++            {GX_VA_POS, GX_INDEX8},
++            {GX_VA_TEX0, GX_INDEX8},
++            {GX_VA_NULL, GX_NONE},
++        };
++        GFSetVtxDescv(l_palShadowDesc);
++        for (s32 i = 0; i < (s32)ARRAY_SIZE(mRoom); room++, i++) {
++            bool first = true;
++            dVitaPalBatch batch;
++            for (dTree_data_c* data = room->getData(); data != NULL; data = data->mpNext) {
++                if (cLib_checkBit<u8>(data->mState, 0x04))
++                    continue;
++                if (first) {
++                    dKy_GfFog_tevstr_set(dComIfGp_roomControl_getTevStr(i));
++                    first = false;
++                }
++                batch.add(palShadow, data->field_0x0d0);
++            }
++            batch.flush();
++        }
++    } else
++#endif
+     for (s32 i = 0; i < (s32)ARRAY_SIZE(mRoom); room++, i++) {
+         dKy_tevstr_c* tevstr = dComIfGp_roomControl_getTevStr(i);
+         dKy_GfFog_tevstr_set(tevstr);
+@@ -441,6 +470,55 @@
+     GXCallDisplayList(l_matDL, 0xA0);
+ 
+     room = &mRoom[0];
++#if defined(__vita__)
++    // 03.80 PLANT BATCH: the crown and trunk of up to five trees per draw, in the same order.
++    const dVitaPalList* palTree[ARRAY_SIZE(l_modelDataStatus)];
++    bool palOk = tww_vita_plant_batch != 0;
++    for (int k = 0; k < (int)ARRAY_SIZE(l_modelDataStatus) && palOk; k++) {
++        palTree[k] = dVitaPal_get(l_modelDataStatus[k].list, l_modelDataStatus[k].nbytes, 3);
++        palOk = palTree[k] != NULL;
++    }
++    if (palOk) {
++        static GXVtxDescList l_palDesc[] = {
++            {GX_VA_PNMTXIDX, GX_DIRECT},
++            {GX_VA_POS, GX_INDEX8},
++            {GX_VA_CLR0, GX_INDEX8},
++            {GX_VA_TEX0, GX_INDEX8},
++            {GX_VA_NULL, GX_NONE},
++        };
++        GFSetVtxDescv(l_palDesc);
++        int alpha = -1; // GX_TEVREG2's, as the last tree left it
++        for (s32 i = 0; i < (s32)ARRAY_SIZE(mRoom); room++, i++) {
++            bool first = true;
++            dVitaPalBatch batch;
++            for (dTree_data_c* data = room->getData(); data != NULL; data = data->mpNext) {
++                if (cLib_checkBit<u8>(data->mState, 0x04))
++                    continue;
++                if (first) {
++                    dKy_tevstr_c* tevstr = dComIfGp_roomControl_getTevStr(i);
++                    GFSetTevColorS10(GX_TEVREG0, tevstr->mColorC0);
++                    GFSetTevColor(GX_TEVREG1, tevstr->mColorK0);
++                    dKy_GfFog_tevstr_set(tevstr);
++                    first = false;
++                }
++                const u8* status = l_modelStatus[data->field_0x001];
++                if (data->field_0x003 != 0) {
++                    if (alpha != data->field_0x003) {
++                        batch.flush();
++                        alpha = data->field_0x003;
++                        GXColor sp = {0xFF, 0xFF, 0xFF, (u8)alpha};
++                        GFSetTevColor(GX_TEVREG2, sp);
++                    }
++                    batch.add(palTree[status[0]], data->field_0x010);
++                    batch.add(palTree[status[1]], data->field_0x010);
++                }
++                batch.add(palTree[status[2]], data->field_0x040);
++            }
++            batch.flush();
++        }
++        GFSetVtxDescv(l_vtxDescList); // no matrix index for whoever draws next
++    } else
++#endif
+     for (s32 i = 0; i < (s32)ARRAY_SIZE(mRoom); room++, i++) {
+         dKy_tevstr_c* tevstr = dComIfGp_roomControl_getTevStr(i);
+         GFSetTevColorS10(GX_TEVREG0, tevstr->mColorC0);
+diff --git a/game/src/d/d_wood.cpp b/game/src/d/d_wood.cpp
+--- a/game/src/d/d_wood.cpp
++++ b/game/src/d/d_wood.cpp
+@@ -15,6 +15,7 @@
+ #include "d/d_tree.h"
+ #include "d/d_cc_d.h"
+ #include "dolphin/gf/GF.h"
++#include "d/d_vita_palette.h"
+ #include "dolphin/gx/GXAttr.h"
+ #include "dolphin/gx/GXDisplayList.h"
+ #include "dolphin/gx/GXStruct.h"
+@@ -914,6 +915,26 @@
+     Room_c* room;
+     int i;
+ 
++#if defined(__vita__)
++    // 03.80 PLANT BATCH: up to ten shadows per draw (d_vita_palette.h).
++    const dVitaPalList* palShadow =
++        tww_vita_plant_batch ? dVitaPal_get(g_dTree_Oba_kage_32DL, 0x20, 2) : NULL;
++    if (palShadow != NULL) {
++        static GXVtxDescList l_palShadowDesc[] = {
++            {GX_VA_PNMTXIDX, GX_DIRECT},
++            {GX_VA_POS, GX_INDEX8},
++            {GX_VA_TEX0, GX_INDEX8},
++            {GX_VA_NULL, GX_NONE},
++        };
++        GFSetVtxDescv(l_palShadowDesc);
++        dVitaPalBatch batch;
++        for (i = 0, room = mRoom; i < (s32)ARRAY_SIZE(mRoom); room++, i++)
++            for (Unit_c *data = room->mpUnit; data != NULL; data = data->mpNext)
++                if (!cLib_checkBit(data->mFlags, Unit_c::STATE_FRUSTUM_CULLED))
++                    batch.add(palShadow, data->mShadowModelViewMtx);
++        batch.flush();
++    } else
++#endif
+     for (i = 0, room = mRoom; i < (s32)ARRAY_SIZE(mRoom); room++, i++) {
+         for (Unit_c *data = room->mpUnit; data != NULL; data = data->mpNext) {
+             if (!cLib_checkBit(data->mFlags, Unit_c::STATE_FRUSTUM_CULLED)) {
+@@ -946,6 +967,56 @@
+     GFSetTevColor(GX_TEVREG2, alphaColor);
+ 
+     // Draw the trunk and body for each active unit
++#if defined(__vita__)
++    // 03.80 PLANT BATCH: up to five bushes per draw, in the same order.
++    const dVitaPalList* palBody = tww_vita_plant_batch ? dVitaPal_get(l_Oba_swood_bDL, l_Oba_swood_bDL_SIZE, 3) : NULL;
++    const dVitaPalList* palTrunk = tww_vita_plant_batch ? dVitaPal_get(l_Oba_swood_b_cutDL, l_Oba_swood_b_cutDL_SIZE, 3) : NULL;
++    if (palBody != NULL && palTrunk != NULL) {
++        static GXVtxDescList l_palDesc[] = {
++            {GX_VA_PNMTXIDX, GX_DIRECT},
++            {GX_VA_POS, GX_INDEX8},
++            {GX_VA_CLR0, GX_INDEX8},
++            {GX_VA_TEX0, GX_INDEX8},
++            {GX_VA_NULL, GX_NONE},
++        };
++        GFSetVtxDescv(l_palDesc);
++        for (i = 0, room = mRoom; i < (s32)ARRAY_SIZE(mRoom); i++, room++) {
++            bool first = true;
++            dVitaPalBatch batch;
++            for (Unit_c *data = room->mpUnit; data != NULL; data = data->mpNext) {
++                if (cLib_checkBit(data->mFlags, Unit_c::STATE_FRUSTUM_CULLED))
++                    continue;
++                if (first) {
++                    dKy_tevstr_c *tevStr = dComIfGp_roomControl_getTevStr(i);
++                    GFSetTevColorS10(GX_TEVREG0, tevStr->mColorC0);
++                    GFSetTevColor(GX_TEVREG1, tevStr->mColorK0);
++                    dKy_GfFog_tevstr_set(tevStr);
++                    first = false;
++                }
++                if (!cLib_checkBit(data->mFlags, Unit_c::STATE_CUT)) {
++                    const u32 alphaScale = mAnm[data->mAnmIdx].mAlphaScale;
++                    alphaColor.a = alphaScale;
++                    const bool fading = alphaColor.a != 0xff;
++                    if (fading) {
++                        batch.flush();
++                        GFSetAlphaCompare(GX_GREATER, 0, GX_AOP_OR, GX_GREATER, 0);
++                        GFSetTevColor(GX_TEVREG2, alphaColor);
++                    }
++                    batch.add(palBody, data->mModelViewMtx);
++                    if (fading) {
++                        batch.flush();
++                        GFSetAlphaCompare(GX_GREATER, L_attr.L_Alpha_Cutoff, GX_AOP_OR, GX_GREATER, L_attr.L_Alpha_Cutoff);
++                        alphaColor.a = 0xff;
++                        GFSetTevColor(GX_TEVREG2, alphaColor);
++                    }
++                }
++                batch.add(palTrunk, data->mTrunkModelViewMtx);
++            }
++            batch.flush();
++        }
++        GFSetVtxDescv(l_vtxDescList); // no matrix index for whoever draws next
++    } else
++#endif
+     for (i = 0, room = mRoom; i < (s32)ARRAY_SIZE(mRoom); i++, room++) {
+         dKy_tevstr_c *tevStr = dComIfGp_roomControl_getTevStr(i);
+         GFSetTevColorS10(GX_TEVREG0, tevStr->mColorC0);

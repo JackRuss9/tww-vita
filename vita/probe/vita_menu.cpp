@@ -45,6 +45,8 @@ void aurora_vita_set_auto_mips(int enabled);      // mh3-aurora-vita-auto-mips.p
 void aurora_vita_set_fog(int mode);
 int aurora_vita_shaders_compiling();
 extern int tww_vita_fast_grass_enabled;
+extern "C" int tww_vita_grass_palette; // 03.80 d_grass.cpp GRASS PALETTE
+extern "C" int tww_vita_plant_batch;   // 03.80 d_grass.cpp PLANT BATCH
 extern "C" int tww_vita_grass_density; // d_grass.cpp (switchwaker-vita-fast-grass.patch)
 extern "C" int tww_vita_draw_distance; // m_Do_lib.cpp (switchwaker-vita-draw-distance.patch)
 extern "C" int tww_vita_fire_lowres; // vita_runtime_hooks.cpp, JPAEmitterManager.cpp (switchwaker-vita-lowres-fire.patch)
@@ -328,6 +330,7 @@ const Item kItems[] = {
     {"gpu_program_profile", "GPU PROFILE PROGRAMS (SLOW, LOG)", (volatile int*)&aurora_vita_gpu_program_profile, kOnOff, 2, ON_OFF, 0},
     {"gpu_timing", "GPU TIMING (SLOW, LOG)", &g_gpuTiming, kOnOff, 2, ON_OFF, 0},
     {"grass_density", "GRASS DENSITY", &tww_vita_grass_density, kDensities, 3, PERCENT, 100, -1, 25},
+    {"grass_palette", "GRASS PALETTE", &tww_vita_grass_palette, kOnOff, 2, ON_OFF, 1},
     {"gx_batch", "GX BATCH", &g_gxBatch, kBatch, 3, KBYTES, 16},
     {"gx_queue", "GX QUEUE", &g_gxQueue, kQueue, 2, FRAMES, 1},
     {"gx_thread", "GX THREAD (NEXT START)", &g_gxThread, kGxThread, 3, GX_MODE, 2},
@@ -364,6 +367,7 @@ const Item kItems[] = {
     {"weather_native", "NATIVE WEATHER (RAIN/SNOW)", &tww_vita_weather_native, kOnOff, 2, ON_OFF, 1},
     {"efb_copy_pairs", "PAIR FRAMEBUFFER COPIES", &g_efbCopyPairs, kOnOff, 2, ON_OFF, 0},
     {"param_buffer", "PARAM BUFFER (NEXT START)", &g_paramBuffer, kParamBuffers, 3, MEGABYTES, 16},
+    {"plant_batch", "PLANT BATCH", &tww_vita_plant_batch, kOnOff, 2, ON_OFF, 1},
     {"prepared_cache", "PREPARED LOOKUP CACHE", &aurora_vita_prepared_cache, kOnOff, 2, ON_OFF, 1},
     {"prepared_materials2", "PREPARED MATERIALS", &g_preparedMaterials, kOnOff, 2, ON_OFF, 1},
     {"prepared_shapes", "PREPARED ROOM SHAPES", &g_preparedShapes, kOnOff, 2, ON_OFF, 1, 0},

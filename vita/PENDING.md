@@ -1232,3 +1232,13 @@ GPU: puntos 1-4 de la hoja de ruta hechos; sombras (5) a medias. El límite ahor
 
 - Puntos 2 y 4 con CPU PROFILE ON y LIST CENSUS (LOG) ON, ~30 s cada uno: `vita-gx-shapes`
   (archivo/dirección, tipo, primer comando, bytes, llamadas) y `vita-gx-lists` (quién llama).
+
+## 03.79 probada (22 dic) — censo: las listas GX son plantas y sombras simples (README 03.80)
+
+## 03.80 (por probar) — GRASS PALETTE y PLANT BATCH
+
+- Puntos 2 y 4. CPU PROFILE OFF: las dos ON, luego las dos OFF (fps). Mirar hierba, árboles,
+  arbustos, flores, sus sombras; cortar hierba y un árbol/arbusto (listas de "cortado").
+- CPU PROFILE ON: `vita-palette-batch`, `vita-grass-cpu` (a 0), `vita-cpu-packets` (hierba era
+  12,2 ms, flores 2,7, árboles y arbustos ~3,5), `vita-worker-0.1ms` y `vita-worker-count unmerged`.
+- Riesgo: el worker puede subir por más cargas de matriz; si es así, medir cada opción aparte.

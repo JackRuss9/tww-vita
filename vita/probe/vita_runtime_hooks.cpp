@@ -310,6 +310,8 @@ void tww_vita_scn_mark(const char *name)
 unsigned long long g_slots[8];
 extern "C" void aurora_vita_game_list_prof(unsigned long long* out14); // 03.72
 extern "C" void aurora_vita_dirty_prof(unsigned long long* out2); // 03.72
+extern "C" int tww_vita_grass_palette, tww_vita_plant_batch; // 03.80
+extern "C" unsigned tww_vita_palette_stats[4];
 extern "C" unsigned long long tww_vita_grass_prof[4]; // 03.72 d_grass.cpp
 extern "C" unsigned long long tww_vita_crrpos_prof[2]; // 03.74 d_bg_s_acch.cpp
 void tww_vita_prof_slot(int slot, unsigned long long value)
@@ -517,6 +519,12 @@ void tww_vita_prof_report(int fd, unsigned int frames,
             per(tww_vita_grass_prof[1]), static_cast<unsigned long>(tww_vita_grass_prof[2] / frames),
             static_cast<unsigned long>(tww_vita_grass_prof[3] / frames));
         std::memset(tww_vita_grass_prof, 0, sizeof tww_vita_grass_prof);
+        // 03.80 PALETTE BATCHES: grass, trees, bushes and flowers joined ten matrices at a time.
+        log(fd, "vita-palette-batch grass=%d plants=%d lists_per_frame=%lu draws_per_frame=%lu kb_per_frame=%lu not_understood=%u\n",
+            tww_vita_grass_palette, tww_vita_plant_batch, static_cast<unsigned long>(tww_vita_palette_stats[0] / frames),
+            static_cast<unsigned long>(tww_vita_palette_stats[1] / frames),
+            static_cast<unsigned long>(tww_vita_palette_stats[2] / frames / 1024), tww_vita_palette_stats[3]);
+        tww_vita_palette_stats[0] = tww_vita_palette_stats[1] = tww_vita_palette_stats[2] = 0;
     }
     {
         // 03.74 COLLISION CPU: dBgS_Acch::CrrPos (0.1 ms per frame) and calls per frame; and
