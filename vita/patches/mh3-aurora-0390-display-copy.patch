@@ -1,0 +1,210 @@
+diff --git a/lib/dolphin/gx/GXFrameBuffer.cpp b/lib/dolphin/gx/GXFrameBuffer.cpp
+--- a/lib/dolphin/gx/GXFrameBuffer.cpp
++++ b/lib/dolphin/gx/GXFrameBuffer.cpp
+@@ -547,6 +547,13 @@
+ static void copy_disp_impl(void* dest, GXBool clear) {
+   AURORA_VITA_WALL(WallCopyDisp);
+   (void)dest;
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  // 03.90: the game copies at the start of its frame, when this EFB has just been cleared, and the
++  // Vita shows the EFB itself (gpu::current_present_source): the copy was a black image nobody saw.
++  if (const auto state = get_copy_clear_state(clear);
++      aurora::gfx::vita_replace_display_copy(state.clearColor, state.clearAlpha, state.clearDepth, state.clearColorValue, aurora::gx::clear_depth_value()))
++    return;
++#endif
+   const auto rect = aurora::gx::map_logical_scissor(g_gxState.dispCopySrc);
+   const auto logicalDstWidth =
+       std::max<u32>(g_gxState.dispCopyDstWidth != 0 ? g_gxState.dispCopyDstWidth : static_cast<u32>(g_gxState.dispCopySrc.width), 1);
+diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
+--- a/lib/gfx/common.cpp
++++ b/lib/gfx/common.cpp
+@@ -336,6 +336,9 @@
+ struct SealedFrameData {
+   depth_peek::FrameMapping depthMapping;
+   bool skipDraws = false;
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  bool frameEnd = false; // 03.90: not a batch split, and the next frame clears the EFB
++#endif
+   DebugFrameData debug;
+   std::vector<RenderPass> passes;
+ 
+@@ -1515,6 +1518,7 @@
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+ static bool vita_empty_pass(const std::vector<RenderPass>& passes, u32 index);
+ static bool vita_depth_clear_carried(const std::vector<RenderPass>& passes, u32 index);
++extern "C" int aurora_vita_skip_final_depth;
+ static void vita_order_count(unsigned index, unsigned n = 1);
+ #endif
+ 
+@@ -1536,7 +1540,7 @@
+ }
+ 
+ static void render_impl(std::vector<RenderPass>& renderPasses, int32_t interpolatedFrame, bool finalize, DebugFrameData& debugFrame, const depth_peek::FrameMapping& depthMapping,
+-                        bool skipDraws = false) {
++                        bool skipDraws = false, bool frameEnd = false) {
+   // Palette conversions and EFB copies depend on sealed frame state, not on the interpolation
+   // weight, so run them on the native render only.
+   const bool encodeTextureBakes = interpolatedFrame < 0;
+@@ -1580,6 +1584,10 @@
+     gl::bind_framebuffer(passInfo.color->gl(), passInfo.depth ? passInfo.depth->gl() : 0);
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
++    const bool depthUnread = aurora_vita_skip_final_depth && frameEnd && finalize && i == renderPasses.size() - 1 && passInfo.depth && passInfo.clearDepth &&
++                             passInfo.msaaSamples == 1 && !depth_peek::vita_depth_wanted();
++    if (depthUnread)
++      gl::set_depth_liveness(passInfo.depth->gl(), true, false);
+     if (vita_depth_clear_carried(renderPasses, i)) {
+       gl::vita_note_cleared_depth(passInfo.depth->gl(), passInfo.clearDepthValue);
+       vita_order_count(9, 1);
+@@ -1607,6 +1615,16 @@
+       }
+     }
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++    // 03.90 SKIP FINAL DEPTH STORE: the frame's last scene need not write its depth back when the
++    // game has not asked to read it: the next frame clears it.
++    if (depthUnread) {
++      render_pass_impl(renderPasses, i, interpolatedFrame, debugFrame);
++      gl::set_depth_liveness(passInfo.depth->gl(), true, true);
++      vita_order_count(13, 1);
++      continue; // the last pass: nothing to resolve
++    }
++#endif
+     render_pass_impl(renderPasses, i, interpolatedFrame, debugFrame);
+ 
+     if (finalize && i == renderPasses.size() - 1) {
+@@ -1675,6 +1693,9 @@
+ void seal_frame(SealedFrame& out) noexcept {
+   out.data().depthMapping = depth_peek::capture_frame_mapping();
+   out.data().skipDraws = frame_skipped();
++#ifdef TWW_GXM_RUNTIME_SHADERS
++  out.data().frameEnd = !g_preserveNextEfb;
++#endif
+   auto& passes = out.data().passes;
+   recycle_render_passes(passes);
+   passes.swap(g_renderPasses);
+@@ -1696,7 +1717,7 @@
+ }
+ 
+ void render(SealedFrame& frame, int32_t interpolatedFrame, bool finalize) {
+-  render_impl(frame.data().passes, interpolatedFrame, finalize, frame.data().debug, frame.data().depthMapping, frame.data().skipDraws);
++  render_impl(frame.data().passes, interpolatedFrame, finalize, frame.data().debug, frame.data().depthMapping, frame.data().skipDraws, frame.data().frameEnd);
+ 
+   if (finalize) {
+     frame.data().retiredBindGroups.clear();
+@@ -1732,11 +1753,14 @@
+ int aurora_vita_sky_late = 1;          // 03.89 vita_menu.cpp SKY AFTER GROUND
+ int aurora_vita_solid_first = 1;       // 03.89 vita_menu.cpp SOLID BEFORE CUTOUTS
+ int aurora_vita_skip_empty_scenes = 1; // 03.89 vita_menu.cpp SKIP EMPTY SCENES
++int aurora_vita_skip_display_copy = 1; // 03.90 vita_menu.cpp SKIP DISPLAY COPY
++int aurora_vita_skip_final_depth = 1;  // 03.90 vita_menu.cpp SKIP FINAL DEPTH STORE
+ // Totals: 0 passes with a sky, 1 moved, 2 sky draws moved, 3 opaque draws put before it, 4 kept
+ // (a sky draw that cannot move), 5 stopped by alpha writes, 6 stopped by a blended or other draw,
+ // 7 runs reordered, 8 solid draws moved ahead of a cut-out, 9 depth clears without a scene,
+-// 10 empty scenes dropped.
+-unsigned aurora_vita_order_stats[11];
++// 10 empty scenes dropped, 11 display copies replaced by their clear, 12 made, 13 frames whose last
++// depth was not stored, 14 passes with a sky that did not begin from a cleared depth.
++unsigned aurora_vita_order_stats[15];
+ extern int aurora_vita_carry_cleared_depth;
+ }
+ namespace aurora::gx::fifo { // command_processor.cpp
+@@ -1774,7 +1798,11 @@
+     m_viewport = m_scissor = nullptr;
+     m_phase = m_emittedPhase = -1;
+ 
+-    const size_t skyEnd = aurora_vita_sky_late && pass.clearDepth && pass.clearDepthValue == 0.f && gx::UseReversedZ ? find_sky(pass) : 0;
++    size_t skyEnd = aurora_vita_sky_late ? find_sky(pass) : 0;
++    if (skyEnd && !(pass.clearDepth && pass.clearDepthValue == 0.f && gx::UseReversedZ)) {
++      vita_order_count(14);
++      skyEnd = 0;
++    }
+     bool sky = skyEnd != 0;
+     if (sky) {
+       for (size_t i = 0; i < skyEnd; ++i)
+@@ -1994,15 +2022,35 @@
+   unsigned m_skyDraws = 0;
+ };
+ 
++// 03.90 SKIP DISPLAY COPY (common.hpp).
++bool vita_replace_display_copy(bool clearColor, bool clearAlpha, bool clearDepth, const Vec4<float>& color, float depth) noexcept {
++  if (!aurora_vita_skip_display_copy || !has_current_render_pass())
++    return false;
++  auto& pass = g_renderPasses[g_currentRenderPass];
++  const bool fresh = !g_inOffscreen && pass.clearColor && pass.clearDepth && !pass.resolve.target && (!clearDepth || pass.clearDepthValue == depth) &&
++                     std::none_of(pass.commands.begin(), pass.commands.end(), [](const Command& cmd) { return cmd.type == CommandType::Draw; });
++  if (!fresh) {
++    vita_order_count(12);
++    return false;
++  }
++  const auto old = pass.clearColorValue;
++  pass.clearColorValue = {clearColor ? color.x() : old.x(), clearColor ? color.y() : old.y(), clearColor ? color.z() : old.z(), clearAlpha ? color.w() : old.w()};
++  vita_order_count(11);
++  return true;
++}
++
+ static bool vita_has_draws(const RenderPass& pass) {
+   return std::any_of(pass.commands.begin(), pass.commands.end(), [](const Command& cmd) { return cmd.type == CommandType::Draw; });
+ }
+ 
+ // 03.89 SKIP EMPTY SCENES. A pass that only clears its target and is copied nowhere (what is left
+-// after the last copy of an offscreen image) shows nothing if no later pass continues on it.
++// after the last copy of an offscreen image) shows nothing if no later pass continues on it. The
++// clear is often a clear draw (a copy that leaves the alpha alone), which counts as no draw here.
+ static bool vita_empty_pass(const std::vector<RenderPass>& passes, u32 index) {
+   const auto& pass = passes[index];
+-  if (!aurora_vita_skip_empty_scenes || !pass.clearColor || !pass.clearDepth || pass.resolve.target || pass.pairedResolve.target || vita_has_draws(pass))
++  if (!aurora_vita_skip_empty_scenes || pass.resolve.target || pass.pairedResolve.target ||
++      std::any_of(pass.commands.begin(), pass.commands.end(),
++                  [](const Command& cmd) { return cmd.type == CommandType::Draw && cmd.data.draw.type != ShaderType::Clear; }))
+     return false;
+   // The EFB is kept across frames: only targets the frame's last pass does not use.
+   if (passes.back().color == pass.color || passes.back().depth == pass.depth)
+diff --git a/lib/gfx/common.hpp b/lib/gfx/common.hpp
+--- a/lib/gfx/common.hpp
++++ b/lib/gfx/common.hpp
+@@ -386,6 +386,11 @@
+ 
+ // Keep the EFB contents at the next begin_frame() instead of clearing them.
+ void preserve_next_efb_frame() noexcept;
++#ifdef TWW_GXM_RUNTIME_SHADERS
++// 03.90 SKIP DISPLAY COPY: when the current pass has only been cleared, a display copy that clears
++// is just that clear. False: make the copy.
++bool vita_replace_display_copy(bool clearColor, bool clearAlpha, bool clearDepth, const Vec4<float>& color, float depth) noexcept;
++#endif
+ 
+ void begin_offscreen(uint32_t width, uint32_t height);
+ void end_offscreen();
+diff --git a/lib/gfx/depth_peek.cpp b/lib/gfx/depth_peek.cpp
+--- a/lib/gfx/depth_peek.cpp
++++ b/lib/gfx/depth_peek.cpp
+@@ -175,6 +175,15 @@
+ }
+ #endif
+ 
++#ifdef TWW_GXM_RUNTIME_SHADERS
++bool vita_depth_wanted() noexcept {
++  if (!g_pending.data.empty())
++    return true;
++  std::lock_guard lock{g_mutex};
++  return g_snapshotRequested;
++}
++#endif
++
+ void encode_frame_snapshot(const gl::TexturePtr& depth, uint32_t width, uint32_t height, const FrameMapping& mapping) noexcept {
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+   if (!g_pending.data.empty()) {
+diff --git a/lib/gfx/depth_peek.hpp b/lib/gfx/depth_peek.hpp
+--- a/lib/gfx/depth_peek.hpp
++++ b/lib/gfx/depth_peek.hpp
+@@ -23,6 +23,10 @@
+ FrameMapping capture_frame_mapping() noexcept;
+ 
+ // Render thread.
++#ifdef TWW_GXM_RUNTIME_SHADERS
++// 03.90, render thread: encode_frame_snapshot would read this frame's depth or finish a readback.
++bool vita_depth_wanted() noexcept;
++#endif
+ void encode_frame_snapshot(const gl::TexturePtr& depth, uint32_t width, uint32_t height, const FrameMapping& mapping) noexcept;
+ void after_submit() noexcept;
+ 

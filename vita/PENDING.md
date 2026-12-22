@@ -1355,3 +1355,14 @@ Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH
 - La copia 0x8920bfc0 (320x240) no se usa, pero cada 8 imágenes se rehace y parte la escena (~8 ms en esa
   imagen): estudiar cómo evitarla.
 - Siguiente en GPU: vértices contra píxeles del follaje (GPU HW PROFILE). Siguiente en CPU: hilo del juego.
+
+## 03.89 probada (22 dic) — sin ganancia: dos opciones no actuaban (ver README 03.90)
+
+## 03.90 (por probar) — SKIP DISPLAY COPY, SKIP FINAL DEPTH STORE
+
+- Puntos 2 y 4, por defecto, fps. En el punto 4 debería notarse: ahí limita la GPU.
+- Punto 4 con GPU TIMING: todo ON, y solo SKY AFTER GROUND en OFF. Comparar con `vita-cloud-fit
+  avg_rect_pct` parecido: el tamaño de las nubes cambia 1-4 ms.
+- `vita-scenes-saved`: `spared` = `frames`, `made` = 0, `unstored` > 0. `vita-draw-order`: `moved` = `passes`.
+- Imagen: cielo, sol y destello (lee la profundidad), pantallas de carga, fundidos, menús, fotos.
+- El punto 2 lo limita el hilo del juego (45,8 ms de CPU).

@@ -45,7 +45,7 @@ void aurora_vita_set_auto_mips(int enabled);      // mh3-aurora-vita-auto-mips.p
 void aurora_vita_set_fog(int mode);
 int aurora_vita_shaders_compiling();
 extern int tww_vita_fast_grass_enabled;
-extern "C" int aurora_vita_sky_late, aurora_vita_solid_first, aurora_vita_skip_empty_scenes; // 03.89 aurora common.cpp
+extern "C" int aurora_vita_sky_late, aurora_vita_solid_first, aurora_vita_skip_empty_scenes, aurora_vita_skip_display_copy, aurora_vita_skip_final_depth; // 03.89 aurora common.cpp
 extern "C" int tww_vita_static_plants; // 03.87 d_grass.cpp STATIC PLANT BATCHES
 extern "C" int aurora_vita_fast_list_tables; // 03.86 command_processor.cpp FAST LIST TABLES
 extern "C" int tww_vita_gd_own_lock; // 03.86 vita_cores.cpp MODEL LISTS WITHOUT OS LOCK
@@ -405,7 +405,9 @@ const Item kItems[] = {
     {"shadow_half_rate", "SHADOW SHAPES EVERY 2ND FRAME", &tww_vita_shadow_half_rate, kOnOff, 2, ON_OFF, 1},
     {"shadow_offscreen", "SHADOWS IN OWN TARGET", &tww_vita_shadow_offscreen, kOnOff, 2, ON_OFF, 1},
     {"tex_alias", "SHARE TEXTURE READS", &g_texAlias, kOnOff, 2, ON_OFF, 1},
+    {"skip_display_copy", "SKIP DISPLAY COPY", &aurora_vita_skip_display_copy, kOnOff, 2, ON_OFF, 1},
     {"skip_empty_scenes", "SKIP EMPTY SCENES", &aurora_vita_skip_empty_scenes, kOnOff, 2, ON_OFF, 1},
+    {"skip_final_depth", "SKIP FINAL DEPTH STORE", &aurora_vita_skip_final_depth, kOnOff, 2, ON_OFF, 1},
     {"skip_intro", "SKIP INTRO (NEXT START)", &g_skipIntro, kOnOff, 2, ON_OFF, 0},
     {"skip_matrix_arrays", "SKIP MATRIX ARRAYS", &aurora_vita_skip_matrix_arrays, kOnOff, 2, ON_OFF, 1},
     {"noop_alpha_test", "SKIP NO-OP ALPHA TEST", &aurora_vita_noop_alpha_test, kOnOff, 2, ON_OFF, 1},

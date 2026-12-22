@@ -247,6 +247,8 @@ extern "C" const char* aurora_vita_gpu_profile_skip_name(int skip);
 extern "C" int aurora_vita_gpu_profile_skip();
 extern "C" int aurora_vita_gpu_profile_skip_count();
 extern "C" int tww_vita_gpu_profile;
+extern "C" int aurora_vita_sky_late, aurora_vita_solid_first, aurora_vita_skip_empty_scenes, aurora_vita_skip_display_copy, aurora_vita_skip_final_depth;
+extern "C" unsigned aurora_vita_order_stats[15];
 extern "C" int tww_vita_shadow_scissor, tww_vita_sky_alpha_skip;
 extern "C" unsigned tww_vita_shadow_scissor_draws, tww_vita_shadow_scissor_full, tww_vita_shadow_scissor_skipped;
 extern "C" unsigned long long tww_vita_shadow_scissor_area_ppm;
@@ -439,6 +441,16 @@ extern "C" void pc_frame_end()
                       unsigned(drops), unsigned(sync_drains), unsigned(backlog >> 10));
             probe_log(boot_log, "vita-carry-cleared-depth enabled=%d scenes_per_frame=%.2f\n", aurora_vita_carry_cleared_depth,
                       aurora_vita_carried_depth_scenes() / double(submitted ? submitted : 1));
+            {
+                // 03.89/03.90, always in the log: totals of this window (aurora common.cpp).
+                unsigned o[15];
+                for (int k = 0; k < 15; ++k)
+                    o[k] = __atomic_exchange_n(&aurora_vita_order_stats[k], 0u, __ATOMIC_RELAXED);
+                probe_log(boot_log, "vita-draw-order sky_late=%d passes=%u moved=%u sky_draws=%u ahead=%u kept=%u no_clear=%u stop_alpha=%u stop_other=%u solid_first=%d runs=%u solids=%u frames=%u\n",
+                          aurora_vita_sky_late, o[0], o[1], o[2], o[3], o[4], o[14], o[5], o[6], aurora_vita_solid_first, o[7], o[8], unsigned(submitted));
+                probe_log(boot_log, "vita-scenes-saved empty=%d depth_clears=%u dropped=%u display_copy=%d spared=%u made=%u final_depth=%d unstored=%u frames=%u\n",
+                          aurora_vita_skip_empty_scenes, o[9], o[10], aurora_vita_skip_display_copy, o[11], o[12], aurora_vita_skip_final_depth, o[13], unsigned(submitted));
+            }
             probe_log(boot_log, "vita-masked-no-fog enabled=%d draws_per_frame=%.1f\n", aurora_vita_masked_no_fog,
                       aurora_vita_masked_no_fog_draws() / double(submitted ? submitted : 1));
         }
