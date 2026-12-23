@@ -56,6 +56,7 @@ extern "C" int aurora_vita_worker_helper; // 03.83 vita_fill.cpp WORKER HELPER
 extern "C" int tww_vita_cut_grass_leaves; // 03.98 vita_particle_census.cpp CUT GRASS LEAVES
 extern "C" int aurora_vita_skip_offscreen; // 03.99 command_processor.cpp SKIP OFF-SCREEN SHAPES
 extern "C" int tww_vita_audio_away; // 04.01 vita_cores.cpp AUDIO OFF PAINTER CORE
+extern "C" int aurora_vita_list_memo, aurora_vita_pipe_memo; // 04.02 aurora command_processor.cpp REMEMBER...
 extern "C" int aurora_vita_fast_state; // 04.01 aurora command_processor.cpp FAST WORKER STATE
 extern "C" int tww_vita_samples; // 04.00 vita_samples.cpp WORKER SAMPLES
 extern "C" int tww_vita_sound_buffer; // 03.98 AI.cpp SOUND BUFFER
@@ -406,7 +407,9 @@ const Item kItems[] = {
     {"prepared_shapes", "PREPARED ROOM SHAPES", &g_preparedShapes, kOnOff, 2, ON_OFF, 1, 0},
     {"n2d_same_skip", "QUAD CACHE SAME-VALUE SKIP", &aurora_vita_n2d_same_skip, kOnOff, 2, ON_OFF, 1},
     {"real_shadows", "REAL SHADOWS", &tww_vita_real_shadows, kShadowModes, 3, SHADOWS, 1, -1, 0},
+    {"list_memo", "REMEMBER MATERIAL LISTS", &aurora_vita_list_memo, kOnOff, 2, ON_OFF, 1},
     {"native_tex_memo", "REMEMBER NATIVE TEXTURES", &g_nativeTexMemo, kOnOff, 2, ON_OFF, 1},
+    {"pipe_memo", "REMEMBER PIPELINES", &aurora_vita_pipe_memo, kOnOff, 2, ON_OFF, 1},
     {"render_thread", "RENDER THREAD", &g_renderThread, kOnOff, 2, ON_OFF, 1},
     {"room_arrays", "RESIDENT ROOM GEOMETRY", &g_roomArrays, kOnOff, 2, ON_OFF, 1, 0},
     {"material_bindings", "REUSE MATERIAL BINDINGS", &g_materialBindings, kOnOff, 2, ON_OFF, 1, 0},

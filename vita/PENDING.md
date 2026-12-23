@@ -1457,3 +1457,10 @@ Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH
 - El fotograma del juego es painter + ~15 ms (cámara, HUD, pasada de dibujo): para 33 ms, painter a ~18.
 - El hilo del juego, mientras espera, podría hacer parte del trabajo del ayudante de modelos.
 - Worker, siguientes: grupos de texturas (clave de 176 bytes + XXH3 por dibujo), despacho, pipeline.
+
+## Tras la 04.02
+
+- `vita-memos`: `short` mucho mayor que `made`, `found` que `new`, y `wrong` = 0. En `vita-samples-worker`,
+  `replay` (3,8 ms) y `pipe_*` (2,6 ms) deberían bajar.
+- Worker, siguientes: despacho (3,6), XF (3), grupos de texturas (2,8), inmediatos (2,7), uniformes (4,3).
+- Juego: queda la espera a que el painter salga del cielo (~7,5 ms).
