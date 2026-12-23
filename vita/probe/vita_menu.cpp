@@ -55,6 +55,7 @@ extern "C" int aurora_vita_skip_matrix_arrays; // 03.84 GXGeometry.cpp SKIP MATR
 extern "C" int aurora_vita_worker_helper; // 03.83 vita_fill.cpp WORKER HELPER
 extern "C" int tww_vita_cut_grass_leaves; // 03.98 vita_particle_census.cpp CUT GRASS LEAVES
 extern "C" int aurora_vita_skip_offscreen; // 03.99 command_processor.cpp SKIP OFF-SCREEN SHAPES
+extern "C" int tww_vita_samples; // 04.00 vita_samples.cpp WORKER SAMPLES
 extern "C" int tww_vita_sound_buffer; // 03.98 AI.cpp SOUND BUFFER
 extern "C" int aurora_vita_light_quads; // 03.98 aurora renderer.cpp LIGHT QUADS
 extern "C" int tww_vita_draw_overlap; // 03.93 vita_overlap.cpp DRAW OVERLAP
@@ -439,6 +440,7 @@ const Item kItems[] = {
     {"guest_writes", "TRACK TEXTURE WRITES", &g_guestWrites, kOnOff, 2, ON_OFF, 1},
     {"weather_batch", "WEATHER BATCH", &tww_vita_weather_batch, kOnOff, 2, ON_OFF, 1},
     {"worker_helper2", "WORKER HELPER", &aurora_vita_worker_helper, kOnOff, 2, ON_OFF, 0}, // 03.84: OFF, no gain (03.83 log)
+    {"worker_samples", "WORKER SAMPLES (LOG)", &tww_vita_samples, kOnOff, 2, ON_OFF, 1},
 };
 constexpr int kCount = int(sizeof kItems / sizeof kItems[0]);
 

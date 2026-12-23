@@ -1444,3 +1444,9 @@ Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH
 - `vita-offscreen-shapes`: cuántas formas se saltan en los puntos 2 y 4 y cuánto baja `worker_run` (~41 ms).
 - Si se saltan pocas, seguir con el coste por dibujo: en `opa`, ~15-17 ms para ~255-295 dibujos.
 - El hilo del juego (~41 ms de CPU) limita justo después: aligerar los dos a la vez.
+
+## Tras la 04.00
+
+- Con `vita-samples-*` elegir qué reescribir en el worker y en el hilo del juego (los dos a ~39-40 ms; objetivo 33).
+- Candidatos: buscar el pipeline sin rellenar ni comparar la configuración entera (~250 veces por fotograma,
+  ~10 us cada una con el perfil activado), uniformes (~4,7 ms), grupos de texturas (~3,1 ms).

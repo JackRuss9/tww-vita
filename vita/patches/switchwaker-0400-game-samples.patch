@@ -1,0 +1,70 @@
+diff --git a/game/src/f_pc/f_pc_manager.cpp b/game/src/f_pc/f_pc_manager.cpp
+--- a/game/src/f_pc/f_pc_manager.cpp
++++ b/game/src/f_pc/f_pc_manager.cpp
+@@ -48,6 +48,14 @@
+ extern "C" unsigned long long tww_vita_prof_now(void);
+ extern "C" void tww_vita_prof_proc(int name, int draw, unsigned long long us);
+ static int s_vitaProfDepth;
++// 04.00 WORKER SAMPLES (vita_samples.cpp) for this thread: a process's name (0x1000 in its draw
++// call), or 0x2000 + the stage of the frame.
++extern "C" volatile unsigned tww_vita_game_zone;
++struct VitaGameZone {
++    unsigned prev;
++    explicit VitaGameZone(unsigned zone) : prev(tww_vita_game_zone) { tww_vita_game_zone = zone; }
++    ~VitaGameZone() { tww_vita_game_zone = prev; }
++};
+ 
+ // 03.93 DRAW OVERLAP (vita_overlap.h, vita_overlap.cpp): the painter beside the actors.
+ #include "vita_overlap.h"
+@@ -106,6 +114,7 @@
+ static unsigned long long s_vitaProfChild[32];
+ static BOOL vita_prof_call(void* i_proc, int draw) {
+     base_process_class* proc = (base_process_class*)i_proc;
++    VitaGameZone zone((draw ? 0x1000u : 0u) | (unsigned(proc->mProcName) & 0xFFFu));
+     const int depth = s_vitaProfDepth;
+     if (!tww_vita_cpu_profile || depth >= 32)
+         return draw ? fpcDw_Execute(proc) : fpcEx_Execute(proc);
+@@ -362,6 +371,9 @@
+ /* 8003EC84-8003ED90       .text fpcM_Management__FPFv_vPFv_v */
+ void fpcM_Management(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack2) {
+     MtxInit();
++#if defined(__vita__)
++    VitaGameZone zone(0x2001); // painter: launch, or all of it
++#endif
+ 
+ #if VERSION == VERSION_DEMO
+     cAPIGph_Painter();
+@@ -377,6 +389,9 @@
+     cAPIGph_Painter();
+ #endif
+ #endif
++#if defined(__vita__)
++    tww_vita_game_zone = 0x2002; // deletes, priorities, creates, the first callback
++#endif
+     fpcDt_Handler();
+     if (!fpcPi_Handler())
+         JUT_ASSERT(VERSION_SELECT(460, 490, 548, 547), 0);
+@@ -389,12 +404,15 @@
+ 
+ #if defined(__vita__)
+     const unsigned long long vitaExecStart = tww_vita_prof_now();
++    tww_vita_game_zone = 0x2003; // the execute pass outside the processes
+ #endif
+     fpcEx_Handler((fpcLnIt_QueueFunc)fpcM_Execute);
+ #if defined(__vita__)
++    tww_vita_game_zone = 0x2004; // waiting for the painter
+     TWW_OVERLAP_JOIN(TWW_JOIN_DRAW_PASS);
+     const unsigned long long vitaDrawStart = tww_vita_prof_now();
+     tww_vita_prof_proc(-1, 0, vitaDrawStart - vitaExecStart);
++    tww_vita_game_zone = 0x2005; // the draw pass outside the processes
+ #endif
+ #if TARGET_PC
+     // COS_FPS60_TEST (game_hooks.h, docs/FPS60_PLAN.md step A): paint A is presented here, after
+@@ -412,6 +430,7 @@
+ #if defined(__vita__)
+     const unsigned long long vitaCb2Start = tww_vita_prof_now();
+     tww_vita_prof_proc(-1, 1, vitaCb2Start - vitaDrawStart);
++    tww_vita_game_zone = 0x2006; // the second callback and the end
+ #endif
+ 
+     if (callBack2 != NULL)
