@@ -53,7 +53,7 @@ extern "C" int tww_vita_model_recorder; // 03.85 vita_model_recorder.cpp MODELS 
 extern "C" int aurora_vita_fast_registers; // 03.84 command_processor.cpp FAST REGISTERS
 extern "C" int aurora_vita_skip_matrix_arrays; // 03.84 GXGeometry.cpp SKIP MATRIX ARRAYS
 extern "C" int aurora_vita_worker_helper; // 03.83 vita_fill.cpp WORKER HELPER
-extern "C" int tww_vita_cut_grass_test; // 03.96 vita_particle_census.cpp
+extern "C" int tww_vita_hide_near_leaves; // 03.96 vita_particle_census.cpp
 extern "C" int tww_vita_draw_overlap; // 03.93 vita_overlap.cpp DRAW OVERLAP
 extern "C" int tww_vita_sleeping_threads; // 03.83 vita_cores.cpp SLEEPING THREADS
 extern "C" int aurora_vita_fast_lists; // 03.82 command_processor.cpp FAST LIST CALLS
@@ -263,7 +263,7 @@ struct AutoRes {
     uint64_t blockedUntil = 0;
 } g_auto;
 
-enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS, WINDFALL_GXM, WEATHER, HOUR, FLOAT_IND, SPEED, PLACE, PROFILE, MEGABYTES, SCISSOR, OVERLAP, GRASS_TEST };
+enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS, WINDFALL_GXM, WEATHER, HOUR, FLOAT_IND, SPEED, PLACE, PROFILE, MEGABYTES, SCISSOR, OVERLAP };
 struct Item {
     const char* key;
     const char* label;
@@ -285,7 +285,6 @@ const int kFloatInd[] = {2, 1, 0};
 const int kProfileSets[] = {0, 1, 2}; // 02.97 GPU PROFILE AUTO: OFF, ALL, CLOUDS
 const int kParamBuffers[] = {16, 24, 32}; // 02.98 GXM parameter buffer (MB)
 const int kScissorModes[] = {2, 1, 0}; // 03.03 SHADOW SCISSOR: FOOTPRINT, RECEIVERS, OFF
-const int kGrassTest[] = {0, 1, 2}; // 03.96 CUT GRASS TEST: NORMAL, TINY, HIDDEN
 const int kOverlapModes[] = {2, 1, 0}; // 03.93 DRAW OVERLAP: ON, SERIAL, OFF
 const int kShadowModes[] = {1, 2, 0};
 const int kGxThread[] = {0, 1, 2};
@@ -322,7 +321,6 @@ const Item kItems[] = {
     {"cmpr_bc1", "CMPR AS DXT1 (NEXT START)", &g_cmprBc1, kOnOff, 2, ON_OFF, 1, -1, -1, 0, 0},
     {"core_layout", "CORE LAYOUT (NEXT START)", &tww_vita_core_layout, kOnOff, 2, CORES, 1},
     {"cpu_profile", "CPU PROFILE (LOG)", &tww_vita_cpu_profile, kOnOff, 2, ON_OFF, 0},
-    {"cut_grass_test", "CUT GRASS TEST", &tww_vita_cut_grass_test, kGrassTest, 3, GRASS_TEST, 0},
     {"demo_realtime", "CUTSCENES IN REAL TIME", &tww_vita_demo_realtime, kOnOff, 2, ON_OFF, 1},
     {"draw_distance", "DRAW DISTANCE", &tww_vita_draw_distance, kDistances, 4, PERCENT, 100, -1, 35},
     {"draw_overlap", "DRAW OVERLAP", &tww_vita_draw_overlap, kOverlapModes, 3, OVERLAP, 0},
@@ -358,6 +356,7 @@ const Item kItems[] = {
     {"begin_census", "GXBEGIN CENSUS (LOG)", &aurora_vita_begin_census, kOnOff, 2, ON_OFF, 1},
     {"native_room", "GXM DIRECT", &g_nativeRoom, kNativeGxm, 4, WINDFALL_GXM, 3, 0},  // 02.55: WORLD by default
     {"half_colour", "HALF PRECISION COLOUR (NEXT START)", &g_halfColour, kOnOff, 2, ON_OFF, 1, -1, -1, 0},
+    {"hide_near_leaves", "HIDE LEAVES ON CAMERA", &tww_vita_hide_near_leaves, kOnOff, 2, ON_OFF, 1},
     {"magma_batch", "LAVA BUBBLES IN ONE DRAW", &tww_vita_magma_batch, kOnOff, 2, ON_OFF, 1},
     {"link_native", "LINK NATIVE", &tww_vita_link_native, kOnOff, 2, ON_OFF, 1},
     {"list_census", "LIST CENSUS (LOG)", &aurora_vita_list_census, kOnOff, 2, ON_OFF, 0},
@@ -780,8 +779,6 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
         }
         else if (it.shown == FLOAT_IND)
             std::snprintf(v, sizeof v, "%s", *it.value == 2 ? "ALL" : *it.value ? "ONE STAGE" : "OFF");
-        else if (it.shown == GRASS_TEST)
-            std::snprintf(v, sizeof v, "%s", *it.value == 0 ? "NORMAL" : *it.value == 1 ? "TINY" : "HIDDEN");
         else if (it.shown == OVERLAP)
             std::snprintf(v, sizeof v, "%s", *it.value == 0 ? "OFF" : *it.value == 1 ? "SERIAL" : "ON");
         else if (it.shown == SCISSOR)

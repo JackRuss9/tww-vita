@@ -1424,3 +1424,11 @@ Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH
 - `painter_us` debería bajar de 31 a ~22-24 ms. Escuchar el sonido (audio por detrás del painter).
 - Hierba con CUT GRASS TEST: si TINY quita los tirones, es relleno; si no los quita y HIDDEN sí, el coste es
   por quad; si ninguno, no son las hojas. Quitar la opción cuando se sepa.
+
+## 03.96 probada (23 dic) — +2,5 fps sobre la 03.95; limita el worker; cortes de sonido
+
+## 03.97 (por probar)
+
+- Sonido con DRAW OVERLAP ON (`vita-audio`). Ataques circulares: sin fotogramas de 150-250 ms.
+- Siguiente: worker, 39 y 42,5 ms. Con CPU PROFILE en los dos puntos, y pensar en resolver el estado de cada
+  material una vez (5,5 comandos de Aurora y 31 de BP por dibujo en `opa`) o repartirlo.

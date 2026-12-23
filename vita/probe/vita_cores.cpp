@@ -39,6 +39,14 @@ extern "C" int tww_vita_core3 = 0;       // CapUnlocker opened core 3
 
 extern "C" unsigned tww_vita_helper_cpu_mask() { return g_helperMask; }
 
+// 03.97: the threads that make the sound go first. Every thread of the pthread library runs at 159;
+// 03.96 put the painter (157) and the model helper (158) before them, and the sound broke up at times.
+// The DMA clock (154) hands out finished blocks, JAudio and the DSP (155) make the next ones.
+extern "C" void tww_vita_audio_priority(int clock)
+{
+    sceKernelChangeThreadPriority(sceKernelGetThreadId(), clock ? 154 : 155);
+}
+
 // Called once the settings are read, before any helper thread starts.
 extern "C" void tww_vita_cores_setup()
 {

@@ -43,6 +43,7 @@ extern "C" void aurora_vita_prepared_shape_stats(uint32_t* mode, uint32_t* draws
                                                  uint32_t* cdram_mode, uint32_t* cdram_draws, uint32_t* cdram_bytes);
 extern "C" void tww_vita_census_report(int fd, unsigned frames, void (*log)(int, const char *, ...)); // 03.95
 extern "C" void tww_vita_census_frame();
+extern "C" unsigned tww_vita_audio_late, tww_vita_audio_gap_us, tww_vita_audio_dry; // 03.97 AI.cpp
 extern "C" void tww_vita_overlap_report(int fd, void (*log)(int, const char *, ...)); // 03.93 vita_overlap.cpp
 extern "C" void tww_vita_perf_totals(unsigned long long *out, unsigned int count);
 extern "C" unsigned long long aurora_vita_fifo_drain_us();
@@ -457,6 +458,10 @@ extern "C" void pc_frame_end()
             }
             tww_vita_overlap_report(boot_log, probe_log); // 03.93
             tww_vita_census_report(boot_log, submitted, probe_log); // 03.95
+            // 03.97: passes of the audio clock over 5 ms apart, the longest gap, and blocks that came
+            // when the output had already run out.
+            probe_log(boot_log, "vita-audio late_5ms=%u max_gap_us=%u dry=%u\n", tww_vita_audio_late, tww_vita_audio_gap_us, tww_vita_audio_dry);
+            tww_vita_audio_late = tww_vita_audio_gap_us = tww_vita_audio_dry = 0;
             probe_log(boot_log, "vita-masked-no-fog enabled=%d draws_per_frame=%.1f\n", aurora_vita_masked_no_fog,
                       aurora_vita_masked_no_fog_draws() / double(submitted ? submitted : 1));
         }

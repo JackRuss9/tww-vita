@@ -9,10 +9,12 @@
 
 extern "C" void GXGetProjectionv(float* p);
 
-// 03.96 CUT GRASS TEST (vita_menu.cpp), to find what the GPU spends its time on: the leaves of cut
-// and trampled grass drawn as always (0), at an eighth of their size (1: as many quads, hardly any
-// pixels) or not at all (2).
-extern "C" int tww_vita_cut_grass_test = 0;
+// 03.97 HIDE LEAVES ON CAMERA (vita_menu.cpp). The leaves of cut grass that fly past the camera cover
+// large parts of the screen, one over another: 12 screens' worth in the worst frame of the 03.96 log,
+// and frames of 176-247 ms, none with the same leaves at an eighth of their size. One that covers
+// more than a tenth of the screen by itself is not drawn.
+extern "C" int tww_vita_hide_near_leaves = 1;
+constexpr float kNearLeaf = 0.10f;
 
 namespace {
 struct Effect { unsigned short id; unsigned quads; float screens, nearest; };
@@ -23,58 +25,53 @@ unsigned g_frameQuads, g_peakQuads, g_quads;
 float g_frameScreens, g_peakScreens, g_screens;
 float g_proj[7];
 Effect* g_current;
-bool g_shrink;
-float g_small[20];
+bool g_leaves;
+unsigned g_hidden;
+float g_hiddenScreens;
 }
 
-extern "C" int tww_vita_census_emitter(unsigned id)
+extern "C" void tww_vita_census_emitter(unsigned id)
 {
     // ID_IT_JN_O_KUSA_KEN / RUN, their scene versions, and the round attack's.
-    const bool grass = id == 0x03DA || id == 0x03DB || id == 0x805D || id == 0x805E || id == 0x0021 || id == 0x0024;
-    g_shrink = grass && tww_vita_cut_grass_test == 1;
-    if (grass && tww_vita_cut_grass_test == 2)
-        return 0;
+    g_leaves = id == 0x03DA || id == 0x03DB || id == 0x805D || id == 0x805E || id == 0x0021 || id == 0x0024;
     GXGetProjectionv(g_proj);
     g_current = nullptr;
     if (g_proj[0] != 0.0f) // the 2D ones
-        return 1;
+        return;
     for (int i = 0; i < g_frameCount; ++i)
         if (g_frame[i].id == id) {
             g_current = &g_frame[i];
-            return 1;
+            return;
         }
     if (g_frameCount < kEffects) {
         g_current = &g_frame[g_frameCount++];
         *g_current = Effect{static_cast<unsigned short>(id), 0, 0.0f, 1.0e9f};
     }
+}
+
+static float quad_screens(Effect* e, const float* q);
+
+// q: four corners of x, y, z, s, t; m takes them to view space. 0: do not draw it.
+extern "C" int tww_vita_census_quad(const float* q, const float m[3][4])
+{
+    Effect* e = g_current;
+    if (!e)
+        return 1;
+    float v[20];
+    for (int i = 0; i < 20; i += 5)
+        for (int k = 0; k < 3; ++k)
+            v[i + k] = m[k][0] * q[i] + m[k][1] * q[i + 1] + m[k][2] * q[i + 2] + m[k][3];
+    const float screens = quad_screens(e, v);
+    if (g_leaves && tww_vita_hide_near_leaves && screens > kNearLeaf) {
+        ++g_hidden;
+        g_hiddenScreens += screens;
+        return 0;
+    }
+    e->screens += screens;
     return 1;
 }
 
-static void count_quad(Effect* e, const float* q);
-
-// q: four corners of x, y, z, s, t; m takes them to view space.
-extern "C" const float* tww_vita_census_quad(const float* q, const float m[3][4])
-{
-    if (g_shrink) {
-        float c[3] = {0.0f, 0.0f, 0.0f};
-        for (int i = 0; i < 20; ++i)
-            if (i % 5 < 3)
-                c[i % 5] += q[i] * 0.25f;
-        for (int i = 0; i < 20; ++i)
-            g_small[i] = i % 5 < 3 ? c[i % 5] + (q[i] - c[i % 5]) * 0.125f : q[i];
-        q = g_small;
-    }
-    if (Effect* e = g_current) {
-        float v[20];
-        for (int i = 0; i < 20; i += 5)
-            for (int k = 0; k < 3; ++k)
-                v[i + k] = m[k][0] * q[i] + m[k][1] * q[i + 1] + m[k][2] * q[i + 2] + m[k][3];
-        count_quad(e, v);
-    }
-    return q;
-}
-
-static void count_quad(Effect* e, const float* q)
+static float quad_screens(Effect* e, const float* q)
 {
     ++e->quads;
     float x[4], y[4], low[2] = {1.0e9f, 1.0e9f}, high[2] = {-1.0e9f, -1.0e9f};
@@ -98,8 +95,8 @@ static void count_quad(Effect* e, const float* q)
     const float cw = (high[0] < 1.0f ? high[0] : 1.0f) - (low[0] > -1.0f ? low[0] : -1.0f);
     const float ch = (high[1] < 1.0f ? high[1] : 1.0f) - (low[1] > -1.0f ? low[1] : -1.0f);
     if (w <= 0.0f || h <= 0.0f || cw <= 0.0f || ch <= 0.0f)
-        return;
-    e->screens += area * (cw / w) * (ch / h) * 0.25f; // the screen is 2 x 2
+        return 0.0f;
+    return area * (cw / w) * (ch / h) * 0.25f; // the screen is 2 x 2
 }
 
 // Every frame, once the painter has finished.
@@ -123,13 +120,14 @@ extern "C" void tww_vita_census_frame()
     g_current = nullptr;
 }
 
-// vita-particle-census: CUT GRASS TEST, quads and screens (x100) per frame; of the peak frame, the same and its
-// effects, id:quads:screens x100:distance of the nearest corner.
+// vita-particle-census: leaves hidden and their screens (x100, both of the whole
+// window), quads and screens (x100) per frame; of the peak frame, the same and its effects, id:quads:screens x100:distance of the nearest corner.
 extern "C" void tww_vita_census_report(int fd, unsigned frames, void (*log)(int, const char*, ...))
 {
     char line[420];
     const unsigned f = frames ? frames : 1;
-    int n = std::snprintf(line, sizeof line, "vita-particle-census grass_test=%d quads=%u screens_x100=%u peak_quads=%u peak_screens_x100=%u", tww_vita_cut_grass_test, g_quads / f,
+    int n = std::snprintf(line, sizeof line, "vita-particle-census hide_leaves=%d hidden=%u hidden_screens_x100=%u quads=%u screens_x100=%u peak_quads=%u peak_screens_x100=%u", tww_vita_hide_near_leaves, g_hidden,
+                          unsigned(g_hiddenScreens * 100.0f), g_quads / f,
                           unsigned(g_screens * 100.0f / f), g_peakQuads, unsigned(g_peakScreens * 100.0f));
     for (int k = 0; k < 8; ++k) {
         Effect* best = nullptr;
@@ -143,6 +141,8 @@ extern "C" void tww_vita_census_report(int fd, unsigned frames, void (*log)(int,
         best->quads = 0;
     }
     log(fd, "%s\n", line);
+    g_hidden = 0;
+    g_hiddenScreens = 0.0f;
     g_peakCount = 0;
     g_peakQuads = g_quads = 0;
     g_peakScreens = g_screens = 0.0f;
