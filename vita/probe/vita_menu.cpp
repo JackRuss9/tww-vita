@@ -64,6 +64,7 @@ extern "C" int tww_vita_samples; // 04.00 vita_samples.cpp WORKER SAMPLES
 extern "C" int tww_vita_sound_buffer; // 03.98 AI.cpp SOUND BUFFER
 extern "C" int aurora_vita_light_quads; // 03.98 aurora renderer.cpp LIGHT QUADS
 extern "C" void tww_vita_state_request(int what); // 04.10 vita_state.cpp
+extern "C" int aurora_vita_native_fire; // 04.11 aurora command_processor.cpp
 extern "C" int tww_vita_mist_blur; // 04.09 vita_runtime_hooks.cpp
 extern "C" int aurora_vita_compiler_reserve; // 04.09 aurora runtime_shader.cpp
 extern "C" int tww_vita_defer_skinned; // 04.08 vita_overlap.cpp
@@ -402,6 +403,7 @@ const Item kItems[] = {
     {"native_arrays", "NATIVE ARRAY LISTS", &aurora_vita_native_arrays, kOnOff, 2, ON_OFF, 1},
     {"native_blocks", "NATIVE BLOCKS", &aurora_vita_native_blocks, kOnOff, 2, ON_OFF, 1},
     {"native_depth_filter", "NATIVE DEPTH FILTER", &aurora_vita_native_depth_filter, kOnOff, 2, ON_OFF, 1},
+    {"native_fire", "NATIVE FIRE", &aurora_vita_native_fire, kOnOff, 2, ON_OFF, 1},
     {"native_fog", "NATIVE FOG", &aurora_vita_native_fog, kOnOff, 2, ON_OFF, 1},
     {"native_late_texture", "NATIVE LATE TEXTURE", &aurora_vita_native_late_texture, kOnOff, 2, ON_OFF, 1},
     {"native_xf", "NATIVE MATRICES", &aurora_vita_native_xf, kOnOff, 2, ON_OFF, 1},

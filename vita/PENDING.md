@@ -1543,3 +1543,10 @@ Objetivo Initia, puntos 2 y 4: de ~42,5 a 33 ms por imagen.
 - Probar el estado guardado: misma zona, otra zona, en el barco, dentro de una mazmorra, tras reiniciar, y con Medli o Makar de compañeros.
 - Humo de Molgera: `vita-native-smoke` con `gx=0` y `particle_toon` más bajo en painter y worker.
 - FPS pendientes: interior de Hyrule, mar, sala de lava de Dragon Roost, Puppet Ganon y Ganondorf (falta log), final de Gohma (GPU).
+
+## Tras la 04.11
+
+- `kenroom` con llamas: NATIVE FIRE ON/OFF (`vita-native-fire`, `begin_frame`). También la historia de Ganondorf con fuego de Taura.
+- Puppet Ganon y Ganondorf por teletransporte.
+- Cuerdas (`vita-gx-tev`): sala de lava y puentes de Initia, en nativo.
+- Molgera: actor `dc`, 13-17 ms de CPU por imagen; falta saber en qué (los `Move()` de sus colisiones ya salen antes de tiempo).

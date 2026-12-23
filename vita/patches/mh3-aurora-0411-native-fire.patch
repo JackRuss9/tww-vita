@@ -1,0 +1,674 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -781,7 +781,7 @@
+ static u32 s_n2dStateGen = 1;
+ static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why); // 03.38, 03.41 flags
+ extern "C" int aurora_vita_native_smoke, aurora_vita_native_depth_filter; // 04.05
+-static bool vita_native_smoke(GXVtxFmt fmt, const u8* v, bool bigEndian);
++static bool vita_native_smoke(GXVtxFmt fmt, const u8* v, u32 fans, u32 step, bool bigEndian);
+ // 03.42: AUTO NATIVE IMMEDIATE draws that went by GX, by GXBegin caller (worker thread only).
+ static u32 s_immGxCaller[64], s_immGxCount[64], s_immGxWhy[64];
+ static void vita_imm_note_gx(u32 caller, u32 why) {
+@@ -1094,10 +1094,19 @@
+         // 04.05 NATIVE SMOKE: a fan of six vertices is a toon smoke particle (d_particle.cpp).
+         if ((cmd & 0xF8) == 0xA0 && aurora_vita_native_smoke && size - pos >= 2 + 6 * 36 &&
+             read_u16(data + pos, bigEndian) == 6) {
+-          if (!gfx::staging_has_space({4096u, 0, 1024u, 0}))
+-            return commandStart;
+-          if (vita_native_smoke(static_cast<GXVtxFmt>(cmd & CP_VAT_MASK), data + pos + 2, bigEndian)) {
+-            pos += 2 + 6 * 36;
++          // 04.11: the fans that follow with nothing between them share the state: one call for all.
++          constexpr u32 kFan = 3 + 6 * 36, kMaxFans = 32;
++          u32 fans = 1;
++          while (fans < kMaxFans && size - pos >= 2 + 6 * 36 + fans * kFan && data[pos - 1 + fans * kFan] == cmd &&
++                 read_u16(data + pos + fans * kFan, bigEndian) == 6)
++            ++fans;
++          if (!gfx::staging_has_space({2048u + fans * 2u * 4u * 44u, 0, 512u + fans * 24u, 0})) {
++            fans = 1;
++            if (!gfx::staging_has_space({4096u, 0, 1024u, 0}))
++              return commandStart;
++          }
++          if (vita_native_smoke(static_cast<GXVtxFmt>(cmd & CP_VAT_MASK), data + pos + 2, fans, kFan, bigEndian)) {
++            pos += 2 + 6 * 36 + (fans - 1) * kFan;
+             continue;
+           }
+         }
+@@ -6397,6 +6406,9 @@
+ }
+ // 03.38: per-vertex black and white (AUTO NATIVE IMMEDIATE with the rasterised colour), or null.
+ static const u32* s_n2dVertexBlack = nullptr;
++struct VitaFireQuad { float uv1[4][2]; float ms[2], mt[2]; }; // 04.11 NATIVE FIRE
++static const VitaFireQuad* s_n2dFire = nullptr;               // for vita_native_quads mode 16
++static u16 vita_half(float f);
+ static const u32* s_n2dVertexWhite = nullptr;
+ extern "C" int aurora_vita_n2d_cache;
+ int aurora_vita_n2d_cache = 1; // 03.33 vita_menu.cpp NATIVE QUAD CACHE
+@@ -6488,6 +6500,7 @@
+                                         return i;
+                                       }()};
+   const bool two = (ins[0].numTextures & 0xFFu) >= 2;
++  const bool fire = mode == 16; // 04.11: the second texture is the indirect one, in map 5
+   // 03.19: text and window quads come in their pane's space: apply the current position matrix.
+   if (ins[0].numTextures & 0x100u) {
+     const auto& m = g_gxState.pnMtx[g_gxState.currentPnMtx < MaxPnMtx ? g_gxState.currentPnMtx : 0].pos;
+@@ -6499,14 +6512,20 @@
+         v.z = m.m2.m[0] * x + m.m2.m[1] * y + m.m2.m[2] * z + m.m2.m[3];
+       }
+   }
+-  const ShaderInfo& info = infos[two];
++  static const ShaderInfo fireInfo = [] {
++    ShaderInfo i{};
++    i.sampledTextures.set(0);
++    i.sampledTextures.set(5);
++    return i;
++  }();
++  const ShaderInfo& info = fire ? fireInfo : infos[two];
+   // 03.33 NATIVE QUAD CACHE: textures, bind groups, raster and projection are the same as the
+   // previous native quad's while no command changed the state (s_n2dStateGen) in this staging set.
+   struct N2dCache {
+     u32 gen = 0;
+     uint64_t epoch = UINT64_MAX;
+     u32 frame = UINT32_MAX;
+-    bool two = false, ok = false, noTex = false;
++    bool two = false, fire = false, ok = false, noTex = false;
+     GXBindGroups groups{};
+     u32 dstAlpha = UINT32_MAX;
+     int rasterIndex = -1;
+@@ -6517,7 +6536,7 @@
+   const uint64_t cacheEpoch = gfx::staging_epoch();
+   const u32 cacheFrame = gfx::current_frame();
+   const bool hit = aurora_vita_n2d_cache && cache.gen == s_n2dStateGen && cache.epoch == cacheEpoch &&
+-                   cache.frame == cacheFrame && cache.two == two;
++                   cache.frame == cacheFrame && cache.two == two && cache.fire == fire;
+   if (hit) {
+     s_n2dCacheHits.fetch_add(n, std::memory_order_relaxed);
+     if (cache.noTex) {
+@@ -6532,13 +6551,26 @@
+     cache.epoch = cacheEpoch;
+     cache.frame = cacheFrame;
+     cache.two = two;
++    cache.fire = fire;
+     resolve_sampled_textures(info);
+-    if (!g_gxState.textures[0] || (two && !g_gxState.textures[1])) {
++    if (!g_gxState.textures[0] || (two && !g_gxState.textures[fire ? 5 : 1])) {
+       cache.noTex = true;
+       s_n2dNoTex.fetch_add(n, std::memory_order_relaxed);
+       return;
+     }
+     GXBindGroups groups = build_bind_groups(info);
++    if (fire) {
++      const auto* src = groups.resolvedTextureBindGroup;
++      if (src == nullptr)
++        return;
++      gfx::TextureBindGroup group;
++      group.textures[0] = src->textures[0];
++      group.textures[1] = src->textures[5];
++      groups.textureBindGroup = gfx::bind_group_ref(std::move(group));
++      groups.resolvedTextureBindGroup = gfx::find_bind_group(groups.textureBindGroup);
++      if (groups.resolvedTextureBindGroup == nullptr)
++        return;
++    }
+     if (!two) {
+       // The program always samples two units: a one-texture picture samples texture 0 twice.
+       const auto* src = groups.resolvedTextureBindGroup;
+@@ -6622,6 +6654,14 @@
+       }
+       std::memcpy(o.params, params, 4);
+       std::memcpy(o.test, testBytes, 4);
++      if (fire) {
++        const auto& f = s_n2dFire[q];
++        const u16 uv1[2] = {vita_half(f.uv1[k][0]), vita_half(f.uv1[k][1])};
++        const u16 rowS[2] = {vita_half(f.ms[0]), vita_half(f.ms[1])}, rowT[2] = {vita_half(f.mt[0]), vita_half(f.mt[1])};
++        std::memcpy(o.color, rowS, 4);
++        std::memcpy(o.params, uv1, 4);
++        std::memcpy(o.test, rowT, 4);
++      }
+     }
+     std::memcpy(out, tmp, sizeof(tmp));
+   }
+@@ -6630,7 +6670,7 @@
+   const uint64_t epoch = gfx::staging_epoch();
+   auto* last = gfx::get_last_draw_command<DrawData>();
+   const bool join = last != nullptr && last->native2dVertices != nullptr && last->native2dEpoch == epoch &&
+-                    (last->native2dKind & 12u) == mode && last->native2dRaster == u8(rasterIndex) && last->dstAlpha == dstAlpha &&
++                    (last->native2dKind & 28u) == mode && last->native2dRaster == u8(rasterIndex) && last->dstAlpha == dstAlpha &&
+                     last->bindGroups.textureBindGroup == groups.textureBindGroup &&
+                     static_cast<const u8*>(last->native2dVertices) + last->vtxCount * sizeof(VitaN2dVertex) ==
+                         vbuf.data() &&
+@@ -6863,6 +6903,8 @@
+   }
+ }
+ 
++// 04.11 NATIVE FIRE: particle_tev accepts one indirect stage on its only stage (vita_fire_state checks it).
++static bool s_tevAllowInd = false;
+ static bool particle_unit(float v) { return v >= -0.001f && v <= 1.001f; }
+ static u32 particle_byte(float v) { return u32(std::clamp(v, 0.f, 1.f) * 255.f + 0.5f); }
+ 
+@@ -6872,7 +6914,7 @@
+   // 03.41: reasons 11-14 split reason 1 (stages, indirect, texture coordinates) for the log.
+   // 03.44: up to 4 stages, the later ones affine in the previous one (see below).
+   if (g_gxState.numTevStages < 1 || g_gxState.numTevStages > 4 || (g_gxState.numTevStages > 1 && !aurora_vita_native_stages)) { why = 11; return false; }
+-  if (g_gxState.numIndStages != 0) { why = 12; return false; }
++  if (g_gxState.numIndStages != 0 && !s_tevAllowInd) { why = 12; return false; }
+   // 03.41 NO TEXTURE: a stage without texture (fillBox, map triangles, stars) is a constant;
+   // the program still samples texture 0, so some texture must be loaded there (its value is
+   // not used: black = white).
+@@ -6887,9 +6929,9 @@
+   }
+   const auto& tst = g_gxState.tevStages[lateTex];
+   if (!noTex) {
+-    if (g_gxState.numTexGens != 1) { why = 13; return false; }
++    if (g_gxState.numTexGens != (s_tevAllowInd ? 2 : 1)) { why = 13; return false; }
+     if (tst.texCoordId != GX_TEXCOORD0 || tst.texMapId != GX_TEXMAP0 || tst.tevSwapTex != GX_TEV_SWAP0 ||
+-        tst.indTexMtxId != GX_ITM_OFF || (lateTex && g_gxState.numTevStages > 1 && !aurora_vita_native_stages)) {
++        (tst.indTexMtxId != GX_ITM_OFF && !s_tevAllowInd) || (lateTex && g_gxState.numTevStages > 1 && !aurora_vita_native_stages)) {
+       u32 packed = 0;
+       for (u32 si = 0; si < 4 && si < g_gxState.numTevStages; ++si) {
+         const auto& sx = g_gxState.tevStages[si];
+@@ -7072,6 +7114,83 @@
+ // 03.71 FAST WEATHER QUADS: the TEV fit of a particle quad depends only on the GX state, so in
+ // a block a quad with no register writes before it reuses the previous quad's fit.
+ struct VitaParticleFit { bool valid; u32 black, white, test; bool texAlpha; };
++// 04.11 NATIVE FIRE. JPA's fire (the flames of the Ganon scenes) draws each particle with a texture displaced
++// by another, one GX draw each through a generated program: 831 a frame, 11 ms of worker and up to 30 of GPU
++// in the throne room. Its coordinates and matrix fold into the quad's vertices; the program is two reads.
++extern "C" int aurora_vita_native_fire;
++int aurora_vita_native_fire = 1; // vita_menu.cpp NATIVE FIRE
++struct VitaFireFit { bool valid; u32 black, white; float s0[2], s1[2], ms[2], mt[2]; };
++static std::atomic<u32> s_fireNative{0}, s_fireGx{0}, s_fireWhy{0};
++extern "C" void GXVitaNativeFireStats(u32* out3) {
++  out3[0] = s_fireNative.exchange(0, std::memory_order_relaxed);
++  out3[1] = s_fireGx.exchange(0, std::memory_order_relaxed);
++  out3[2] = s_fireWhy.exchange(0, std::memory_order_relaxed);
++}
++static u16 vita_half(float f) {
++  u32 b;
++  std::memcpy(&b, &f, 4);
++  const u32 sign = (b >> 16) & 0x8000u;
++  const int e = int((b >> 23) & 0xFFu) - 112;
++  if (e <= 0) {
++    // Subnormal halves (the matrix over a texture's size is small).
++    if (e < -10)
++      return u16(sign);
++    const u32 m = (b & 0x7FFFFFu) | 0x800000u;
++    const u32 shift = u32(14 - e);
++    return u16(sign | ((m + (1u << (shift - 1))) >> shift));
++  }
++  if (e >= 31)
++    return u16(sign | 0x7BFFu);
++  return u16(sign | (((u32(e) << 10) | ((b >> 13) & 0x3FFu)) + ((b >> 12) & 1u)));
++}
++static bool vita_fire_fit(VitaFireFit& fit, u32& why) {
++  const auto& gs = g_gxState;
++  if (!aurora_vita_native_fire) { why = 12; return false; }
++  if (gs.numIndStages != 1 || gs.numTevStages != 1 || gs.numTexGens != 2) { why = 21; return false; }
++  const auto& st = gs.tevStages[0];
++  const auto& ind = gs.indStages[0];
++  if (st.indTexStage != GX_INDTEXSTAGE0 || st.indTexFormat != GX_ITF_8 || st.indTexBiasSel != GX_ITB_STU ||
++      st.indTexAlphaSel != GX_ITBA_OFF || st.indTexMtxId < GX_ITM_0 || st.indTexMtxId > GX_ITM_2 ||
++      st.indTexWrapS != GX_ITW_OFF || st.indTexWrapT != GX_ITW_OFF || st.indTexAddPrev ||
++      ind.texCoordId != GX_TEXCOORD1 || ind.texMapId != GX_TEXMAP5) { why = 22; return false; }
++  const auto& t1 = gs.tcgs[1];
++  if (t1.type != GX_TG_MTX2x4 || t1.src != GX_TG_TEX0 || t1.mtx != GX_IDENTITY || t1.postMtx != GX_PTIDENTITY || t1.normalize) { why = 23; return false; }
++  const auto& mi = gs.indTexMtxs[st.indTexMtxId - GX_ITM_0];
++  // The third component (green) only when the matrix does not use it.
++  if (mi.mtx.m2.x != 0.f || mi.mtx.m2.y != 0.f) { why = 24; return false; }
++  bool texAlpha = false;
++  u32 test = 0;
++  s_tevAllowInd = s_tevAllowFog = true;
++  const bool ok = particle_tev(fit.black, fit.white, texAlpha, why, test);
++  s_tevAllowInd = s_tevAllowFog = false;
++  if (!ok) { why += 30; return false; }
++  if (test) {
++    // alpha > 0 with additive or ordinary blending by alpha and no depth write changes nothing.
++    const auto& ac = gs.alphaCompare;
++    const bool gt0 = ac.comp0 == GX_GREATER && ac.ref0 == 0, gt1 = ac.comp1 == GX_GREATER && ac.ref1 == 0;
++    const bool gate = (ac.op == GX_AOP_OR && (gt0 || gt1)) ||
++                      (ac.op == GX_AOP_AND && (gt0 || ac.comp0 == GX_ALWAYS) && (gt1 || ac.comp1 == GX_ALWAYS));
++    if (!gate || gs.depthUpdate || gs.blendMode != GX_BM_BLEND || gs.blendFacSrc != GX_BL_SRCALPHA ||
++        (gs.blendFacDst != GX_BL_ONE && gs.blendFacDst != GX_BL_INVSRCALPHA)) { why = 25; return false; }
++  }
++  const auto& tex0 = gs.loadedTextures[0];
++  const auto& tex5 = gs.loadedTextures[5];
++  const float w0 = float(tex0.width()), h0 = float(tex0.height()), w5 = float(tex5.width()), h5 = float(tex5.height());
++  if (w0 < 1.f || h0 < 1.f || w5 < 1.f || h5 < 1.f || u32(ind.scaleS) > 8u || u32(ind.scaleT) > 8u) { why = 26; return false; }
++  // As the generated shader (shader.cpp, float indirect): coordinates times their scale over the size.
++  const auto &c0 = gs.texCoordScales[0], &c1 = gs.texCoordScales[1];
++  fit.s0[0] = (float(c0.scaleS) + 1.f) / w0;
++  fit.s0[1] = (float(c0.scaleT) + 1.f) / h0;
++  fit.s1[0] = (float(c1.scaleS) + 1.f) / (w5 * float(1u << u32(ind.scaleS)));
++  fit.s1[1] = (float(c1.scaleT) + 1.f) / (h5 * float(1u << u32(ind.scaleT)));
++  const float scale = std::exp2(-float(indirect_matrix_shift(mi.scaleExp))) / 1024.f * 255.f; // the sample is 0..1
++  fit.ms[0] = float(indirect_matrix_mantissa(mi.mtx.m0.x)) * scale / w0;
++  fit.ms[1] = float(indirect_matrix_mantissa(mi.mtx.m1.x)) * scale / w0;
++  fit.mt[0] = float(indirect_matrix_mantissa(mi.mtx.m0.y)) * scale / h0;
++  fit.mt[1] = float(indirect_matrix_mantissa(mi.mtx.m1.y)) * scale / h0;
++  fit.valid = true;
++  return true;
++}
+ extern "C" int aurora_vita_weather_fit_reuse;
+ int aurora_vita_weather_fit_reuse = 1; // vita_menu.cpp FAST WEATHER QUADS
+ static std::atomic<u32> s_weatherFitReused{0}, s_weatherFitCalls{0};
+@@ -7136,6 +7255,8 @@
+   return true;
+ }
+ 
++static bool vita_fire_prepare(const u8* draw, VitaFireFit& fit, GXVitaNativeQuadData& in, VitaFireQuad& fire, u32& why);
++static void vita_fire_draw(GXVitaNativeQuadData* quads, const VitaFireQuad* fire, u32 n, const u32* vb, const u32* vw);
+ static DrawStep vita_native_particle(const u8* draw) {
+   // 03.34: a full staging batch is split by the FIFO admission (the command is retried), never
+   // from inside the decoder: ensure_staging_space here swapped the staging set mid-drain.
+@@ -7157,6 +7278,20 @@
+     s_particleNative.fetch_add(1, std::memory_order_relaxed);
+     return DrawStep::Next;
+   }
++  if (why == 12) {
++    VitaFireFit fit{};
++    VitaFireQuad fire;
++    u32 fireWhy = 0;
++    if (vita_fire_prepare(draw, fit, in, fire, fireWhy)) {
++      u32 vb[4] = {in.black, in.black, in.black, in.black}, vw[4] = {in.white, in.white, in.white, in.white};
++      if (g_gxState.fog.type != GX_FOG_NONE)
++        vita_fog_vertices(in.v, true, vb, vw);
++      vita_fire_draw(&in, &fire, 1, vb, vw);
++      return DrawStep::Next;
++    }
++    s_fireGx.fetch_add(1, std::memory_order_relaxed);
++    s_fireWhy.store(fireWhy, std::memory_order_relaxed);
++  }
+   if (why) {
+     s_particleWhy.store(why, std::memory_order_relaxed);
+     s_particleWhyCount[why >= 11 ? 1 : why < 10 ? why : 0].fetch_add(1, std::memory_order_relaxed);
+@@ -7168,6 +7303,50 @@
+   return DrawStep::Next;
+ }
+ 
++// 04.11 NATIVE FIRE: one particle (the 83-byte GX draw).
++static bool vita_fire_prepare(const u8* draw, VitaFireFit& fit, GXVitaNativeQuadData& in, VitaFireQuad& fire, u32& why) {
++  if (!fit.valid && !vita_fire_fit(fit, why))
++    return false;
++  in = GXVitaNativeQuadData{};
++  const auto& tg = g_gxState.tcgs[0];
++  const Mat3x4<float>* tm = nullptr;
++  if (tg.mtx != GX_IDENTITY && tg.mtx >= GX_TEXMTX0 && (tg.mtx - GX_TEXMTX0) / 3 < MaxTexMtx)
++    tm = &g_gxState.texMtxs[(tg.mtx - GX_TEXMTX0) / 3];
++  const float bias = 128.f / 255.f;
++  const float bs = (fit.ms[0] + fit.ms[1]) * bias, bt = (fit.mt[0] + fit.mt[1]) * bias;
++  for (int k = 0; k < 4; ++k) {
++    const u8* v = draw + 3 + k * 20;
++    in.v[k].x = read_f32(v, true);
++    in.v[k].y = read_f32(v + 4, true);
++    in.v[k].z = read_f32(v + 8, true);
++    const float s = read_f32(v + 12, true), t = read_f32(v + 16, true);
++    float s0 = s, t0 = t;
++    if (tm) {
++      s0 = tm->m0.m[0] * s + tm->m0.m[1] * t + tm->m0.m[2] + tm->m0.m[3];
++      t0 = tm->m1.m[0] * s + tm->m1.m[1] * t + tm->m1.m[2] + tm->m1.m[3];
++    }
++    in.v[k].s = s0 * fit.s0[0] - bs;
++    in.v[k].t = t0 * fit.s0[1] - bt;
++    fire.uv1[k][0] = s * fit.s1[0];
++    fire.uv1[k][1] = t * fit.s1[1];
++  }
++  for (int i = 0; i < 2; ++i) {
++    fire.ms[i] = fit.ms[i];
++    fire.mt[i] = fit.mt[i];
++  }
++  in.black = fit.black;
++  in.white = fit.white;
++  in.numTextures = 2u | 0x100u;
++  return true;
++}
++static void vita_fire_draw(GXVitaNativeQuadData* quads, const VitaFireQuad* fire, u32 n, const u32* vb, const u32* vw) {
++  s_n2dFire = fire;
++  vita_native_quads(quads, n, 0, vb, vw, 16);
++  s_n2dFire = nullptr;
++  s_fireNative.fetch_add(n, std::memory_order_relaxed);
++  s_particleNative.fetch_add(n, std::memory_order_relaxed);
++}
++
+ // 03.40 NATIVE BLOCKS: a block of particle quads (0x003C), each with its TEV colour writes. The
+ // quads that fit go out as runs of one native draw; a quad that does not fit is drawn by GX
+ // between the runs, in order.
+@@ -7175,8 +7354,18 @@
+   static GXVitaNativeQuadData run[128];
+   static u32 runB[128 * 4], runW[128 * 4];
+   u32 runN = 0, runTest = 0;
++  static VitaFireQuad runFire[128]; // 04.11: a run is all fire or all plain quads
++  bool runIsFire = false;
++  VitaFireFit fireFit{};
+   const bool fog = g_gxState.fog.type != GX_FOG_NONE; // fog does not change inside a block
+   const auto flush = [&] {
++    if (runN && runIsFire) {
++      vita_fire_draw(run, runFire, runN, fog ? runB : nullptr, fog ? runW : nullptr);
++      if (fog)
++        s_fogQuads.fetch_add(runN, std::memory_order_relaxed);
++      runN = 0;
++      runIsFire = false;
++    }
+     if (runN) {
+       vita_native_quads(run, runN, runTest, fog ? runB : nullptr, fog ? runW : nullptr);
+       if (fog)
+@@ -7193,13 +7382,27 @@
+       // A colour change: the quads before it keep their colours (computed already).
+       for (u32 w = 0; w < words; ++w, p += 4)
+         handle_bp(read_u32(p, true), bigEndian);
+-      fit.valid = false;
++      fit.valid = fireFit.valid = false;
+     }
+     u32 test = 0, why = 0;
+     GXVitaNativeQuadData in;
+-    if (particle_quad_prepare(p, in, test, why, reuseFit ? &fit : nullptr)) {
+-      if (runN && (test != runTest || runN == 128))
++    bool fire = false;
++    VitaFireQuad fireQuad;
++    if (g_gxState.numIndStages != 0) {
++      why = 12;
++      u32 fireWhy = 0;
++      fire = vita_fire_prepare(p, fireFit, in, fireQuad, fireWhy);
++      if (!fire) {
++        s_fireGx.fetch_add(1, std::memory_order_relaxed);
++        s_fireWhy.store(fireWhy, std::memory_order_relaxed);
++      }
++    }
++    if (fire || (why == 0 && particle_quad_prepare(p, in, test, why, reuseFit ? &fit : nullptr))) {
++      if (runN && (test != runTest || runN == 128 || fire != runIsFire))
+         flush();
++      runIsFire = fire;
++      if (fire)
++        runFire[runN] = fireQuad;
+       if (fog) {
+         u32* vb = runB + runN * 4;
+         u32* vw = runW + runN * 4;
+@@ -7221,7 +7424,7 @@
+         s_particleBatchLost.fetch_add(1, std::memory_order_relaxed);
+       else
+         s_particleGx.fetch_add(1, std::memory_order_relaxed);
+-      fit.valid = false;
++      fit.valid = fireFit.valid = false;
+     }
+     p += 83;
+   }
+@@ -7615,8 +7818,39 @@
+     s_immLitTokens.fetch_add(1, std::memory_order_relaxed);
+     s_immLitVerts.fetch_add(nv, std::memory_order_relaxed);
+   }
+-  if (!ok)
++  if (!ok) {
++    // 04.11: what the draws that stay on GX for their TEV look like (ropes: 66 a frame in Dragon Roost's
++    // lava room), each different one once, to give them a native form.
++    static u32 seen[24], seenCount = 0;
++    if (why == 11 || why == 13 || why == 3) {
++      const auto& gs = g_gxState;
++      u32 h = why * 31u + gs.numTevStages * 7u + gs.numTexGens;
++      for (u32 si = 0; si < gs.numTevStages && si < 4; ++si) {
++        const auto& s = gs.tevStages[si];
++        for (const u32 x : {u32(s.colorPass.a), u32(s.colorPass.b), u32(s.colorPass.c), u32(s.colorPass.d), u32(s.alphaPass.a),
++                            u32(s.alphaPass.b), u32(s.alphaPass.c), u32(s.alphaPass.d), u32(s.texMapId), u32(s.texCoordId)})
++          h = h * 16777619u ^ x;
++      }
++      bool known = false;
++      for (u32 i = 0; i < seenCount; ++i)
++        known |= seen[i] == h;
++      if (!known && seenCount < 24) {
++        seen[seenCount++] = h;
++        std::fprintf(stderr, "vita-gx-tev why=%u flags=%u stages=%u texgens=%u ind=%u tg0=%u/%u/%u tg1=%u/%u/%u\n", why, flags,
++                     u32(gs.numTevStages), u32(gs.numTexGens), u32(gs.numIndStages), u32(gs.tcgs[0].type), u32(gs.tcgs[0].src),
++                     u32(gs.tcgs[0].mtx), u32(gs.tcgs[1].type), u32(gs.tcgs[1].src), u32(gs.tcgs[1].mtx));
++        for (u32 si = 0; si < gs.numTevStages && si < 4; ++si) {
++          const auto& s = gs.tevStages[si];
++          std::fprintf(stderr, "vita-gx-tev   %u c=%u,%u,%u,%u a=%u,%u,%u,%u op=%u/%u/%u/%u ops=%u/%u/%u/%u map=%u coord=%u ras=%u k=%u/%u\n", si,
++                       u32(s.colorPass.a), u32(s.colorPass.b), u32(s.colorPass.c), u32(s.colorPass.d), u32(s.alphaPass.a),
++                       u32(s.alphaPass.b), u32(s.alphaPass.c), u32(s.alphaPass.d), u32(s.colorOp.op), u32(s.colorOp.bias),
++                       u32(s.colorOp.scale), u32(s.colorOp.outReg), u32(s.alphaOp.op), u32(s.alphaOp.bias), u32(s.alphaOp.scale),
++                       u32(s.alphaOp.outReg), u32(s.texMapId), u32(s.texCoordId), u32(s.channelId), u32(s.kcSel), u32(s.kaSel));
++        }
++      }
++    }
+     return false;
++  }
+   if (vita_noop_test(test)) {
+     test = 0;
+     s_particleTestSkipped.fetch_add(1, std::memory_order_relaxed);
+@@ -7769,7 +8003,7 @@
+ // 04.10: the smoke's other pass (JPADraw::zDraw), depth only: the same fan with the emitter's own TEV, one
+ // texture and no lighting. Half of the smoke's draws; they all went through GX (why = 2, three stages expected).
+ // The fan is a rectangle with plain texture corners, so it is one quad.
+-static bool vita_native_smoke_depth(const u8* v, bool bigEndian, u32& why) {
++static bool vita_native_smoke_depth(const u8* v, u32 fans, u32 step, bool bigEndian, u32& why) {
+   u32 black = 0, white = 0, test = 0;
+   bool texAlpha = false;
+   s_tevAllowFog = true; // the colour is not written
+@@ -7783,7 +8017,10 @@
+   const Mat3x4<float>* tm = nullptr;
+   if (tg.mtx != GX_IDENTITY && tg.mtx >= GX_TEXMTX0 && (tg.mtx - GX_TEXMTX0) / 3 < MaxTexMtx)
+     tm = &g_gxState.texMtxs[(tg.mtx - GX_TEXMTX0) / 3];
+-  GXVitaNativeQuadData quad{};
++  static GXVitaNativeQuadData quads[32];
++  for (u32 f = 0; f < fans; ++f, v += step) {
++  GXVitaNativeQuadData& quad = quads[f];
++  quad = GXVitaNativeQuadData{};
+   for (int k = 0; k < 4; ++k) {
+     const u8* c = v + (k + 1) * 36;
+     quad.v[k].x = read_f32(c, bigEndian);
+@@ -7804,11 +8041,13 @@
+   quad.white = white;
+   quad.params = texAlpha ? 0xFF00u : 0u;
+   quad.numTextures = 1u | 0x100u;
+-  vita_native_quads(&quad, 1, test, nullptr, nullptr);
++  }
++  vita_native_quads(quads, fans, test, nullptr, nullptr);
+   return true;
+ }
+-static bool vita_native_smoke(GXVtxFmt fmt, const u8* v, bool bigEndian) {
++static bool vita_native_smoke(GXVtxFmt fmt, const u8* v, u32 fans, u32 step, bool bigEndian) {
+   VITA_ZONE(VZ_IMMEDIATE);
++  // By GX one fan at a time: the caller goes on with the first only.
+   const auto gx = [](u32 why) {
+     s_smokeGx.fetch_add(1, std::memory_order_relaxed);
+     s_smokeWhy.store(why, std::memory_order_relaxed);
+@@ -7817,9 +8056,9 @@
+   const u32 state = vita_smoke_state(fmt);
+   if (state == 2 && !g_gxState.colorUpdate && !g_gxState.alphaUpdate) {
+     u32 why = 0;
+-    if (!vita_native_smoke_depth(v, bigEndian, why))
++    if (!vita_native_smoke_depth(v, fans, step, bigEndian, why))
+       return gx(why);
+-    s_smokeNative.fetch_add(1, std::memory_order_relaxed);
++    s_smokeNative.fetch_add(fans, std::memory_order_relaxed);
+     return true;
+   }
+   if (state)
+@@ -7829,7 +8068,7 @@
+     bool range = false;
+     test = vita_n2d_range(test, range);
+     if (test == ~0u) {
+-      s_smokeNative.fetch_add(1, std::memory_order_relaxed);
++      s_smokeNative.fetch_add(fans, std::memory_order_relaxed);
+       return true; // nothing passes
+     }
+     if (!range)
+@@ -7854,6 +8093,13 @@
+   const auto& ca = g_gxState.colorChannelConfig[GX_ALPHA0];
+   const auto& sc = g_gxState.colorChannelState[0];
+   const auto& sa = g_gxState.colorChannelState[GX_ALPHA0];
++  static GXVitaNativeQuadData quads[64];
++  static u32 vb[256], vw[256];
++  const bool sameChannel = cc == ca && sc.lightMask == sa.lightMask;
++  const bool fog = g_gxState.fog.type != GX_FOG_NONE;
++  for (u32 f = 0; f < fans; ++f) {
++  const u8* const fan = v + f * step;
++  v = fan;
+   GXVitaNativeVtx out[5];
+   for (int i = 0; i < 5; ++i, v += 36) {
+     const float x = read_f32(v, bigEndian), y = read_f32(v + 4, bigEndian), z = read_f32(v + 8, bigEndian);
+@@ -7873,38 +8119,39 @@
+         c *= inv;
+     }
+     float lit[4];
+-    if (cc == ca && sc.lightMask == sa.lightMask) {
++    if (sameChannel) {
+       vita_light_rgb(cc, sc, pos, nrm, vc, lit, &sa);
+     } else {
+       vita_light_rgb(cc, sc, pos, nrm, vc, lit);
+       lit[3] = vita_light_channel(ca, sa, 3, pos, nrm, vc);
+     }
+-    out[i].x = x;
+-    out[i].y = y;
+-    out[i].z = z;
++    out[i].x = pos[0]; // 04.11: already through the matrix
++    out[i].y = pos[1];
++    out[i].z = pos[2];
+     out[i].s = read_f32(v + 28, bigEndian);
+     out[i].t = read_f32(v + 32, bigEndian);
+     out[i].color = particle_byte(lit[0]) << 24 | particle_byte(lit[1]) << 16 | particle_byte(lit[2]) << 8 | particle_byte(lit[3]);
+   }
+   // The fan's four triangles as two quads (each quad is 0 1 2, 0 2 3).
+-  GXVitaNativeQuadData quads[2] = {};
+   static const u8 corner[2][4] = {{0, 1, 2, 3}, {0, 3, 4, 1}};
+-  u32 vb[8], vw[8];
+-  for (int q = 0; q < 2; ++q) {
++  for (u32 q = f * 2; q < f * 2 + 2; ++q) {
++    quads[q] = GXVitaNativeQuadData{};
+     for (int k = 0; k < 4; ++k) {
+-      quads[q].v[k] = out[corner[q][k]];
++      quads[q].v[k] = out[corner[q & 1][k]];
+       vb[q * 4 + k] = black;
+       vw[q * 4 + k] = white;
+     }
+-    if (g_gxState.fog.type != GX_FOG_NONE)
+-      vita_fog_vertices(quads[q].v, true, vb + q * 4, vw + q * 4);
++    if (fog)
++      vita_fog_vertices(quads[q].v, false, vb + q * 4, vw + q * 4);
+     quads[q].black = black;
+     quads[q].white = white;
+     quads[q].params = 0xFFFFu;
+-    quads[q].numTextures = 2u | 0x100u;
++    quads[q].numTextures = 2u;
++  }
++  v = fan - f * step;
+   }
+-  vita_native_quads(quads, 2, test, vb, vw, 4);
+-  s_smokeNative.fetch_add(1, std::memory_order_relaxed);
++  vita_native_quads(quads, fans * 2, test, vb, vw, 4);
++  s_smokeNative.fetch_add(fans, std::memory_order_relaxed);
+   return true;
+ }
+ // 04.05 NATIVE DEPTH FILTER. drawDepth's full-screen quad (depth of field, the frozen Hyrule's grey and
+diff --git a/lib/gxm/renderer.cpp b/lib/gxm/renderer.cpp
+--- a/lib/gxm/renderer.cpp
++++ b/lib/gxm/renderer.cpp
+@@ -1188,7 +1188,7 @@
+   std::unique_ptr<PatchedProgram> native2dProgram; // 03.15 NATIVE 2D
+   std::unique_ptr<PatchedProgram> native2dLight[2]; // 03.98 LIGHT QUADS: without and with alpha test
+   bool native2dLightFailed = false;
+-  std::unique_ptr<PatchedProgram> native2dTwo[3]; // 04.05 NATIVE SMOKE (without, with alpha test), NATIVE DEPTH FILTER
++  std::unique_ptr<PatchedProgram> native2dTwo[4]; // [3] 04.11 NATIVE FIRE; 04.05 NATIVE SMOKE (without, with alpha test), NATIVE DEPTH FILTER
+ 
+   // Utility block: quad vertex IDs at 0, quad indices at 64, the constant
+   // attribute defaults at DefaultAttributesOffset.
+@@ -2393,13 +2393,14 @@
+ int aurora_vita_light_quads = 1;
+ static std::atomic<uint32_t> s_quadDraws[3];
+ // 04.05 (command_processor.cpp): off after a program that could not be made, and the worker uses GX.
+-extern "C" int aurora_vita_native_smoke, aurora_vita_native_depth_filter;
+-static std::atomic<uint32_t> s_quadDrawsTwo[2];
++extern "C" int aurora_vita_native_smoke, aurora_vita_native_depth_filter, aurora_vita_native_fire;
++static std::atomic<uint32_t> s_quadDrawsTwo[3];
+ // Draws since the last call: smoke, depth filter.
+ extern "C" void aurora_vita_smoke_draw_stats(uint32_t* out2) {
+   for (int i = 0; i < 2; ++i)
+     out2[i] = s_quadDrawsTwo[i].exchange(0, std::memory_order_relaxed);
+ }
++extern "C" uint32_t aurora_vita_fire_draws() { return s_quadDrawsTwo[2].exchange(0, std::memory_order_relaxed); } // 04.11
+ // Draws since the last call: whole program, light, light with alpha test.
+ extern "C" void aurora_vita_light_quad_stats(uint32_t* out3) {
+   for (int i = 0; i < 3; ++i)
+@@ -2412,7 +2413,7 @@
+ 
+   guarded([&] {
+     auto& r = renderer();
+-    const int two = kind & 8u ? 3 : kind & 4u ? (kind & 2u ? 2 : 1) : 0; // 04.05
++    const int two = kind & 16u ? 4 : kind & 8u ? 3 : kind & 4u ? (kind & 2u ? 2 : 1) : 0; // 04.05
+     int light = !two && aurora_vita_light_quads && !(kind & 1u) && !r.native2dLightFailed ? (kind & 2u ? 2 : 1) : 0;
+     const auto make = [&](std::unique_ptr<PatchedProgram>& program, uint64_t vertexHash, uint64_t fragmentHash) {
+       constexpr uint16_t Stride = 44; // 03.25: + test
+@@ -2423,7 +2424,18 @@
+                                  {"white_in", SCE_GXM_ATTRIBUTE_FORMAT_U8N, 4, 32, Stride, 0},
+                                  {"params_in", SCE_GXM_ATTRIBUTE_FORMAT_U8N, 4, 36, Stride, 0},
+                                  {"test_in", SCE_GXM_ATTRIBUTE_FORMAT_U8N, 4, 40, Stride, 0}};
+-      program = std::make_unique<PatchedProgram>(r.device, vertexHash, fragmentHash, SCE_GXM_INDEX_FORMAT_U16, inputs);
++      // 04.11 NATIVE FIRE: the same 44 bytes; colour, params and test hold three pairs of half floats.
++      const VertexInput fire[]{{"position_in", SCE_GXM_ATTRIBUTE_FORMAT_F32, 4, 0, Stride, 0},
++                               {"uv_in", SCE_GXM_ATTRIBUTE_FORMAT_F32, 2, 16, Stride, 0},
++                               {"row_s_in", SCE_GXM_ATTRIBUTE_FORMAT_F16, 2, 24, Stride, 0},
++                               {"black_in", SCE_GXM_ATTRIBUTE_FORMAT_U8N, 4, 28, Stride, 0},
++                               {"white_in", SCE_GXM_ATTRIBUTE_FORMAT_U8N, 4, 32, Stride, 0},
++                               {"uv1_in", SCE_GXM_ATTRIBUTE_FORMAT_F16, 2, 36, Stride, 0},
++                               {"row_t_in", SCE_GXM_ATTRIBUTE_FORMAT_F16, 2, 40, Stride, 0}};
++      if (vertexHash == 14)
++        program = std::make_unique<PatchedProgram>(r.device, vertexHash, fragmentHash, SCE_GXM_INDEX_FORMAT_U16, fire);
++      else
++        program = std::make_unique<PatchedProgram>(r.device, vertexHash, fragmentHash, SCE_GXM_INDEX_FORMAT_U16, inputs);
+     };
+     if (light && !r.native2dLight[light - 1]) {
+ #if defined(__cpp_exceptions)
+@@ -2441,21 +2453,21 @@
+     if (two && !r.native2dTwo[two - 1]) {
+ #if defined(__cpp_exceptions)
+       try {
+-        make(r.native2dTwo[two - 1], 13, 12 + two);
++        make(r.native2dTwo[two - 1], two == 4 ? 14 : 13, 12 + two);
+       } catch (const std::exception& error) {
+         std::printf("vita-native-smoke program %d failed: %s\n", two, error.what());
+-        (two == 3 ? aurora_vita_native_depth_filter : aurora_vita_native_smoke) = 0;
++        (two == 4 ? aurora_vita_native_fire : two == 3 ? aurora_vita_native_depth_filter : aurora_vita_native_smoke) = 0;
+         return;
+       }
+ #else
+-      make(r.native2dTwo[two - 1], 13, 12 + two);
++      make(r.native2dTwo[two - 1], two == 4 ? 14 : 13, 12 + two);
+ #endif
+     }
+     if (!light && !two && !r.native2dProgram)
+       make(r.native2dProgram, 9, 10);
+     auto& program = two ? r.native2dTwo[two - 1] : light ? r.native2dLight[light - 1] : r.native2dProgram;
+     if (two)
+-      s_quadDrawsTwo[two == 3].fetch_add(1, std::memory_order_relaxed);
++      s_quadDrawsTwo[two == 4 ? 2 : two == 3].fetch_add(1, std::memory_order_relaxed);
+     else
+       s_quadDraws[light].fetch_add(1, std::memory_order_relaxed);
+ 
+diff --git a/lib/gxm/utility/000000000000000e-000000000000000e_v.cg b/lib/gxm/utility/000000000000000e-000000000000000e_v.cg
+new file mode 100644
+--- /dev/null
++++ b/lib/gxm/utility/000000000000000e-000000000000000e_v.cg
+@@ -0,0 +1,14 @@
++// tww-vita 04.11 NATIVE FIRE: particles whose texture is displaced by an indirect texture (JPA's fire, one
++// indirect stage). uv = the picture's coordinates, with the indirect bias (-128) already in them; uv1 = the
++// indirect texture's; row_s and row_t = what its alpha and blue add to u and v.
++void main(float4 position_in : POSITION, float2 uv_in : TEXCOORD0, float2 uv1_in : TEXCOORD1,
++          float2 row_s_in : TEXCOORD2, float2 row_t_in : TEXCOORD3, float4 black_in : COLOR0, float4 white_in : COLOR1,
++          out float4 position : POSITION, out float4 uv : TEXCOORD0, out float4 rows : TEXCOORD1,
++          out float4 black : TEXCOORD2, out float4 white : TEXCOORD3)
++{
++    position = position_in;
++    uv = float4(uv_in, uv1_in);
++    rows = float4(row_s_in, row_t_in);
++    black = black_in;
++    white = white_in - black_in;
++}
+diff --git a/lib/gxm/utility/000000000000000e-0000000000000010_f.cg b/lib/gxm/utility/000000000000000e-0000000000000010_f.cg
+new file mode 100644
+--- /dev/null
++++ b/lib/gxm/utility/000000000000000e-0000000000000010_f.cg
+@@ -0,0 +1,8 @@
++// tww-vita 04.11 NATIVE FIRE. tex0 the picture, tex1 the indirect texture (alpha, blue).
++float4 main(float4 uv : TEXCOORD0, float4 rows : TEXCOORD1, half4 black : TEXCOORD2, half4 delta : TEXCOORD3,
++            uniform sampler2D tex0 : TEXUNIT0, uniform sampler2D tex1 : TEXUNIT1) : COLOR
++{
++    half2 n = tex2D(tex1, uv.zw).ab;
++    half4 t = tex2D(tex0, uv.xy + rows.xz * n.x + rows.yw * n.y);
++    return black + delta * t;
++}
