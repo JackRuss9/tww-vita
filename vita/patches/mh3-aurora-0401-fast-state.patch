@@ -1,0 +1,265 @@
+diff --git a/lib/gfx/common.cpp b/lib/gfx/common.cpp
+--- a/lib/gfx/common.cpp
++++ b/lib/gfx/common.cpp
+@@ -425,8 +425,25 @@
+ }
+ 
+ #ifdef TWW_GXM_RUNTIME_SHADERS
++} // namespace aurora::gfx
++extern "C" int aurora_vita_fast_state; // 04.01 command_processor.cpp FAST WORKER STATE
++namespace aurora::gfx {
+ void retain_staging_arrays(const std::shared_ptr<const void>& arrays) {
+   auto& owners = g_staging->residentArrays;
++  // 04.01 FAST WORKER STATE: every prepared draw looked through all the owners of the frame (some
++  // hundreds). Where each one was found is remembered; the entry itself says whether it still holds.
++  if (aurora_vita_fast_state && arrays) {
++    static struct { const void* key; uint32_t at; } where[512]{};
++    const auto k = reinterpret_cast<uintptr_t>(arrays.get());
++    auto& slot = where[((k >> 4) ^ (k >> 13)) & 511u];
++    if (slot.key == arrays.get() && slot.at < owners.size() && owners[slot.at] == arrays)
++      return;
++    auto it = std::find(owners.begin(), owners.end(), arrays);
++    if (it == owners.end())
++      it = owners.insert(owners.end(), arrays);
++    slot = {arrays.get(), uint32_t(it - owners.begin())};
++    return;
++  }
+   if (owners.empty() || (owners.back() != arrays && std::find(owners.begin(), owners.end(), arrays) == owners.end()))
+     owners.push_back(arrays);
+ }
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -59,6 +59,20 @@
+ // 04.00 WORKER SAMPLES (vita_zones.hpp).
+ extern "C" volatile unsigned aurora_vita_zone, aurora_vita_zone_phase;
+ volatile unsigned aurora_vita_zone, aurora_vita_zone_phase;
++// 04.01 FAST WORKER STATE (vita_menu.cpp): uniform blocks made in cached memory, material lists read
++// from their packed BP values, lights loaded only when they change, matrices four floats at a time.
++extern "C" int aurora_vita_fast_state;
++int aurora_vita_fast_state = 1;
++namespace aurora::gx {
++u32 g_vitaLightsDirty = ~0u;
++extern unsigned g_vitaUniformBlocks[2];
++}
++extern "C" void aurora_vita_uniform_block_stats(unsigned* out2) {
++  for (int i = 0; i < 2; ++i) {
++    out2[i] = aurora::gx::g_vitaUniformBlocks[i];
++    aurora::gx::g_vitaUniformBlocks[i] = 0;
++  }
++}
+ static unsigned long long s_vprofPhaseUs[24][7];
+ static unsigned long long s_vprofPhaseDraw[24][6]; // unmerged draw parts (slots 13-18) by phase
+ extern "C" void aurora_vita_worker_phase_draw_parts(unsigned long long* out) {
+@@ -515,7 +529,25 @@
+ // current merged draw (stateDirty) -- tww-vita.
+ static inline bool store_xf_floats(f32* dst, const u8* data, u32 len, bool bigEndian) {
+   bool changed = false;
+-  for (u32 i = 0; i < len; i++) {
++  u32 done = 0;
++#ifdef __vita__
++  // 04.01: four at a time.
++  if (aurora_vita_fast_state) {
++    uint32x4_t diff = vdupq_n_u32(0);
++    for (; done + 4 <= len; done += 4) {
++      uint8x16_t bytes = vld1q_u8(data + done * 4);
++      if (bigEndian)
++        bytes = vrev32q_u8(bytes);
++      const uint32x4_t in = vreinterpretq_u32_u8(bytes);
++      u32* at = reinterpret_cast<u32*>(dst + done);
++      diff = vorrq_u32(diff, veorq_u32(in, vld1q_u32(at)));
++      vst1q_u32(at, in);
++    }
++    const uint32x2_t half = vorr_u32(vget_low_u32(diff), vget_high_u32(diff));
++    changed = (vget_lane_u32(half, 0) | vget_lane_u32(half, 1)) != 0;
++  }
++#endif
++  for (u32 i = done; i < len; i++) {
+     const u32 bits = read_u32(data + i * 4, bigEndian);
+     u32 old;
+     std::memcpy(&old, &dst[i], sizeof(old));
+@@ -599,6 +631,22 @@
+     XF_REQUIRE(startOffset + len <= 0x10,
+                "XF: Light copy that crosses across light boundaries unsupported: offs={}, len={}", startOffset, len);
+     auto& light = g_gxState.lights[lightIdx];
++#ifdef __vita__
++    // 04.01: each model loads its lights again; one that is the same is left alone, and only the
++    // changed ones are normalised for the next lit draw (all eight were).
++    static u8 raw[GX::MaxLights][64];
++    static u32 rawKnown[GX::MaxLights];
++    const u32 words = ((1u << len) - 1u) << startOffset;
++    if (aurora_vita_fast_state && bigEndian) {
++      if ((rawKnown[lightIdx] & words) == words && std::memcmp(raw[lightIdx] + startOffset * 4, data, len * 4) == 0)
++        return true;
++      std::memcpy(raw[lightIdx] + startOffset * 4, data, len * 4);
++      rawKnown[lightIdx] |= words;
++    } else {
++      rawKnown[lightIdx] = 0;
++    }
++    g_vitaLightsDirty |= 1u << lightIdx;
++#endif
+ 
+     for (u32 i = 0; i < len; i++) {
+       u32 field = startOffset + i;
+@@ -4094,6 +4142,9 @@
+   std::vector<u32> bpValues; // 03.82: the BP writes alone, in order
+   bool plainBp = true;       // 03.82: no mask write (0xFE) among them
+   bool setsArrays = false;   // 03.82: writes a CP array register (0xA0-0xBF)
++  // 04.01: the operations as stretches: BP writes (from bpValues) or anything else (from operations).
++  struct Stretch { bool bp; u16 first, count; };
++  std::vector<Stretch> stretches;
+ };
+ 
+ // tww-vita 03.82 FAST LIST CALLS (vita_menu.cpp). The 03.81 log: ~1155 shape lists a frame in
+@@ -4320,6 +4371,16 @@
+   if (entryBytes > material_cache_budget() - s_materialCacheBytes)
+     return nullptr;
+ 
++  {
++    u16 bpSeen = 0;
++    for (u16 i = 0; i < material->operations.size(); ++i) {
++      const bool bp = material->operations[i].kind == MaterialRegister::BP;
++      if (material->stretches.empty() || material->stretches.back().bp != bp)
++        material->stretches.push_back({bp, bp ? bpSeen : i, 0});
++      ++material->stretches.back().count;
++      bpSeen += bp;
++    }
++  }
+   material->source.assign(bytes, bytes + size);
+   material->index = s_preparedMaterials.size();
+   const auto* result = material.get();
+@@ -4341,6 +4402,43 @@
+ #ifdef __vita__
+   u32 unchanged = 0;
+ #endif
++#ifdef __vita__
++  if (direct && !patched && aurora_vita_fast_state && g_gxState.bpRegCache[0xFE] == 0x00FFFFFF) {
++    // 04.01: about nine in ten operations are BP writes, two in three of the value already there.
++    // Reading them from their own list touches a third of the memory (it is cold every time).
++    const u32* cache = g_gxState.bpRegCache.data();
++    for (const auto& stretch : material.stretches) {
++      if (stretch.bp) {
++        const u32* value = material.bpValues.data() + stretch.first;
++        for (const u32* end = value + stretch.count; value != end; ++value) {
++          __builtin_prefetch(value + 16);
++          if (cache[*value >> 24] == *value) {
++            ++unchanged;
++            continue;
++          }
++          handle_bp(*value, true);
++          VITA_ZONE_TO(VZ_REPLAY);
++        }
++        continue;
++      }
++      for (u32 i = stretch.first; i < u32(stretch.first) + stretch.count; ++i) {
++        const auto& op = material.operations[i];
++        u32 offset = op.offset;
++        if (op.kind == MaterialRegister::XF)
++          handle_xf(src, offset, size, true);
++        else if (op.kind == MaterialRegister::CP)
++          handle_cp(op.address, op.value, true);
++        else
++          handle_aurora(src, offset, size, true);
++        VITA_ZONE_TO(VZ_REPLAY);
++      }
++    }
++    g_vitaCensusCmd[0] += unchanged;
++    g_vitaCensusCmd[1] += unchanged;
++    s_materialRegisters.fetch_add(material.operations.size(), std::memory_order_relaxed);
++    return;
++  }
++#endif
+   for (const auto& op : material.operations) {
+     __builtin_prefetch(reinterpret_cast<const u8*>(&op) + 96); // 03.87: a list is read once a frame, always cold
+     switch (op.kind) {
+diff --git a/lib/gx/shader_info.cpp b/lib/gx/shader_info.cpp
+--- a/lib/gx/shader_info.cpp
++++ b/lib/gx/shader_info.cpp
+@@ -16,7 +16,15 @@
+ #include <unordered_map>
+ #include <vector>
+ 
++#ifdef __vita__
++extern "C" int aurora_vita_fast_state; // 04.01 command_processor.cpp FAST WORKER STATE
++#endif
++
+ namespace aurora::gx {
++#ifdef __vita__
++extern u32 g_vitaLightsDirty; // 04.01 lights written since they were last prepared
++unsigned g_vitaUniformBlocks[2]; // built, and equal to the one before
++#endif
+ // TODO: remove, just for testing
+ bool enableLodBias = true;
+ 
+@@ -714,7 +722,22 @@
+                             const FrameInterpolationDrawIdentity& drawIdentity, bool perspective,
+                             uint16_t usedPnMtxMask) noexcept {
+ 
++#ifdef __vita__
++  // 04.01 FAST WORKER STATE: the block is put together in ordinary memory and copied once. The mapped
++  // memory is not cached: dozens of 4-16 byte stores there cost more than the block. A block equal to
++  // the one before (the shapes of a material and a joint) uses that one again.
++  alignas(64) static uint8_t blocks[2][MaxUniformSize + 256];
++  static int current = 0;
++  static size_t lastSize = 0;
++  static gfx::Range lastRange{};
++  static uint64_t lastEpoch = ~0ull;
++  const bool local = aurora_vita_fast_state && info.uniformSize <= MaxUniformSize && (!perspective || frame_interpolation_fps() == 0);
++  auto mapped = local ? std::pair<ByteBuffer, gfx::Range>{} : gfx::map_uniform(info.uniformSize);
++  ByteBuffer buf = local ? ByteBuffer{blocks[current], sizeof(blocks[0])} : std::move(mapped.first);
++  const gfx::Range range = mapped.second;
++#else
+   auto [buf, range] = gfx::map_uniform(info.uniformSize);
++#endif
+ 
+   const auto& layout = info.matrixLayout;
+ 
+@@ -800,10 +823,18 @@
+ 
+     if (g_gxState.preparedLightsDirty) {
+       for (size_t i = 0; i < g_gxState.preparedLights.size(); ++i) {
++#ifdef __vita__
++        // 04.01: only the lights written since (command_processor.cpp).
++        if (aurora_vita_fast_state && !(g_vitaLightsDirty & (1u << i)))
++          continue;
++#endif
+         g_gxState.preparedLights[i] = prepare_shader_light(g_gxState.lights[i]);
+       }
+ 
+       g_gxState.preparedLightsDirty = false;
++#ifdef __vita__
++      g_vitaLightsDirty = 0;
++#endif
+     }
+ 
+     buf.append(g_gxState.preparedLights);
+@@ -910,6 +941,29 @@
+       table(Vec4<float>{0.f, 0.f, 0.f, 0.f}); // 02.91: segment 0 uses slot 0
+   }
+ 
++#ifdef __vita__
++  if (local) {
++    g_gxState.stateDirty = false;
++    g_vitaNonColorDirty = false;
++    const size_t size = buf.size();
++    const uint64_t epoch = gfx::staging_epoch();
++    ++g_vitaUniformBlocks[0];
++    // A colour-table block is written again as draws join it: it cannot be shared.
++    const bool table = info.vitaTrtOffset != 0;
++    if (!table && lastEpoch == epoch && lastSize == size && std::memcmp(blocks[0], blocks[1], size) == 0) {
++      ++g_vitaUniformBlocks[1];
++      return {.current = lastRange, .interpolated = {}};
++    }
++    auto [target, targetRange] = gfx::map_uniform(info.uniformSize);
++    std::memcpy(target.data(), blocks[current], std::min<size_t>(size, targetRange.size));
++    lastEpoch = table ? ~0ull : epoch;
++    lastSize = size;
++    lastRange = targetRange;
++    current ^= 1;
++    return {.current = targetRange, .interpolated = {}};
++  }
++#endif
++
+   if (!perspective || frame_interpolation_fps() == 0) {
+     g_gxState.stateDirty = false;
+     g_vitaNonColorDirty = false;

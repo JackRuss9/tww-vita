@@ -1450,3 +1450,10 @@ Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH
 - Con `vita-samples-*` elegir qué reescribir en el worker y en el hilo del juego (los dos a ~39-40 ms; objetivo 33).
 - Candidatos: buscar el pipeline sin rellenar ni comparar la configuración entera (~250 veces por fotograma,
   ~10 us cada una con el perfil activado), uniformes (~4,7 ms), grupos de texturas (~3,1 ms).
+
+## Tras la 04.01
+
+- `painter_us` (28 ms) debería bajar, y con él `2003` del hilo del juego. Vigilar `vita-audio-cuts`.
+- El fotograma del juego es painter + ~15 ms (cámara, HUD, pasada de dibujo): para 33 ms, painter a ~18.
+- El hilo del juego, mientras espera, podría hacer parte del trabajo del ayudante de modelos.
+- Worker, siguientes: grupos de texturas (clave de 176 bytes + XXH3 por dibujo), despacho, pipeline.

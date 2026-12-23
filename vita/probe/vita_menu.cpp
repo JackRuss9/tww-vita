@@ -55,6 +55,8 @@ extern "C" int aurora_vita_skip_matrix_arrays; // 03.84 GXGeometry.cpp SKIP MATR
 extern "C" int aurora_vita_worker_helper; // 03.83 vita_fill.cpp WORKER HELPER
 extern "C" int tww_vita_cut_grass_leaves; // 03.98 vita_particle_census.cpp CUT GRASS LEAVES
 extern "C" int aurora_vita_skip_offscreen; // 03.99 command_processor.cpp SKIP OFF-SCREEN SHAPES
+extern "C" int tww_vita_audio_away; // 04.01 vita_cores.cpp AUDIO OFF PAINTER CORE
+extern "C" int aurora_vita_fast_state; // 04.01 aurora command_processor.cpp FAST WORKER STATE
 extern "C" int tww_vita_samples; // 04.00 vita_samples.cpp WORKER SAMPLES
 extern "C" int tww_vita_sound_buffer; // 03.98 AI.cpp SOUND BUFFER
 extern "C" int aurora_vita_light_quads; // 03.98 aurora renderer.cpp LIGHT QUADS
@@ -315,6 +317,7 @@ const Item kItems[] = {
     {"async_log", "ASYNC LOG", &tww_vita_async_log, kOnOff, 2, ON_OFF, 1},
     {"async_offscreen", "ASYNC OFFSCREEN (NO DRAINS)", &g_asyncOffscreen, kOnOff, 2, ON_OFF, 1},
     {"audio", "AUDIO (NEXT START)", &g_audio, kOnOff, 2, ON_OFF, 1},
+    {"audio_away", "AUDIO OFF PAINTER CORE", &tww_vita_audio_away, kOnOff, 2, ON_OFF, 1},
     {"auto_mips", "AUTO MIPMAPS (NEXT START)", &g_autoMips, kOnOff, 2, ON_OFF, 0},
     {"auto_immediate", "AUTO NATIVE IMMEDIATE", &aurora_vita_auto_immediate, kOnOff, 2, ON_OFF, 1},
     {"auto_diag", "AUTO SLOW-SCENE DIAG (LOG)", &tww_vita_auto_diag, kOnOff, 2, ON_OFF, 0},
@@ -346,6 +349,7 @@ const Item kItems[] = {
     {"fast_vertices", "FAST VERTICES", &aurora_vita_fast_vertices, kOnOff, 2, ON_OFF, 1},
     {"fast_imm_light", "FAST VERTEX LIGHTING", &aurora_vita_fast_imm_light, kOnOff, 2, ON_OFF, 1},
     {"weather_fit", "FAST WEATHER QUADS", &aurora_vita_weather_fit_reuse, kOnOff, 2, ON_OFF, 1},
+    {"fast_state", "FAST WORKER STATE", &aurora_vita_fast_state, kOnOff, 2, ON_OFF, 1},
     {"fixed_world_tev", "FIXED WORLD SHADER", &g_fixedWorldTev, kOnOff, 2, ON_OFF, 0},
     {"float_indirect2", "FLOAT INDIRECT (NEXT START)", &g_floatIndirect, kFloatInd, 3, FLOAT_IND, 2},
     {"float_indirect_native", "FLOAT INDIRECT NATIVE (NEXT START)", &g_floatIndirectNative, kOnOff, 2, ON_OFF, 1},

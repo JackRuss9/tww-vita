@@ -58,6 +58,7 @@ int g_particleDepth; // taken by the game thread
 int g_process = -1; // the process whose execute is running
 struct ProcessWait { int name; unsigned us, count, cause; } g_waits[24];
 
+extern "C" void tww_vita_audio_keep_away(int away); // 04.01 vita_cores.cpp
 unsigned now_us() { return sceKernelGetProcessTimeLow(); }
 
 // 03.95: where the painter's time goes.
@@ -164,6 +165,7 @@ void wait_painter(bool stage, int cause)
 
 void take_back()
 {
+    tww_vita_audio_keep_away(0);
     aurora_vita_producer_role(0, 0, nullptr);
     tww_vita_painter.low = tww_vita_painter.size = 0;
     tww_vita_painter.j3d[0] = g_j3dOriginal;
@@ -316,6 +318,7 @@ extern "C" bool tww_vita_overlap_launch(void (*job)(), J3DSys* j3d, TwwVitaMtxSt
     ++g_asked;
     if (!serial)
         tww_vita_overlap_active = 1;
+    tww_vita_audio_keep_away(1); // 04.01
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
     sceKernelSignalSema(g_wake, 1);
     if (serial) {
@@ -331,6 +334,7 @@ extern "C" bool tww_vita_overlap_launch(void (*job)(), J3DSys* j3d, TwwVitaMtxSt
 
 extern "C" void tww_vita_overlap_alone(int why)
 {
+    tww_vita_audio_keep_away(0);
     tww_vita_model_helper_pin(false);
     ++g_alone[why & 7];
 }

@@ -42,8 +42,37 @@ extern "C" unsigned tww_vita_helper_cpu_mask() { return g_helperMask; }
 // 03.97: the threads that make the sound go first. Every thread of the pthread library runs at 159;
 // 03.96 put the painter (157) and the model helper (158) before them, and the sound broke up at times.
 // The DMA clock (154) hands out finished blocks, JAudio and the DSP (155) make the next ones.
+// 04.01 AUDIO OFF PAINTER CORE (vita_menu.cpp): the painter is alone on core 3, but the sound's threads
+// go before it and may run on cores 2 and 3, so each time one took core 3 the painter stopped and,
+// 14 ms a frame, the game thread waited for it. While the painter draws they use core 2, and core 0,
+// where the game thread has that time to spare; then 2 and 3 again.
+extern "C" int tww_vita_audio_away = 1;
+extern "C" unsigned tww_vita_audio_moves = 0;
+namespace {
+SceUID g_audioThreads[4];
+int g_audioCount;
+bool g_audioAway;
+}
+extern "C" void tww_vita_audio_keep_away(int away)
+{
+    const bool want = away && tww_vita_audio_away && tww_vita_core3;
+    if (g_audioAway == want)
+        return;
+    g_audioAway = want;
+    ++tww_vita_audio_moves;
+    const int count = __atomic_load_n(&g_audioCount, __ATOMIC_ACQUIRE);
+    for (int i = 0; i < count && i < 4; ++i)
+        sceKernelChangeThreadCpuAffinityMask(g_audioThreads[i], int(want ? kCore0 | kCore2 : g_helperMask));
+}
+
 extern "C" void tww_vita_audio_priority(int clock)
 {
+    static int next = 0;
+    const int at = __atomic_fetch_add(&next, 1, __ATOMIC_RELAXED);
+    if (at < 4) {
+        g_audioThreads[at] = sceKernelGetThreadId();
+        __atomic_fetch_add(&g_audioCount, 1, __ATOMIC_RELEASE);
+    }
     sceKernelChangeThreadPriority(sceKernelGetThreadId(), clock ? 154 : 155);
 }
 

@@ -49,6 +49,9 @@ extern "C" unsigned tww_vita_audio_cuts, tww_vita_audio_cut_frames, tww_vita_aud
 extern "C" int tww_vita_sound_buffer;
 extern "C" int aurora_vita_light_quads;
 extern "C" int aurora_vita_skip_offscreen;
+extern "C" int aurora_vita_fast_state, tww_vita_audio_away; // 04.01
+extern "C" unsigned tww_vita_audio_moves, tww_vita_model_recorder_stats[16];
+extern "C" void aurora_vita_uniform_block_stats(unsigned* out2);
 extern "C" void tww_vita_samples_report(int fd, unsigned frames, void (*log)(int, const char *, ...)); // 04.00 vita_samples.cpp
 extern "C" void aurora_vita_offscreen_stats(uint32_t* out3); // 03.99 aurora command_processor.cpp
 extern "C" void aurora_vita_light_quad_stats(uint32_t* out3); // 03.98 aurora renderer.cpp
@@ -480,6 +483,19 @@ extern "C" void pc_frame_end()
             tww_vita_audio_waits = tww_vita_audio_wait_us = tww_vita_audio_forced = 0;
             tww_vita_audio_low = ~0u;
             tww_vita_samples_report(boot_log, submitted, probe_log); // 04.00
+            {
+                unsigned blocks[2];
+                aurora_vita_uniform_block_stats(blocks);
+                static unsigned helperUs = 0, helperWaits = 0;
+                const unsigned us = tww_vita_model_recorder_stats[5], waits = tww_vita_model_recorder_stats[4];
+                const double frames04 = submitted ? double(submitted) : 1.0;
+                probe_log(boot_log, "vita-0401 fast_state=%d uniform_blocks=%.1f repeated=%.1f audio_away=%d moves=%.1f painter_helper_waits=%.1f us=%.0f\n",
+                          aurora_vita_fast_state, blocks[0] / frames04, blocks[1] / frames04, tww_vita_audio_away, tww_vita_audio_moves / frames04,
+                          (waits >= helperWaits ? waits - helperWaits : waits) / frames04, (us >= helperUs ? us - helperUs : us) / frames04);
+                helperUs = us;
+                helperWaits = waits;
+                tww_vita_audio_moves = 0;
+            }
             uint32_t offscreen[3];
             aurora_vita_offscreen_stats(offscreen);
             probe_log(boot_log, "vita-offscreen-shapes enabled=%d per_frame tested=%.1f skipped=%.1f vertices=%.0f\n", aurora_vita_skip_offscreen,
