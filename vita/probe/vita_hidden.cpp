@@ -207,6 +207,8 @@ extern "C" int tww_vita_actor_hidden(fopAc_ac_c *actor, int forced)
 extern "C" void GXVitaNativeLineStats(u32* out5); // 04.12 aurora
 extern "C" void GXVitaLineGroupStats(u32* out2); // 04.13 aurora
 extern "C" int aurora_vita_line_groups;
+extern "C" int tww_vita_reflect_once; // 04.14 d_a_bgn.cpp
+extern "C" unsigned tww_vita_reflect_counts[2];
 extern "C" unsigned aurora_vita_overdue_tasks;
 extern "C" int aurora_vita_native_lines;
 extern "C" void GXVitaNativeFireStats(u32* out3); // 04.11 aurora
@@ -229,6 +231,10 @@ extern "C" void tww_vita_hidden_log(unsigned frames)
     GXVitaNativeFireStats(fire);
     pc::writef(2, "vita-native-fire enabled=%d per_frame particles=%.1f draws=%.1f gx=%.1f why=%u\n", aurora_vita_native_fire,
                fire[0] / f, aurora_vita_fire_draws() / f, fire[1] / f, fire[2]);
+    if (tww_vita_reflect_counts[0])
+        pc::writef(2, "vita-reflections once=%d per_frame drawn=%.1f left_out=%.1f\n", tww_vita_reflect_once,
+                   tww_vita_reflect_counts[0] / f, tww_vita_reflect_counts[1] / f);
+    tww_vita_reflect_counts[0] = tww_vita_reflect_counts[1] = 0;
     u32 lines[5];
     GXVitaNativeLineStats(lines);
     u32 groups[2];

@@ -1565,3 +1565,25 @@ Objetivo Initia, puntos 2 y 4: de ~42,5 a 33 ms por imagen.
 - Vídeos: sin DRAW OVERLAP (kenroom 21,8-24 fps con 23-28 ms de GPU).
 - Forest Haven: el proceso `76:5` obliga a esperar unos 14 ms por imagen.
 - Guardar y cargar estado: confirmado por el usuario.
+
+# Lista completa (23 dic, tras el log 77c3b7c3 de la 04.13)
+
+Hecho y confirmado: Puppet Ganon (3 formas) y Ganondorf sin pantalla negra; guardar y cargar estado.
+
+**Zonas**
+1. Puppet Ganon: REFLECTIONS ONCE (04.14) por medir. Forma 1 14,6-23,8 fps con tramos a 8-10; forma 2 22-29; forma 3 19-23.
+   Vídeo de entrada 17,3 fps (GPU 29 ms, sin reflejos: otra causa); vídeo entre formas 9 fps (reflejo).
+2. Ganondorf (`GTower`): vídeo de entrada 18-24 fps y final 15,7-27, GPU 16-37 ms; pelea 18,6-21,7 (worker 30-36,
+   GPU 8-20). La niebla (`drawCloudShadow`) son 1.125 cuadros por imagen y 6 ms de worker; ondas del agua (`dPa_ripplePcallBack`)
+   ~65 dibujos por GX en la pelea. Falta GPU TIMING para repartir la GPU entre niebla y cascada (`opa_p`).
+   Último vídeo: ~4.000 cuadros de partículas al empezar, juego 38-45 ms.
+3. Castillo con enemigos: LINE GROUPS por medir; `bd` y `c0` en el juego; uniformes y replay en el worker.
+4. Castillo con inventario completo: NATIVE FIRE (04.11) sin probar. Lo mismo la historia de Ganondorf con fuego.
+5. Sala de lava de Dragon Roost (cuerdas `mDoExt_3DlineMat1_c`), Forest Haven (`76:5`), mar, Initia puntos 2 y 4,
+   Hyrule exterior, Molgera (`dc`), final de Gohma (GPU), kenroom en eventos (GPU).
+
+**CPU / juego**: DRAW OVERLAP en eventos; actores caros (`bd`, `c0`, `dc`, `76:5`).
+**Worker**: uniformes, replay, despacho, bind; ondas y cuerdas en nativo.
+**GPU**: niebla y agua de GTower, entrada de GanonK, llamas, humo.
+**Fallos**: barril a la Fortaleza y torre desincronizados; espuma del mar rayada; parón del primer revelado de fotos (Z24X8).
+**Cierre**: memoria en sesiones largas, partida completa sin trucos, limpiar el menú.

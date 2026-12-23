@@ -65,6 +65,7 @@ extern "C" int tww_vita_sound_buffer; // 03.98 AI.cpp SOUND BUFFER
 extern "C" int aurora_vita_light_quads; // 03.98 aurora renderer.cpp LIGHT QUADS
 extern "C" void tww_vita_state_request(int what); // 04.10 vita_state.cpp
 extern "C" int aurora_vita_native_lines; // 04.12 aurora GXVert.cpp
+extern "C" int tww_vita_reflect_once; // 04.14 d_a_bgn.cpp
 extern "C" int aurora_vita_line_groups; // 04.13 aurora command_processor.cpp
 extern "C" int aurora_vita_native_fire; // 04.11 aurora command_processor.cpp
 extern "C" int tww_vita_mist_blur; // 04.09 vita_runtime_hooks.cpp
@@ -431,6 +432,7 @@ const Item kItems[] = {
     {"prepared_shapes", "PREPARED ROOM SHAPES", &g_preparedShapes, kOnOff, 2, ON_OFF, 1, 0},
     {"n2d_same_skip", "QUAD CACHE SAME-VALUE SKIP", &aurora_vita_n2d_same_skip, kOnOff, 2, ON_OFF, 1},
     {"real_shadows", "REAL SHADOWS", &tww_vita_real_shadows, kShadowModes, 3, SHADOWS, 1, -1, 0},
+    {"reflect_once", "REFLECTIONS ONCE (GANON)", &tww_vita_reflect_once, kOnOff, 2, ON_OFF, 1},
     {"list_memo2", "REMEMBER MATERIAL LISTS", &aurora_vita_list_memo, kOnOff, 2, ON_OFF, 0},
     {"native_tex_memo", "REMEMBER NATIVE TEXTURES", &g_nativeTexMemo, kOnOff, 2, ON_OFF, 1},
     {"pipe_memo", "REMEMBER PIPELINES", &aurora_vita_pipe_memo, kOnOff, 2, ON_OFF, 1},
