@@ -66,6 +66,10 @@ extern "C" int aurora_vita_light_quads; // 03.98 aurora renderer.cpp LIGHT QUADS
 extern "C" void tww_vita_state_request(int what); // 04.10 vita_state.cpp
 extern "C" int aurora_vita_native_lines; // 04.12 aurora GXVert.cpp
 extern "C" int tww_vita_reflect_once; // 04.14 d_a_bgn.cpp
+extern "C" int tww_vita_overlap_events, tww_vita_event_realtime; // 04.15 f_pc_manager.cpp
+extern "C" int tww_vita_particle_sort;  // 04.15 JPADraw.cpp
+extern "C" int tww_vita_fast_mist;      // 04.15 d_kankyo_rain.cpp
+extern "C" int tww_vita_ripple_native;  // 04.15 d_particle.cpp
 extern "C" int aurora_vita_line_groups; // 04.13 aurora command_processor.cpp
 extern "C" int aurora_vita_native_fire; // 04.11 aurora command_processor.cpp
 extern "C" int tww_vita_mist_blur; // 04.09 vita_runtime_hooks.cpp
@@ -352,14 +356,17 @@ const Item kItems[] = {
     {"defer_skinned", "DEFER SKINNED VERTICES", &tww_vita_defer_skinned, kOnOff, 2, ON_OFF, 1},
     {"draw_distance", "DRAW DISTANCE", &tww_vita_draw_distance, kDistances, 4, PERCENT, 100, -1, 35},
     {"draw_overlap", "DRAW OVERLAP", &tww_vita_draw_overlap, kOverlapModes, 3, OVERLAP, 2},
+    {"overlap_events", "DRAW OVERLAP IN EVENTS", &tww_vita_overlap_events, kOnOff, 2, ON_OFF, 1},
     {"early_staging", "EARLY DRAW BUFFER RETURN", &g_earlyStaging, kOnOff, 2, ON_OFF, 0},
     {"copy_filter", "EFB COPY FILTER", &g_copyFilter, kOnOff, 2, ON_OFF, 0},
+    {"event_realtime", "EVENTS IN REAL TIME", &tww_vita_event_realtime, kOnOff, 2, ON_OFF, 1},
     {"extra_staging", "EXTRA DRAW BUFFER", &g_extraStaging, kOnOff, 2, ON_OFF, 0},
     {"fast_arrays", "FAST ARRAYS", &g_fastArrays, kOnOff, 2, ON_OFF, 1},
     {"float_tev", "FAST COLOUR MIXING (NEXT START)", &g_floatTev, kOnOff, 2, ON_OFF, 1, -1, -1, 0},
     {"fast_grass", "FAST GRASS", &tww_vita_fast_grass_enabled, kOnOff, 2, ON_OFF, 1},
     {"fast_lists", "FAST LIST CALLS", &aurora_vita_fast_lists, kOnOff, 2, ON_OFF, 1},
     {"fast_list_tables", "FAST LIST TABLES", &aurora_vita_fast_list_tables, kOnOff, 2, ON_OFF, 1},
+    {"fast_mist", "FAST MIST", &tww_vita_fast_mist, kOnOff, 2, ON_OFF, 1},
     {"fast_pipeline", "FAST PIPELINE LOOKUP", &aurora_vita_fast_pipeline, kOnOff, 2, ON_OFF, 1},
     {"fast_registers", "FAST REGISTERS", &aurora_vita_fast_registers, kOnOff, 2, ON_OFF, 1},
     {"merge_runs", "FAST STRIPS", &g_mergeRuns, kOnOff, 2, ON_OFF, 1},
@@ -416,6 +423,7 @@ const Item kItems[] = {
     {"particle_native", "NATIVE PARTICLES", &aurora_vita_native_particles, kOnOff, 2, ON_OFF, 1},
     {"n2d_cache", "NATIVE QUAD CACHE", &aurora_vita_n2d_cache, kOnOff, 2, ON_OFF, 1},
     {"native_range_fog", "NATIVE RANGE FOG", &aurora_vita_native_range_fog, kOnOff, 2, ON_OFF, 1},
+    {"ripple_native", "NATIVE RIPPLES", &tww_vita_ripple_native, kOnOff, 2, ON_OFF, 1},
     {"native_skinned", "NATIVE SKINNED MODELS (NEXT AREA)", &g_nativeSkinned, kOnOff, 2, ON_OFF, 1},
     {"native_smoke", "NATIVE SMOKE", &aurora_vita_native_smoke, kOnOff, 2, ON_OFF, 1},
     {"native_state_lists", "NATIVE STATE LISTS", &aurora_vita_native_state_lists, kOnOff, 2, ON_OFF, 1},
@@ -464,6 +472,7 @@ const Item kItems[] = {
     {"sky_alpha_skip", "SKY CLOUDS ALPHA SKIP", &tww_vita_sky_alpha_skip, kOnOff, 2, ON_OFF, 1},
     {"sleeping_threads", "SLEEPING THREADS", &tww_vita_sleeping_threads, kOnOff, 2, ON_OFF, 1},
     {"solid_first2", "SOLID BEFORE CUTOUTS", &aurora_vita_solid_first, kOnOff, 2, ON_OFF, 0},
+    {"particle_sort", "SORT ADDITIVE PARTICLES", &tww_vita_particle_sort, kOnOff, 2, ON_OFF, 1},
     {"sound_buffer", "SOUND BUFFER", &tww_vita_sound_buffer, kSoundBuffers, 3, MILLISECONDS, 40},
     {"sparse_depth_peek", "SPARSE DEPTH PEEK", &aurora_vita_sparse_depth_peek, kOnOff, 2, ON_OFF, 1},
     {"star_batch", "STARS IN ONE DRAW", &tww_vita_star_batch, kOnOff, 2, ON_OFF, 1},

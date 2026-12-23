@@ -209,6 +209,10 @@ extern "C" void GXVitaLineGroupStats(u32* out2); // 04.13 aurora
 extern "C" int aurora_vita_line_groups;
 extern "C" int tww_vita_reflect_once; // 04.14 d_a_bgn.cpp
 extern "C" unsigned tww_vita_reflect_counts[2];
+// 04.15
+extern "C" int tww_vita_overlap_events, tww_vita_event_realtime, tww_vita_particle_sort, tww_vita_fast_mist, tww_vita_ripple_native;
+extern "C" unsigned tww_vita_event_stats[4], tww_vita_particle_sort_stats[4], tww_vita_mist_sprites[2], tww_vita_ripple_quads;
+extern unsigned tww_vita_demo_stats[3]; // d_demo.cpp
 extern "C" unsigned aurora_vita_overdue_tasks;
 extern "C" int aurora_vita_native_lines;
 extern "C" void GXVitaNativeFireStats(u32* out3); // 04.11 aurora
@@ -231,6 +235,18 @@ extern "C" void tww_vita_hidden_log(unsigned frames)
     GXVitaNativeFireStats(fire);
     pc::writef(2, "vita-native-fire enabled=%d per_frame particles=%.1f draws=%.1f gx=%.1f why=%u\n", aurora_vita_native_fire,
                fire[0] / f, aurora_vita_fire_draws() / f, fire[1] / f, fire[2]);
+    pc::writef(2, "vita-events overlap=%d realtime=%d frames=%u extra_ticks=%u max_debt_ms=%u lost_ms=%u demo_updates=%u demo_frames=%u demo_max_debt_ms=%u\n",
+               tww_vita_overlap_events, tww_vita_event_realtime, tww_vita_event_stats[0], tww_vita_event_stats[1],
+               tww_vita_event_stats[2] / 1000, tww_vita_event_stats[3] / 1000, tww_vita_demo_stats[0], tww_vita_demo_stats[1],
+               tww_vita_demo_stats[2] / 1000);
+    pc::writef(2, "vita-particle-sort enabled=%d per_frame emitters=%.1f particles=%.1f changes_before=%.1f after=%.1f mist=%d sprites=%.1f alpha0=%.1f ripples=%d %.1f\n",
+               tww_vita_particle_sort, tww_vita_particle_sort_stats[0] / f, tww_vita_particle_sort_stats[1] / f,
+               tww_vita_particle_sort_stats[2] / f, tww_vita_particle_sort_stats[3] / f, tww_vita_fast_mist,
+               tww_vita_mist_sprites[0] / f, tww_vita_mist_sprites[1] / f, tww_vita_ripple_native, tww_vita_ripple_quads / f);
+    for (unsigned& v : tww_vita_event_stats) v = 0;
+    for (unsigned& v : tww_vita_demo_stats) v = 0;
+    for (unsigned& v : tww_vita_particle_sort_stats) v = 0;
+    tww_vita_mist_sprites[0] = tww_vita_mist_sprites[1] = tww_vita_ripple_quads = 0;
     if (tww_vita_reflect_counts[0])
         pc::writef(2, "vita-reflections once=%d per_frame drawn=%.1f left_out=%.1f\n", tww_vita_reflect_once,
                    tww_vita_reflect_counts[0] / f, tww_vita_reflect_counts[1] / f);

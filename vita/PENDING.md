@@ -1587,3 +1587,12 @@ Hecho y confirmado: Puppet Ganon (3 formas) y Ganondorf sin pantalla negra; guar
 **GPU**: niebla y agua de GTower, entrada de GanonK, llamas, humo.
 **Fallos**: barril a la Fortaleza y torre desincronizados; espuma del mar rayada; parón del primer revelado de fotos (Z24X8).
 **Cierre**: memoria en sesiones largas, partida completa sin trucos, limpiar el menú.
+
+## Tras la 04.15
+
+- Vídeos: `alone` sin eventos (tercer número a ~0), fps y `vita-events` (`extra_ticks`, `max_debt_ms`, `lost_ms`). Vigilar cierres o piezas mal dibujadas.
+- Fuego: `changes_before` y `after`. La historia de Ganondorf es GPU: queda el relleno (18 pantallas de llamas).
+- `GTower`: escena principal, 29-35 ms de GPU (cascada, agua); `alpha0` de la niebla.
+- `A_mori`: 19-22 fps en eventos por GPU (20-26 ms de espera).
+- Vídeo de entrada de Puppet Ganon: 17,6 fps con 29 ms de espera a la GPU.
+- Castillo con enemigos: sigue sin medir LINE GROUPS.

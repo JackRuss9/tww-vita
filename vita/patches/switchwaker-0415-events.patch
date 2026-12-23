@@ -1,0 +1,369 @@
+diff --git a/game/src/JSystem/JParticle/JPADraw.cpp b/game/src/JSystem/JParticle/JPADraw.cpp
+--- a/game/src/JSystem/JParticle/JPADraw.cpp
++++ b/game/src/JSystem/JParticle/JPADraw.cpp
+@@ -812,6 +812,64 @@
+     }
+ }
+ 
++#ifdef __vita__
++// 04.15 SORT ADDITIVE PARTICLES (vita_menu.cpp). In a fire each particle has its own frame of the texture
++// animation, so nearly every one changed the texture and was a draw (825 flames, 370 draws a frame). When the
++// emitter only adds light (destination factor ONE, no depth written) the order does not change the
++// picture: its particles are drawn one texture after another.
++extern "C" int tww_vita_particle_sort;
++extern "C" unsigned tww_vita_particle_sort_stats[4]; // emitters, particles, texture changes before, after
++int tww_vita_particle_sort = 1;
++unsigned tww_vita_particle_sort_stats[4];
++static JPABaseParticle* s_vitaSorted[1024];
++static int vita_sort_particles(const JPADrawContext& dc, JSUList<JPABaseParticle>* list) {
++    JPABaseShape* bsp = dc.pbsp;
++    if (!tww_vita_particle_sort || bsp->textureIsEmpty() || !bsp->isEnableTextureAnm() || bsp->isEnableGlobalTexAnm() ||
++        bsp->getBlendMode1() != GX_BM_BLEND || bsp->getDstBlendFactor1() != GX_BL_ONE || bsp->isEnableZCmpUpdate())
++        return 0;
++    const GXBlendFactor src = bsp->getSrcBlendFactor1();
++    if (src != GX_BL_ONE && src != GX_BL_SRCALPHA && src != GX_BL_INVSRCALPHA)
++        return 0;
++    const int type = bsp->getType();
++    if (type == JPABaseShape::JPAType_Stripe || type == JPABaseShape::JPAType_StripeCross)
++        return 0;
++    const int n = (int)list->getNumLinks();
++    if (n < 3 || n > (int)ARRAY_SIZE(s_vitaSorted))
++        return 0;
++    int first[256], next[1024], last[256];
++    u8 order[256];
++    int kinds = 0, i = 0, before = 0, prev = -1;
++    static JPABaseParticle* all[1024];
++    for (int k = 0; k < 256; k++)
++        first[k] = -1;
++    for (JSULink<JPABaseParticle>* link = list->getFirst(); link != NULL && i < n; link = link->getNext(), i++) {
++        all[i] = (JPABaseParticle*)link->getObject();
++        const int tex = all[i]->getDrawParamPPtr()->mTexIdx;
++        if (tex < 0 || tex > 255)
++            return 0;
++        before += tex != prev;
++        prev = tex;
++        next[i] = -1;
++        if (first[tex] < 0) {
++            first[tex] = i;
++            order[kinds++] = (u8)tex;
++        } else {
++            next[last[tex]] = i;
++        }
++        last[tex] = i;
++    }
++    int out = 0;
++    for (int k = 0; k < kinds; k++)
++        for (int at = first[order[k]]; at >= 0; at = next[at])
++            s_vitaSorted[out++] = all[at];
++    tww_vita_particle_sort_stats[0]++;
++    tww_vita_particle_sort_stats[1] += out;
++    tww_vita_particle_sort_stats[2] += before;
++    tww_vita_particle_sort_stats[3] += kinds;
++    return out;
++}
++#endif
++
+ /* 8026B938-8026BC2C       .text drawParticle__7JPADrawFv */
+ void JPADraw::drawParticle() {
+     field_0xc2 &= ~0x02;
+@@ -836,6 +894,13 @@
+         mpExecEmtrPVis[i]->exec(&dc);
+ 
+     JSUList<JPABaseParticle> * activeParticles = dc.pbe->getParticleList();
++#ifdef __vita__
++    if (const int sorted = vita_sort_particles(dc, activeParticles)) {
++        for (int k = 0; k < sorted; k++)
++            for (s32 i = 0; i < execPtclVisNum; i++)
++                mpExecPtclVis[i]->exec(&dc, s_vitaSorted[k]);
++    } else
++#endif
+     if (dc.pbsp->getListOrder() == 0) {
+         for (JSULink<JPABaseParticle> * link = activeParticles->getFirst(); link != NULL; link = link->getNext()) {
+             JPABaseParticle * ptcl = (JPABaseParticle*)link->getObject();
+diff --git a/game/src/d/d_demo.cpp b/game/src/d/d_demo.cpp
+--- a/game/src/d/d_demo.cpp
++++ b/game/src/d/d_demo.cpp
+@@ -775,6 +775,7 @@
+ extern "C" unsigned long long sceKernelGetProcessTimeWide(void);
+ extern "C" int tww_vita_demo_realtime;
+ int tww_vita_demo_realtime = 1;
++unsigned tww_vita_demo_stats[3];
+ #endif
+ 
+ bool dDemo_manager_c::update() {
+@@ -789,7 +790,9 @@
+         const unsigned long long now = sceKernelGetProcessTimeWide();
+         const long long elapsed = s_last ? (long long)(now - s_last) : 33333;
+         s_last = now;
+-        if (tww_vita_demo_realtime && mFrame > 0 && elapsed < 250000) {
++        // 04.15: time was thrown away here (a pause of more than 250 ms, and what 4 frames did not cover),
++        // and the picture stayed behind the music for the rest of the scene. Up to 3 s are made up now.
++        if (tww_vita_demo_realtime && mFrame > 0 && elapsed < 3000000) {
+             s_acc += elapsed;
+             steps = (int)(s_acc / 33333);
+             if (steps < 1)
+@@ -797,10 +800,15 @@
+             if (steps > 4)
+                 steps = 4;
+             s_acc -= (long long)steps * 33333;
+-            if (s_acc < -33333)
+-                s_acc = -33333;
+-            if (s_acc > 33333)
+-                s_acc = 33333;
++            if (s_acc < -100000)
++                s_acc = -100000;
++            if (s_acc > 3000000)
++                s_acc = 3000000;
++            extern unsigned tww_vita_demo_stats[3]; // updates, frames, largest debt (us)
++            tww_vita_demo_stats[0]++;
++            tww_vita_demo_stats[1] += steps;
++            if (s_acc > (long long)tww_vita_demo_stats[2])
++                tww_vita_demo_stats[2] = (unsigned)s_acc;
+         } else {
+             s_acc = 0;
+         }
+diff --git a/game/src/d/d_kankyo_rain.cpp b/game/src/d/d_kankyo_rain.cpp
+--- a/game/src/d/d_kankyo_rain.cpp
++++ b/game/src/d/d_kankyo_rain.cpp
+@@ -4009,6 +4009,10 @@
+     u32 n;
+     bool on;
+ } s_vitaWb;
++extern "C" int tww_vita_fast_mist;
++extern "C" unsigned tww_vita_mist_sprites[2]; // sprites, left out with alpha 0
++int tww_vita_fast_mist = 1;
++unsigned tww_vita_mist_sprites[2];
+ static void vita_wb_begin() {
+     s_vitaWb.n = 0;
+     s_vitaWb.pending.count = 0;
+@@ -5834,14 +5838,37 @@
+     // (native/src/pc/game_hooks/pc_gpu_hooks.cpp) can draw them more than once.
+     auto drawSprites = [&]() {
+ #endif
++#ifdef __vita__
++    // 04.15 FAST MIST (vita_menu.cpp): the sprites as weather blocks, their colour inside.
++    const bool fastMist = tww_vita_fast_mist && tww_vita_weather_native && tww_vita_weather_batch;
++    if (fastMist) {
++        GXLoadTexObj(&texObj, GX_TEXMAP0);
++        GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
++        vita_wb_begin();
++    }
++#endif
+     for (s32 i = 0; i < pPkt->mCount; i++) {
+         f32 size = pPkt->mEff[i].mSize;
+         if (pPkt->mEff[i].mAlpha <= 0.000001f)
+             continue;
+ 
++#ifdef __vita__
++        // An alpha of 0 once in 8 bits adds nothing (blended by alpha, no depth written).
++        ++tww_vita_mist_sprites[0];
++        if (tww_vita_fast_mist && (u8)(pPkt->mEff[i].mAlpha * 255.0f) == 0) {
++            ++tww_vita_mist_sprites[1];
++            continue;
++        }
++        if (!fastMist)
++#endif
+         GXLoadTexObj(&texObj, GX_TEXMAP0);
+ 
+         reg0.a = pPkt->mEff[i].mAlpha * 255.0f;
++#ifdef __vita__
++        if (fastMist)
++            vita_wb_color(GX_TEVREG0, reg0);
++        else
++#endif
+         GXSetTevColor(GX_TEVREG0, reg0);
+ 
+         p.x = pPkt->mEff[i].mBasePos.x + pPkt->mEff[i].mPos.x;
+@@ -5880,6 +5907,14 @@
+         pos[3].y = p.y + lp.y;
+         pos[3].z = p.z + lp.z;
+ 
++#ifdef __vita__
++        if (fastMist) {
++            const f32 corners[12] = {pos[0].x, pos[0].y, pos[0].z, pos[1].x, pos[1].y, pos[1].z,
++                                     pos[2].x, pos[2].y, pos[2].z, pos[3].x, pos[3].y, pos[3].z};
++            vita_wb_quad(corners, 0xFF / 256.0f);
++            continue;
++        }
++#endif
+         GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+         GXPosition3f32(pos[0].x, pos[0].y, pos[0].z);
+         GXTexCoord2s16(0, 0);
+@@ -5891,6 +5926,12 @@
+         GXTexCoord2s16(0, 0xFF);
+         GXEnd();
+     }
++#ifdef __vita__
++    if (fastMist) {
++        vita_wb_flush();
++        GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_TEX0, GX_TEX_ST, GX_S16, 8);
++    }
++#endif
+ 
+ #if TARGET_PC
+     };
+diff --git a/game/src/d/d_particle.cpp b/game/src/d/d_particle.cpp
+--- a/game/src/d/d_particle.cpp
++++ b/game/src/d/d_particle.cpp
+@@ -1271,6 +1271,13 @@
+     particle->setInvisibleParticleFlag();
+ }
+ #else
++#ifdef __vita__
++extern "C" int GXVitaNativeParticle(const f32* q);
++extern "C" int tww_vita_ripple_native; // vita_menu.cpp NATIVE RIPPLES
++extern "C" unsigned tww_vita_ripple_quads;
++int tww_vita_ripple_native = 1;
++unsigned tww_vita_ripple_quads;
++#endif
+ void dPa_ripplePcallBack::draw(JPABaseEmitter*, JPABaseParticle* particle) {
+     f32 z0;
+     f32 sinNY;
+@@ -1371,6 +1378,16 @@
+     }
+ 
+     GXSetCullMode(GX_CULL_NONE);
++#ifdef __vita__
++    // 04.15: as every other particle quad (JPADrawVisitor.cpp), without a GX draw each.
++    const f32 quad[20] = {x0 + posX, y0, z0 + posZ, 0.0f, 0.0f, x1 + posX, y1, z1 + posZ, 1.0f, 0.0f,
++                          x2 + posX, y2, z2 + posZ, 1.0f, 1.0f, x3 + posX, y3, z3 + posZ, 0.0f, 1.0f};
++    if (tww_vita_ripple_native && GXVitaNativeParticle(quad)) {
++        ++tww_vita_ripple_quads;
++        particle->setInvisibleParticleFlag();
++        return;
++    }
++#endif
+     GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+     GXPosition3f32(x0 + posX, y0, z0 + posZ);
+     GXTexCoord2f32(0.0f, 0.0f);
+diff --git a/game/src/d/d_s_play.cpp b/game/src/d/d_s_play.cpp
+--- a/game/src/d/d_s_play.cpp
++++ b/game/src/d/d_s_play.cpp
+@@ -396,6 +396,13 @@
+     g_msgDHIO.dScnPly_msg_HIO_messageProc();
+     dComIfGp_roomControl_checkDrawArea();
+     VITA_SCN_MARK("d_room_area");
++#ifdef __vita__
++    {
++        extern int tww_vita_logic_tick_c();
++        if (tww_vita_logic_tick_c()) // 04.15 EVENTS IN REAL TIME (f_pc_manager.cpp): nothing is drawn
++            return TRUE;
++    }
++#endif
+ 
+     for (create_tag_class* i = fopDwIt_Begin(); i != NULL; i = fopDwIt_Next(i)) {
+         fpcM_Draw(i->mpTagData);
+diff --git a/game/src/f_pc/f_pc_manager.cpp b/game/src/f_pc/f_pc_manager.cpp
+--- a/game/src/f_pc/f_pc_manager.cpp
++++ b/game/src/f_pc/f_pc_manager.cpp
+@@ -70,6 +70,8 @@
+ extern "C" int tww_vita_priority_changes(void);
+ extern "C" void tww_vita_pose_release(void);
+ extern "C" int tww_vita_pose_ready(void);
++extern "C" int tww_vita_overlap_events;
++int tww_vita_overlap_events = 1; // vita_menu.cpp
+ static JKRHeap* s_vitaPaintHeap;
+ static void vita_paint_job() {
+     s_vitaPaintHeap->becomeCurrentHeap(); // the current heap is per thread
+@@ -81,7 +83,10 @@
+         return 1;
+     if (g_fpcDtTg_Queue.mSize != 0 || g_fpcCtTg_Queue.mSize != 0 || tww_vita_priority_changes() != 0)
+         return 2;
+-    if (dComIfGp_event_runCheck())
++    // 04.15 DRAW OVERLAP IN EVENTS: 03.93 left them out to be safe. An event changes the camera (after the
++    // join), the light (as the clock does) and the actors, like any other frame, and what it creates, frees
++    // or loads makes the frame wait or be drawn alone by the other checks.
++    if (!tww_vita_overlap_events && dComIfGp_event_runCheck())
+         return 3;
+     if (dMenu_flag())
+         return 4;
+@@ -111,6 +116,55 @@
+     cAPIGph_Painter();
+     tww_vita_pose_release();
+ }
++// 04.15 EVENTS IN REAL TIME. The music and voices of an event play in real time, but its actors, timers and
++// camera staffs count game frames: below 30 fps the picture fell behind (Link thrown in the barrel, the
++// tower of the Forsaken Fortress). When an event owes a whole frame, the logic runs once more before the
++// draw pass: every process's execute, the scene's own part of the draw pass (collisions, particles) and
++// the frame's end, with nothing drawn. At most one a frame. Not in conversations or menus.
++#include "m_Do/m_Do_audio.h"
++#include "m_Do/m_Do_controller_pad.h"
++#include "SSystem/SComponent/c_counter.h"
++#include <psp2/kernel/processmgr.h>
++extern "C" int tww_vita_event_realtime, tww_vita_logic_tick;
++extern "C" unsigned tww_vita_event_stats[4]; // frames, extra ticks, largest debt (us), lost (us)
++int tww_vita_event_realtime = 1; // vita_menu.cpp
++int tww_vita_logic_tick = 0;     // d_s_play.cpp: the draw pass runs only its logic
++unsigned tww_vita_event_stats[4];
++int tww_vita_logic_tick_c() { return tww_vita_logic_tick; }
++static bool vita_event_owes_tick() {
++    static unsigned long long s_last;
++    static long long s_debt;
++    const long long kTick = 33367;
++    const unsigned long long now = sceKernelGetProcessTimeWide();
++    long long elapsed = s_last ? (long long)(now - s_last) : kTick;
++    s_last = now;
++    if (!tww_vita_event_realtime || dComIfGp_event_getMode() != dEvtMode_DEMO_e || dComIfGp_getWindowNum() == 0 ||
++        dComIfGp_getPlayer(0) == NULL || dComIfGp_getCamera(0) == NULL || dMenu_flag() || fopOvlpM_IsPeek() ||
++        fopOvlpM_IsDoingReq() || mDoGph_getCaptureStep() != 0)
++    {
++        s_debt = 0;
++        return false;
++    }
++    tww_vita_event_stats[0]++;
++    if (elapsed > 1000000) {
++        tww_vita_event_stats[3] += (unsigned)(elapsed - 1000000);
++        elapsed = 1000000;
++    }
++    s_debt += elapsed - kTick;
++    if (s_debt < -kTick)
++        s_debt = -kTick;
++    if (s_debt > 2000000) {
++        tww_vita_event_stats[3] += (unsigned)(s_debt - 2000000);
++        s_debt = 2000000;
++    }
++    if (s_debt > (long long)tww_vita_event_stats[2])
++        tww_vita_event_stats[2] = (unsigned)s_debt;
++    if (s_debt < kTick)
++        return false;
++    s_debt -= kTick;
++    tww_vita_event_stats[1]++;
++    return true;
++}
+ static unsigned long long s_vitaProfChild[32];
+ static BOOL vita_prof_call(void* i_proc, int draw) {
+     base_process_class* proc = (base_process_class*)i_proc;
+@@ -135,6 +189,8 @@
+ /* 8003E318-8003E338       .text fpcM_Draw__FPv */
+ BOOL fpcM_Draw(void* i_proc) {
+ #if defined(__vita__)
++    if (__builtin_expect(tww_vita_logic_tick, 0) && ((base_process_class*)i_proc)->mProcName != fpcNm_PLAY_SCENE_e)
++        return TRUE;
+     return vita_prof_call(i_proc, 1);
+ #endif
+     return fpcDw_Execute((base_process_class*)i_proc);
+@@ -410,6 +466,24 @@
+ #if defined(__vita__)
+     tww_vita_game_zone = 0x2004; // waiting for the painter
+     TWW_OVERLAP_JOIN(TWW_JOIN_DRAW_PASS);
++    if (vita_event_owes_tick()) {
++        tww_vita_game_zone = 0x2007;
++        tww_vita_logic_tick = 1;
++        fpcM_DrawIterater((fpcM_DrawIteraterFunc)fpcM_Draw);
++        tww_vita_logic_tick = 0;
++        if (callBack2 != NULL)
++            callBack2();
++        cCt_Counter(0);
++        mDoCPd_Read(); // a button pressed counts as pressed once
++        mDoAud_Execute();
++        MtxInit();
++        fpcDt_Handler();
++        fpcPi_Handler();
++        fpcCt_Handler();
++        if (callBack1 != NULL)
++            callBack1();
++        fpcEx_Handler((fpcLnIt_QueueFunc)fpcM_Execute);
++    }
+     const unsigned long long vitaDrawStart = tww_vita_prof_now();
+     tww_vita_prof_proc(-1, 0, vitaDrawStart - vitaExecStart);
+     tww_vita_game_zone = 0x2005; // the draw pass outside the processes
