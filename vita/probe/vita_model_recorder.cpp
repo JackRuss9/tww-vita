@@ -62,6 +62,7 @@ extern "C" unsigned tww_vita_model_helper_us();
 extern "C" unsigned tww_vita_model_recorder_stats[16];
 unsigned tww_vita_model_recorder_stats[16];
 // packet index, bytes there, bytes recorded, first different byte, then 8 + 8 bytes
+extern "C" int tww_vita_overlap_active; // vita_overlap.cpp
 extern "C" unsigned tww_vita_model_recorder_wrong[4];
 unsigned tww_vita_model_recorder_wrong[4];
 
@@ -385,7 +386,9 @@ void check(u32 index, J3DMatPacket* packet, const GXVitaRecord& record) {
             for (int i = 0; i < 3; i++)
                 tww_vita_model_recorder_wrong[1 + i] = where[i];
         }
-        s_wrong = true; // off until the next start; the menu option (which is saved) stays
+        // With the actors beside the painter the packet may just have changed between its two
+        // drawings (03.94 log: 1 of 5534).
+        s_wrong = !tww_vita_overlap_active; // off until the next start; the menu option (which is saved) stays
     }
 }
 } // namespace

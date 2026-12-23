@@ -154,7 +154,9 @@ extern "C" bool tww_vita_model_helper_start(void (*job)())
 // A wait on the helper: it has a core to itself most of the time, but may have lost it.
 extern "C" void tww_vita_model_helper_relax(unsigned spins)
 {
-    if ((spins & 4095) == 4095)
+    // 03.95: with the game thread alone on its core and the painter alone on core 3, a wait of up to
+    // ~1.5 ms spins (03.94 slept every 4096 turns, and each sleep lasts far more than its 50 us).
+    if ((spins & 4095) == 4095 && (spins > 60000 || (g_helperMask & kCore0) || !tww_vita_core3))
         sceKernelDelayThread(50);
     else
         __asm__ volatile("yield");

@@ -32,7 +32,7 @@ extern "C" int aurora_vita_gx_thread();
 extern "C" void tww_vita_pose_release();
 extern "C" int tww_vita_core3;                  // vita_cores.cpp
 extern "C" int tww_vita_model_recorder;         // vita_model_recorder.cpp
-extern "C" unsigned tww_vita_model_recorder_stats[16];
+extern "C" unsigned tww_vita_model_recorder_stats[16], tww_vita_model_recorder_wrong[4];
 
 extern "C" int tww_vita_draw_overlap = 0; // vita_menu.cpp DRAW OVERLAP: 0 OFF, 1 SERIAL, 2 ON
 extern "C" int tww_vita_overlap_active = 0;
@@ -58,6 +58,36 @@ struct ProcessWait { int name; unsigned us, count, cause; } g_waits[24];
 
 unsigned now_us() { return sceKernelGetProcessTimeLow(); }
 
+// 03.95: where the painter's time goes.
+struct Phase { const char* name; unsigned wall, run; } g_phases[40];
+int g_phaseCount;
+unsigned g_clocked, g_jobs, g_phaseStart, g_phaseRun;
+const char* g_phaseName; // null: this frame is not clocked
+unsigned run_clock()
+{
+    SceKernelThreadInfo info{};
+    info.size = sizeof info;
+    return sceKernelGetThreadInfo(sceKernelGetThreadId(), &info) >= 0 ? unsigned(info.runClocks) : 0;
+}
+void next_phase(const char* name)
+{
+    const unsigned wall = now_us(), run = run_clock();
+    if (g_phaseName) {
+        int i = 0;
+        while (i < g_phaseCount && std::strcmp(g_phases[i].name, g_phaseName) != 0)
+            ++i;
+        if (i == g_phaseCount && g_phaseCount < 40)
+            g_phases[g_phaseCount++] = Phase{g_phaseName, 0, 0};
+        if (i < g_phaseCount) {
+            g_phases[i].wall += wall - g_phaseStart;
+            g_phases[i].run += run - g_phaseRun;
+        }
+    }
+    g_phaseName = name;
+    g_phaseStart = wall;
+    g_phaseRun = run;
+}
+
 int painter_main(SceSize, void*)
 {
     tww_vita_thread_register("painter");
@@ -77,7 +107,13 @@ int painter_main(SceSize, void*)
     for (;;) {
         sceKernelWaitSema(g_wake, 1, nullptr);
         const unsigned start = now_us();
+        if ((++g_jobs & 3) == 0)
+            next_phase("pre");
         g_job();
+        if (g_phaseName) {
+            next_phase(nullptr);
+            ++g_clocked;
+        }
         aurora_vita_producer_release(); // this thread took the renderer, this thread gives it back
         g_painterUs += now_us() - start;
         __atomic_store_n(&g_done, ++done, __ATOMIC_RELEASE);
@@ -159,6 +195,8 @@ namespace {
 constexpr unsigned kMaxPoses = 1024, kPoseMatrices = 8192; // 384 KB
 J3DModel* g_poseModels[kMaxPoses];
 alignas(16) Mtx g_poseMatrix[kPoseMatrices];
+unsigned char g_poseScale[kPoseMatrices];
+const unsigned char* g_poseLiveScale[kMaxPoses];
 unsigned g_poseCount;
 bool g_poseCollect, g_poseOverflow, g_poseReady;
 }
@@ -205,6 +243,14 @@ void pc_fps60_models_draw_end(void)
         if (envelopes)
             std::memcpy(weight, model->getWeightAnmMtx(0), envelopes * sizeof(Mtx));
         model->setPaintMtx(node, envelopes ? weight : nullptr);
+        // 03.95: and the joints' scale flags, which choose how normals are transformed.
+        const unsigned shapes = data->getShapeNum();
+        if (shapes) {
+            g_poseLiveScale[i] = model->getShapePacket(0)->mpScaleFlagArray;
+            std::memcpy(g_poseScale + used, g_poseLiveScale[i], joints);
+            for (unsigned k = 0; k < shapes; ++k)
+                model->getShapePacket(k)->setScaleFlagArray(g_poseScale + used);
+        }
         used += joints + envelopes;
     }
     g_poseReady = !g_poseOverflow;
@@ -220,9 +266,15 @@ extern "C" int tww_vita_pose_ready() { return g_poseReady; }
 // The painter has finished: back to the live matrices, before any of these models can go away.
 extern "C" void tww_vita_pose_release()
 {
-    for (unsigned i = 0; i < g_poseCount; ++i)
-        g_poseModels[i]->setPaintMtx(reinterpret_cast<Mtx*>(g_poseModels[i]->getAnmMtx(0)),
-                                     reinterpret_cast<Mtx*>(g_poseModels[i]->getWeightAnmMtx(0)));
+    for (unsigned i = 0; i < g_poseCount; ++i) {
+        J3DModel* model = g_poseModels[i];
+        model->setPaintMtx(reinterpret_cast<Mtx*>(model->getAnmMtx(0)), reinterpret_cast<Mtx*>(model->getWeightAnmMtx(0)));
+        if (g_poseLiveScale[i]) {
+            for (unsigned k = 0; k < model->getModelData()->getShapeNum(); ++k)
+                model->getShapePacket(k)->setScaleFlagArray(const_cast<unsigned char*>(g_poseLiveScale[i]));
+            g_poseLiveScale[i] = nullptr;
+        }
+    }
     g_poseCount = 0;
     g_poseReady = false;
 }
@@ -230,7 +282,11 @@ extern "C" void tww_vita_pose_release()
 // The painter passes its PC_GPU_GROUP markers (vita_runtime_hooks.cpp).
 extern "C" void tww_vita_overlap_stage(const char* name)
 {
-    if (tww_vita_painter.size != 0 && std::strcmp(name, "opa_bg") == 0)
+    if (tww_vita_painter.size == 0)
+        return;
+    if (g_phaseName)
+        next_phase(name);
+    if (std::strcmp(name, "opa_bg") == 0)
         __atomic_store_n(&g_stage, 1u, __ATOMIC_RELEASE);
 }
 
@@ -340,9 +396,22 @@ extern "C" void tww_vita_overlap_report(int fd, void (*log)(int, const char*, ..
         g_alone[6], g_alone[7], g_failed, g_painterUs / n, g_stageUs / n, g_particleWaitUs / n);
     // Models listed, matrices copied and us per frame; draw passes that did not fit. And MODELS ON TWO
     // CORES' own check, which turns it off by itself: packets compared and different.
-    log(fd, "vita-overlap-poses models=%u matrices=%u us=%u full=%u recorder=%d checked=%u wrong=%u\n", g_poses / n,
+    log(fd, "vita-overlap-poses models=%u matrices=%u us=%u full=%u recorder=%d checked=%u wrong=%u where=%u/%u/%u/%u\n", g_poses / n,
         g_poseMatrices / n, g_poseUs / n, g_poseFull, tww_vita_model_recorder, tww_vita_model_recorder_stats[6],
-        tww_vita_model_recorder_stats[7]);
+        tww_vita_model_recorder_stats[7], tww_vita_model_recorder_wrong[0], tww_vita_model_recorder_wrong[1],
+        tww_vita_model_recorder_wrong[2], tww_vita_model_recorder_wrong[3]);
+    if (g_clocked) {
+        // Per painter phase, one frame in four: us on the clock / us running. The difference is time
+        // asleep, waiting, or without its core.
+        char line[700];
+        int len = std::snprintf(line, sizeof line, "vita-overlap-painter-us(wall/run)");
+        for (int i = 0; i < g_phaseCount && len < 660; ++i)
+            len += std::snprintf(line + len, sizeof line - len, " %s=%u/%u", g_phases[i].name, g_phases[i].wall / g_clocked,
+                                 g_phases[i].run / g_clocked);
+        log(fd, "%s\n", line);
+    }
+    g_phaseCount = 0;
+    g_clocked = 0;
     g_poses = g_poseMatrices = g_poseUs = g_poseFull = 0;
     if (g_frames) {
         log(fd, "vita-overlap-joins(n/us) draw_pass=%u/%u late=%u/%u free=%u/%u heap=%u/%u shadow=%u/%u model=%u/%u gx=%u/%u\n",

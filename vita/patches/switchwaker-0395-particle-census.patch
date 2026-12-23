@@ -1,0 +1,34 @@
+diff --git a/game/src/JSystem/JParticle/JPADrawVisitor.cpp b/game/src/JSystem/JParticle/JPADrawVisitor.cpp
+--- a/game/src/JSystem/JParticle/JPADrawVisitor.cpp
++++ b/game/src/JSystem/JParticle/JPADrawVisitor.cpp
+@@ -22,7 +22,9 @@
+ extern "C" int tww_vita_particle_native;
+ int tww_vita_particle_native = 1;
+ unsigned tww_vita_particle_quads;
++extern "C" void tww_vita_census_quad(const f32* q); // 03.95 vita_particle_census.cpp
+ static inline bool tww_vita_particle_quad(const f32* q) {
++    tww_vita_census_quad(q);
+     if (!tww_vita_particle_native || !GXVitaNativeParticle(q))
+         return false;
+     ++tww_vita_particle_quads;
+diff --git a/game/src/JSystem/JParticle/JPAEmitterManager.cpp b/game/src/JSystem/JParticle/JPAEmitterManager.cpp
+--- a/game/src/JSystem/JParticle/JPAEmitterManager.cpp
++++ b/game/src/JSystem/JParticle/JPAEmitterManager.cpp
+@@ -28,6 +28,7 @@
+ // ONE/ONE the sum is the same, blurred by the upscale only. Occlusion: the composite is a quad at
+ // the depth of the nearest such particle, tested against the scene's depth, so what stands in
+ // front of all of them (Ganondorf) still hides them. Only when there are many of them in one group.
++extern "C" void tww_vita_census_emitter(unsigned id);                   // 03.95 vita_particle_census.cpp
+ extern "C" int tww_vita_fire_lowres;                                  // vita_menu.cpp LOW-RES FIRE
+ extern "C" void* pc_fire_lowres_target(unsigned int* w, unsigned int* h); // vita_runtime_hooks.cpp
+ 
+@@ -286,6 +287,9 @@
+             const int blended = pc_fps60_particles_emitter_begin(emtr);
+ #endif
+             emtr->calcgReRDirection();
++#if defined(__vita__)
++            tww_vita_census_emitter(emtr->getPcUserID());
++#endif
+             emtr->draw(drawInfo->getCameraMtxPtr());
+ #if TARGET_PC
+             if (blended) {

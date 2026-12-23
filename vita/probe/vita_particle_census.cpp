@@ -1,0 +1,116 @@
+// 03.95 PARTICLE CENSUS: how much of the screen each particle effect covers, to know what the GPU
+// is given when many are up at once (cutting grass with a round attack: frames of 150-200 ms).
+// Every particle quad passes here with its corners in view space; its area on the screen, in whole
+// screens, is added to its emitter's id (dPa_name) for this frame. The log has the averages and the
+// frame with the most of them.
+
+#include <cstdio>
+#include <cstring>
+
+extern "C" void GXGetProjectionv(float* p);
+
+namespace {
+struct Effect { unsigned short id; unsigned quads; float screens, nearest; };
+constexpr int kEffects = 48;
+Effect g_frame[kEffects], g_peak[kEffects];
+int g_frameCount, g_peakCount;
+unsigned g_frameQuads, g_peakQuads, g_quads;
+float g_frameScreens, g_peakScreens, g_screens;
+float g_proj[7];
+Effect* g_current;
+}
+
+extern "C" void tww_vita_census_emitter(unsigned id)
+{
+    GXGetProjectionv(g_proj);
+    g_current = nullptr;
+    if (g_proj[0] != 0.0f) // the 2D ones
+        return;
+    for (int i = 0; i < g_frameCount; ++i)
+        if (g_frame[i].id == id) {
+            g_current = &g_frame[i];
+            return;
+        }
+    if (g_frameCount < kEffects) {
+        g_current = &g_frame[g_frameCount++];
+        *g_current = Effect{static_cast<unsigned short>(id), 0, 0.0f, 1.0e9f};
+    }
+}
+
+// q: four corners of x, y, z, s, t.
+extern "C" void tww_vita_census_quad(const float* q)
+{
+    Effect* e = g_current;
+    if (!e)
+        return;
+    ++e->quads;
+    float x[4], y[4], low[2] = {1.0e9f, 1.0e9f}, high[2] = {-1.0e9f, -1.0e9f};
+    for (int i = 0; i < 4; ++i) {
+        const float z = q[i * 5 + 2] < -1.0f ? q[i * 5 + 2] : -1.0f;
+        if (-z < e->nearest)
+            e->nearest = -z;
+        const float w = -1.0f / z;
+        x[i] = (g_proj[1] * q[i * 5] + g_proj[2] * z) * w;
+        y[i] = (g_proj[3] * q[i * 5 + 1] + g_proj[4] * z) * w;
+        low[0] = x[i] < low[0] ? x[i] : low[0];
+        high[0] = x[i] > high[0] ? x[i] : high[0];
+        low[1] = y[i] < low[1] ? y[i] : low[1];
+        high[1] = y[i] > high[1] ? y[i] : high[1];
+    }
+    float area = ((x[2] - x[0]) * (y[3] - y[1]) - (x[3] - x[1]) * (y[2] - y[0])) * 0.5f;
+    if (area < 0.0f)
+        area = -area;
+    // The part inside the screen, by the bounding box's.
+    const float w = high[0] - low[0], h = high[1] - low[1];
+    const float cw = (high[0] < 1.0f ? high[0] : 1.0f) - (low[0] > -1.0f ? low[0] : -1.0f);
+    const float ch = (high[1] < 1.0f ? high[1] : 1.0f) - (low[1] > -1.0f ? low[1] : -1.0f);
+    if (w <= 0.0f || h <= 0.0f || cw <= 0.0f || ch <= 0.0f)
+        return;
+    e->screens += area * (cw / w) * (ch / h) * 0.25f; // the screen is 2 x 2
+}
+
+// Every frame, once the painter has finished.
+extern "C" void tww_vita_census_frame()
+{
+    float screens = 0.0f;
+    unsigned quads = 0;
+    for (int i = 0; i < g_frameCount; ++i) {
+        screens += g_frame[i].screens;
+        quads += g_frame[i].quads;
+    }
+    g_screens += screens;
+    g_quads += quads;
+    if (screens > g_peakScreens) {
+        g_peakScreens = screens;
+        g_peakQuads = quads;
+        g_peakCount = g_frameCount;
+        std::memcpy(g_peak, g_frame, sizeof(Effect) * g_frameCount);
+    }
+    g_frameCount = 0;
+    g_current = nullptr;
+}
+
+// vita-particle-census: quads and screens (x100) per frame; of the peak frame, the same and its
+// effects, id:quads:screens x100:distance of the nearest corner.
+extern "C" void tww_vita_census_report(int fd, unsigned frames, void (*log)(int, const char*, ...))
+{
+    char line[420];
+    const unsigned f = frames ? frames : 1;
+    int n = std::snprintf(line, sizeof line, "vita-particle-census quads=%u screens_x100=%u peak_quads=%u peak_screens_x100=%u", g_quads / f,
+                          unsigned(g_screens * 100.0f / f), g_peakQuads, unsigned(g_peakScreens * 100.0f));
+    for (int k = 0; k < 8; ++k) {
+        Effect* best = nullptr;
+        for (int i = 0; i < g_peakCount; ++i)
+            if (g_peak[i].quads && (!best || g_peak[i].screens > best->screens))
+                best = &g_peak[i];
+        if (!best)
+            break;
+        n += std::snprintf(line + n, sizeof line - n, " %04x:%u:%u:%u", best->id, best->quads, unsigned(best->screens * 100.0f),
+                           best->nearest < 1.0e8f ? unsigned(best->nearest) : 0u);
+        best->quads = 0;
+    }
+    log(fd, "%s\n", line);
+    g_peakCount = 0;
+    g_peakQuads = g_quads = 0;
+    g_peakScreens = g_screens = 0.0f;
+}

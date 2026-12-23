@@ -1407,3 +1407,12 @@ Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH
 - Imagen con ON en movimiento (Link, gorro, NPC). `vita-overlap-poses`: `wrong` = 0, `full` = 0.
 - `painter_us` debería bajar de 30-33 ms a ~20; `models` en `vita-threads-cpu` > 0. Escuchar el sonido.
 - Después limita el worker: 38 ms en el punto 2 y 42 en el 4.
+
+## 03.94 probada (23 dic) — ON: +1,5-2,5 fps; hierba cortada, GPU a 150-200 ms por fotograma
+
+## 03.95 (por probar) — datos de la hierba y del painter
+
+- `vita-particle-census` tras varios ataques circulares: si `peak_screens_x100` es alto, es relleno; si no,
+  buscar en el shader de esas partículas o en las listas de hierba cortada.
+- `vita-overlap-painter-us`: fases con mucho más reloj que CPU.
+- Después: aligerar el worker (~39 ms).

@@ -41,6 +41,8 @@ extern "C" void aurora_vita_prepared_material_stats(uint32_t* mode, uint32_t* pa
 extern "C" void aurora_vita_native_room_stats(uint32_t* stats);
 extern "C" void aurora_vita_prepared_shape_stats(uint32_t* mode, uint32_t* draws, uint32_t* fallback, uint32_t* bytes,
                                                  uint32_t* cdram_mode, uint32_t* cdram_draws, uint32_t* cdram_bytes);
+extern "C" void tww_vita_census_report(int fd, unsigned frames, void (*log)(int, const char *, ...)); // 03.95
+extern "C" void tww_vita_census_frame();
 extern "C" void tww_vita_overlap_report(int fd, void (*log)(int, const char *, ...)); // 03.93 vita_overlap.cpp
 extern "C" void tww_vita_perf_totals(unsigned long long *out, unsigned int count);
 extern "C" unsigned long long aurora_vita_fifo_drain_us();
@@ -377,6 +379,7 @@ extern "C" void pc_frame_end()
     aurora_vita_list_frame_end(); // 02.76 list repetition census: a new frame
     aurora_vita_native_material_frame_end(); // 03.22 native lists: start over when full
     g_framesEnded.fetch_add(1);
+    tww_vita_census_frame(); // 03.95
     start_watchdog();
     pc_tev_survey_location();
     aurora::VitaHostAllocScope host_alloc;
@@ -453,6 +456,7 @@ extern "C" void pc_frame_end()
                           aurora_vita_skip_empty_scenes, o[9], o[10], aurora_vita_skip_display_copy, o[11], o[12], aurora_vita_skip_final_depth, o[13], unsigned(submitted));
             }
             tww_vita_overlap_report(boot_log, probe_log); // 03.93
+            tww_vita_census_report(boot_log, submitted, probe_log); // 03.95
             probe_log(boot_log, "vita-masked-no-fog enabled=%d draws_per_frame=%.1f\n", aurora_vita_masked_no_fog,
                       aurora_vita_masked_no_fog_draws() / double(submitted ? submitted : 1));
         }
