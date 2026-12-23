@@ -1480,3 +1480,8 @@ Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH
 - DRAW OVERLAP durante los eventos (Isla del Dragón: 19 fps sin él).
 - GPU: ~47 ms con GPU TIMING en Initia; la escena principal, ~40.
 - Zonas más lentas del tour: Isla del Dragón 19, mar de la Fortaleza 23, Hyrule 23, Bosque Kolog 24 (espera a la GPU).
+
+## Tras la 04.04
+
+- Stalfos en `kaze` sala 0: entero, y sin `vita-shader-failed` ni `vita-shader-deferred`. `shader_gx` = 0.
+- Repasar otros objetos invisibles: mismo motivo probable (un GX que nadie usa rompía el compilador).

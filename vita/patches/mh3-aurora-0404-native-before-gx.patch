@@ -1,0 +1,148 @@
+diff --git a/lib/gfx/pipeline_cache.cpp b/lib/gfx/pipeline_cache.cpp
+--- a/lib/gfx/pipeline_cache.cpp
++++ b/lib/gfx/pipeline_cache.cpp
+@@ -8,6 +8,7 @@
+ #include <atomic>
+ #include <mutex>
+ 
++namespace aurora::gl { extern bool g_vitaNoCompile; } // 04.04 gxm/renderer.cpp
+ namespace aurora::gfx {
+ namespace {
+ Module Log("aurora::gfx::pipeline_cache");
+@@ -36,7 +37,14 @@
+ 
+   if (pipeline->program) {
+     // Compile ahead of the frame that first draws with it.
+-    gl::post([program = pipeline->program] { program->get(); });
++    // 04.04: a GX one is only looked for in the caches. Most draws have a native twin and never use it;
++    // compiling it all the same (16 KB of Cg, 15 s, 60 MB) broke the compiler for the twins behind it.
++    // One that is needed is compiled when a draw asks for it.
++    gl::post([program = pipeline->program, native = type != ShaderType::GX] {
++      gl::g_vitaNoCompile = !native;
++      program->get();
++      gl::g_vitaNoCompile = false;
++    });
+   }
+ 
+   std::lock_guard lock{g_pipelineMutex};
+diff --git a/lib/gx/pipeline.cpp b/lib/gx/pipeline.cpp
+--- a/lib/gx/pipeline.cpp
++++ b/lib/gx/pipeline.cpp
+@@ -17,6 +17,7 @@
+ #include <psp2/kernel/threadmgr.h>
+ #endif
+ 
++namespace aurora::gl { extern bool g_vitaNoCompile, g_vitaUnreadyFailed; } // 04.04 gxm/renderer.cpp
+ namespace aurora::gx {
+ static Module Log("aurora::gx");
+ 
+@@ -266,7 +267,15 @@
+   const bool nativeRoom = fixed || (nativeRef && gfx::bind_pipeline(nativeRef, state.currentPipeline, true));
+   if (data.nativeRoomPipeline && !nativeRoom)
+     s_unreadyNativeRoomDraws.fetch_add(1, std::memory_order_relaxed);
+-  if (!nativeRoom && !gfx::bind_pipeline(data.pipeline, state.currentPipeline, requireReadyPipeline)) {
++  // 04.04 NATIVE BEFORE GX: while the native program is on its way, the GX one stands in only if it is
++  // already compiled; it is compiled only when the native one cannot be.
++  bool bound = nativeRoom;
++  if (!bound) {
++    gl::g_vitaNoCompile = nativeRef != 0 && !gl::g_vitaUnreadyFailed;
++    bound = gfx::bind_pipeline(data.pipeline, state.currentPipeline, requireReadyPipeline);
++    gl::g_vitaNoCompile = false;
++  }
++  if (!bound) {
+ #else
+   if (!gfx::bind_pipeline(data.pipeline, state.currentPipeline, requireReadyPipeline)) {
+ #endif
+diff --git a/lib/gxm/renderer.cpp b/lib/gxm/renderer.cpp
+--- a/lib/gxm/renderer.cpp
++++ b/lib/gxm/renderer.cpp
+@@ -1825,10 +1825,16 @@
+     });
+ }
+ 
++// 04.04 NATIVE BEFORE GX (pipeline.cpp), render thread only: a program that is in no cache is not sent
++// to the compiler; and whether the last program that was not ready is one that will not be.
++bool g_vitaNoCompile = false, g_vitaUnreadyFailed = false;
++
+ GLuint Program::get() noexcept {
+   const auto load = [&]() -> GLuint {
+-    if (m_failed)
++    if (m_failed) {
++      g_vitaUnreadyFailed = true;
+       return 0;
++    }
+     if (m_program)
+       return m_program;
+ 
+@@ -1836,9 +1842,15 @@
+ #ifdef MH3_DEVELOPMENT
+     // Sources for the development compiler, which serves only bank misses.
+     register_runtime_shader_sources(m_vertexHash, m_fragmentHash, m_desc.vertex, m_desc.fragment, m_desc.origin.empty() ? m_desc.label : m_desc.origin + "; " + m_desc.label, m_desc.cg, m_desc.optionalVertex);
++    if (g_vitaNoCompile && (!runtime_shader_ready(m_vertexHash, ShaderStage::Vertex, false) | !runtime_shader_ready(m_fragmentHash, ShaderStage::Fragment, false))) {
++      g_vitaUnreadyFailed = false;
++      return GLuint(0);
++    }
+     // Both stages are asked for, so both compile in one wait.
+-    if ((m_desc.deferredCompile || runtime_shaders_broken()) && (!runtime_shader_ready(m_vertexHash, ShaderStage::Vertex) | !runtime_shader_ready(m_fragmentHash, ShaderStage::Fragment)))
++    if ((m_desc.deferredCompile || runtime_shaders_broken()) && (!runtime_shader_ready(m_vertexHash, ShaderStage::Vertex) | !runtime_shader_ready(m_fragmentHash, ShaderStage::Fragment))) {
++      g_vitaUnreadyFailed = runtime_shader_failed(m_vertexHash, ShaderStage::Vertex) || runtime_shader_failed(m_fragmentHash, ShaderStage::Fragment);
+       return GLuint(0);
++    }
+ #endif
+ #ifdef TWW_GXM_RUNTIME_SHADERS
+     const uint64_t patchStarted = sceKernelGetSystemTimeWide();
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -1490,8 +1490,11 @@
+     jobs().pop_front();
+     // 02.30: a program that already broke the compiler (or was being compiled when the
+     // game died) goes after every other waiting program, so they reach the cache first.
++    // 04.04: and the GX vertex programs, long ones that read their vertices from a texture: they are
++    // the ones that exhaust the compiler, and nothing else compiles after that.
+     if (!jobs().empty() && job.deferrals < 64 &&
+-        attempts_of(id(job.key.first, job.key.second)) > 0) {
++        ((job.key.second == RuntimeShaderStage::Vertex && !job.entry->cg && job.entry->origin.find("\"GX Shader") != std::string::npos) ||
++         attempts_of(id(job.key.first, job.key.second)) > 0)) {
+       ++job.deferrals;
+       jobs().push_back(job);
+       continue;
+@@ -1575,7 +1578,14 @@
+   return resolve(s, lock, *entry, key, sceKernelGetSystemTimeWide());
+ }
+ 
+-bool runtime_shader_ready(uint64_t hash, RuntimeShaderStage stage) {
++bool runtime_shader_failed(uint64_t hash, RuntimeShaderStage stage) {
++  auto& s = store();
++  std::unique_lock lock(store_mutex());
++  const auto found = s.entries.find(Key{hash, stage});
++  return found != s.entries.end() && found->second.failed;
++}
++
++bool runtime_shader_ready(uint64_t hash, RuntimeShaderStage stage, bool compile) {
+   if (shader_bank::contains(hash, stage))
+     return true;
+ 
+@@ -1599,6 +1609,9 @@
+     return true;
+   }
+ 
++  if (!compile)
++    return false;
++
+   if (g_compilerBroken) { // 02.30: nothing compiles until the next start; skip its draws
+     entry->failed = true;
+     return false;
+diff --git a/lib/gxm/runtime_shader.hpp b/lib/gxm/runtime_shader.hpp
+--- a/lib/gxm/runtime_shader.hpp
++++ b/lib/gxm/runtime_shader.hpp
+@@ -18,7 +18,8 @@
+ 
+ // False while the program is being compiled in the background (started by
+ // this call when no cache holds it); drawing with it waits for it.
+-bool runtime_shader_ready(uint64_t hash, RuntimeShaderStage stage);
++bool runtime_shader_ready(uint64_t hash, RuntimeShaderStage stage, bool compile = true); // 04.04: false: only from the caches
++bool runtime_shader_failed(uint64_t hash, RuntimeShaderStage stage);
+ void set_async_runtime_shaders(bool enabled);
+ bool runtime_shaders_compiling();
+ // 02.30: the compiler hit a fatal error; programs not in the cache are skipped until the next start.
