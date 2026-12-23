@@ -1399,3 +1399,11 @@ Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH
   `resetActAnimeUpper` hace `freeAll` al cambiar de animación.
 - OFF contra la 03.92: lo que cuesta elegir la copia de `j3dSys` y de la pila de matrices.
 - Estimación: hilo del juego a ~33-35 ms; después limita el worker (~42 ms en el punto 4), a ~23-24 fps.
+
+## 03.93 probada (23 dic) — ON deforma modelos; ganancia de ~1-2 fps
+
+## 03.94 (por probar) — copia de las poses
+
+- Imagen con ON en movimiento (Link, gorro, NPC). `vita-overlap-poses`: `wrong` = 0, `full` = 0.
+- `painter_us` debería bajar de 30-33 ms a ~20; `models` en `vita-threads-cpu` > 0. Escuchar el sonido.
+- Después limita el worker: 38 ms en el punto 2 y 42 en el 4.

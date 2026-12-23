@@ -100,6 +100,7 @@ const Vtables& vtables() {
     return tables;
 }
 const Vtables* s_tables;
+bool s_wrong;
 
 struct Recorder {
     GXVitaRecord& r;
@@ -200,7 +201,7 @@ struct Recorder {
     void loadConcat(const Pose& p, u16 use, u32 slot, u32 normalRow) {
         J3DModelData* data = p.model->getModelData();
         const u16 index = data->getDrawMtxIndex(use);
-        Mtx* source = data->getDrawMtxFlag(use) ? (Mtx*)p.model->getWeightAnmMtx(0) : (Mtx*)p.model->getAnmMtx(0);
+        Mtx* source = data->getDrawMtxFlag(use) ? (Mtx*)p.model->getPaintWeightAnmMtx(0) : (Mtx*)p.model->getPaintAnmMtx(0);
         Mtx m;
         if (p.pipeline != 3)
             MTXConcat(*p.base, source[index], m);
@@ -384,13 +385,13 @@ void check(u32 index, J3DMatPacket* packet, const GXVitaRecord& record) {
             for (int i = 0; i < 3; i++)
                 tww_vita_model_recorder_wrong[1 + i] = where[i];
         }
-        tww_vita_model_recorder = 0;
+        s_wrong = true; // off until the next start; the menu option (which is saved) stays
     }
 }
 } // namespace
 
 bool tww_vita_draw_recorded(J3DPacket** buffer, u32 size, bool tail) {
-    if (!tww_vita_all_native || !tww_vita_link_native || !aurora_vita_skip_matrix_arrays ||
+    if (s_wrong || !tww_vita_all_native || !tww_vita_link_native || !aurora_vita_skip_matrix_arrays ||
         j3dSys.checkFlag(J3DSysFlag_UNK2) || !GXVitaRecordReady())
         return false;
     static bool active = false; // a packet that draws a buffer of its own inside this one
@@ -438,7 +439,7 @@ bool tww_vita_draw_recorded(J3DPacket** buffer, u32 size, bool tail) {
                 stats[5] += (unsigned)(tww_vita_prof_now() - start);
             }
             J3DMatPacket* packet = static_cast<J3DMatPacket*>(e.packet);
-            if (state != Recorded || !tww_vita_model_recorder) {
+            if (state != Recorded || s_wrong) {
                 ++stats[1];
                 packet->draw();
             } else {

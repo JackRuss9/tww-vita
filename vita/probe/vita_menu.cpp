@@ -368,7 +368,7 @@ const Item kItems[] = {
     {"tex_swap_join", "MERGE PARTICLE TEXTURES", &g_texSwapJoin, kOnOff, 2, ON_OFF, 1},
     {"tex_id_merge", "MERGE SAME-TEXTURE DRAWS", &g_texIdMerge, kOnOff, 2, ON_OFF, 1},
     {"gd_own_lock", "MODEL LISTS WITHOUT OS LOCK", &tww_vita_gd_own_lock, kOnOff, 2, ON_OFF, 1},
-    {"model_recorder", "MODELS ON TWO CORES", &tww_vita_model_recorder, kOnOff, 2, ON_OFF, 1},
+    {"model_recorder2", "MODELS ON TWO CORES", &tww_vita_model_recorder, kOnOff, 2, ON_OFF, 1},
     {"native_patches", "NATIVE ANIMATED PATCHES", &aurora_vita_native_patches, kOnOff, 2, ON_OFF, 1},
     {"native_arrays", "NATIVE ARRAY LISTS", &aurora_vita_native_arrays, kOnOff, 2, ON_OFF, 1},
     {"native_blocks", "NATIVE BLOCKS", &aurora_vita_native_blocks, kOnOff, 2, ON_OFF, 1},

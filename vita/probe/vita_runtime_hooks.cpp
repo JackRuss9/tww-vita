@@ -845,9 +845,7 @@ const float *pc_fps60_line_positions(const void *, int, const float *current, co
     return current;
 }
 void pc_fps60_model_init(J3DModel *) {}
-void pc_fps60_model_viewcalc(J3DModel *) {}
-void pc_fps60_models_draw_begin() {}
-void pc_fps60_models_draw_end() {}
+// pc_fps60_model_viewcalc, pc_fps60_models_draw_begin and _end: vita_overlap.cpp (03.94)
 int pc_fps60_models_skin_delta(J3DModel *, float (*)[4]) { return 0; }
 void pc_fps60_packet_mtx(const void *, const float current[3][4], float out[3][4])
 {

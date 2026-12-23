@@ -16,6 +16,9 @@
 #include <initializer_list>
 
 #include "vita_overlap.h"
+#include "JSystem/J3DGraphAnimator/J3DModel.h"
+#include "JSystem/J3DGraphAnimator/J3DModelData.h"
+#include "pc/game_hooks.h"
 
 namespace pc {
 void writef(int, const char* format, ...);
@@ -26,6 +29,10 @@ extern "C" void tww_vita_model_helper_relax(unsigned spins);
 extern "C" bool aurora_vita_producer_release();
 extern "C" void aurora_vita_producer_role(uintptr_t low, uintptr_t high, void (*join)());
 extern "C" int aurora_vita_gx_thread();
+extern "C" void tww_vita_pose_release();
+extern "C" int tww_vita_core3;                  // vita_cores.cpp
+extern "C" int tww_vita_model_recorder;         // vita_model_recorder.cpp
+extern "C" unsigned tww_vita_model_recorder_stats[16];
 
 extern "C" int tww_vita_draw_overlap = 0; // vita_menu.cpp DRAW OVERLAP: 0 OFF, 1 SERIAL, 2 ON
 extern "C" int tww_vita_overlap_active = 0;
@@ -42,6 +49,7 @@ TwwVitaMtxStack* g_mtxOriginal;
 SceKernelLwMutexWork g_particles;
 
 // Totals of the report window; the game thread's, but for g_painterUs and g_particleWaitUs.
+unsigned g_poses, g_poseMatrices, g_poseUs, g_poseFull;
 unsigned g_frames, g_serial, g_alone[8], g_painterUs, g_stageUs, g_joins[TWW_JOIN_COUNT], g_joinUs[TWW_JOIN_COUNT],
     g_particleWaitUs, g_failed;
 int g_particleDepth; // taken by the game thread
@@ -86,8 +94,11 @@ bool start_painter()
         SceUID thread = -1;
         for (const SceSize stack : {1024u * 1024u, 512u * 1024u})
             if (thread < 0)
-                thread = sceKernelCreateThread("tww_painter", painter_main, sceKernelGetThreadCurrentPriority(), stack, 0,
-                                               int(tww_vita_helper_cpu_mask()), nullptr);
+                // 03.94: on core 3 alone and ahead of the audio and render threads, which have core
+                // 2 (03.93 shared both cores as an equal: 22 ms of work took 30).
+                thread = sceKernelCreateThread("tww_painter", painter_main, sceKernelGetThreadCurrentPriority() - 1, stack, 0,
+                                               tww_vita_core3 ? int(SCE_KERNEL_CPU_MASK_USER_0 << 3)
+                                                              : int(tww_vita_helper_cpu_mask()), nullptr);
         if (g_wake < 0 || !lock || thread < 0 || sceKernelStartThread(thread, 0, nullptr) < 0)
             g_state = 2;
         else
@@ -139,6 +150,83 @@ void note_process(unsigned us, unsigned cause)
 void join_for_gx() { tww_vita_overlap_join(TWW_JOIN_GX); }
 } // namespace
 
+// 03.94: the poses the painter draws. Every model that has its view calculated in the draw pass is
+// listed (J3DModel::viewCalc's hook) and at the end of the pass its joint and envelope matrices are
+// copied; the painter's shapes read the copies until it has finished. In 03.93 they read the live
+// ones while the actors calculated the next pose: envelope matrices are sums built in place, so half
+// of one stretched the model across the screen.
+namespace {
+constexpr unsigned kMaxPoses = 1024, kPoseMatrices = 8192; // 384 KB
+J3DModel* g_poseModels[kMaxPoses];
+alignas(16) Mtx g_poseMatrix[kPoseMatrices];
+unsigned g_poseCount;
+bool g_poseCollect, g_poseOverflow, g_poseReady;
+}
+
+void pc_fps60_models_draw_begin(void)
+{
+    g_poseCount = 0;
+    g_poseOverflow = g_poseReady = false;
+    g_poseCollect = tww_vita_draw_overlap != 0;
+}
+
+void pc_fps60_model_viewcalc(J3DModel* model)
+{
+    if (!g_poseCollect || tww_vita_on_painter())
+        return;
+    if (g_poseCount && g_poseModels[g_poseCount - 1] == model)
+        return;
+    if (g_poseCount < kMaxPoses)
+        g_poseModels[g_poseCount++] = model;
+    else
+        g_poseOverflow = true;
+}
+
+void pc_fps60_models_draw_end(void)
+{
+    if (!g_poseCollect)
+        return;
+    g_poseCollect = false;
+    const unsigned start = now_us();
+    unsigned used = 0;
+    for (unsigned i = 0; i < g_poseCount && !g_poseOverflow; ++i) {
+        J3DModel* model = g_poseModels[i];
+        J3DModelData* data = model->getModelData();
+        const unsigned joints = data->getJointNum(), envelopes = data->getWEvlpMtxNum();
+        if (joints == 0 || model->getPaintAnmMtx(0) != model->getAnmMtx(0))
+            continue; // already copied
+        if (used + joints + envelopes > kPoseMatrices) {
+            g_poseOverflow = true;
+            break;
+        }
+        Mtx* node = g_poseMatrix + used;
+        Mtx* weight = node + joints;
+        std::memcpy(node, model->getAnmMtx(0), joints * sizeof(Mtx));
+        if (envelopes)
+            std::memcpy(weight, model->getWeightAnmMtx(0), envelopes * sizeof(Mtx));
+        model->setPaintMtx(node, envelopes ? weight : nullptr);
+        used += joints + envelopes;
+    }
+    g_poseReady = !g_poseOverflow;
+    g_poseFull += g_poseOverflow;
+    g_poses += g_poseCount;
+    g_poseMatrices += used;
+    g_poseUs += now_us() - start;
+}
+
+// The last draw pass's poses are all copied: the actors may calculate new ones beside the painter.
+extern "C" int tww_vita_pose_ready() { return g_poseReady; }
+
+// The painter has finished: back to the live matrices, before any of these models can go away.
+extern "C" void tww_vita_pose_release()
+{
+    for (unsigned i = 0; i < g_poseCount; ++i)
+        g_poseModels[i]->setPaintMtx(reinterpret_cast<Mtx*>(g_poseModels[i]->getAnmMtx(0)),
+                                     reinterpret_cast<Mtx*>(g_poseModels[i]->getWeightAnmMtx(0)));
+    g_poseCount = 0;
+    g_poseReady = false;
+}
+
 // The painter passes its PC_GPU_GROUP markers (vita_runtime_hooks.cpp).
 extern "C" void tww_vita_overlap_stage(const char* name)
 {
@@ -174,6 +262,7 @@ extern "C" bool tww_vita_overlap_launch(void (*job)(), J3DSys* j3d, TwwVitaMtxSt
     if (serial) {
         wait_painter(false, -2);
         take_back();
+        tww_vita_pose_release();
         ++g_serial;
     } else {
         ++g_frames;
@@ -196,6 +285,7 @@ extern "C" void tww_vita_overlap_join(int cause)
     for (int k = 0; k < locked; ++k)
         sceKernelLockLwMutex(&g_particles, 1, nullptr);
     take_back();
+    tww_vita_pose_release();
     tww_vita_overlap_active = 0;
     const unsigned us = now_us() - start;
     ++g_joins[cause];
@@ -239,15 +329,21 @@ extern "C" void tww_vita_particle_unlock()
 }
 
 // Every 10 s. frames: overlapped / SERIAL / drawn on the game thread, and why (no scene, processes
-// coming or going, event, menu, scene change, photo; failed: no thread or no GX worker). Then per
+// coming or going, event, menu, scene change, photo, poses not copied; failed: no thread or no GX worker). Then per
 // overlapped frame, in us: the painter, the wait for it to leave the sky, the joins by cause
 // (count/us) and for particle emitters; and the processes that joined early (name:cause=count/us).
 extern "C" void tww_vita_overlap_report(int fd, void (*log)(int, const char*, ...))
 {
     const unsigned n = g_frames + g_serial ? g_frames + g_serial : 1;
-    log(fd, "vita-overlap mode=%d state=%d frames=%u serial=%u alone=%u/%u/%u/%u/%u/%u failed=%u painter_us=%u sky_wait_us=%u particle_wait_us=%u\n",
+    log(fd, "vita-overlap mode=%d state=%d frames=%u serial=%u alone=%u/%u/%u/%u/%u/%u/%u failed=%u painter_us=%u sky_wait_us=%u particle_wait_us=%u\n",
         tww_vita_draw_overlap, g_state, g_frames, g_serial, g_alone[1], g_alone[2], g_alone[3], g_alone[4], g_alone[5],
-        g_alone[6], g_failed, g_painterUs / n, g_stageUs / n, g_particleWaitUs / n);
+        g_alone[6], g_alone[7], g_failed, g_painterUs / n, g_stageUs / n, g_particleWaitUs / n);
+    // Models listed, matrices copied and us per frame; draw passes that did not fit. And MODELS ON TWO
+    // CORES' own check, which turns it off by itself: packets compared and different.
+    log(fd, "vita-overlap-poses models=%u matrices=%u us=%u full=%u recorder=%d checked=%u wrong=%u\n", g_poses / n,
+        g_poseMatrices / n, g_poseUs / n, g_poseFull, tww_vita_model_recorder, tww_vita_model_recorder_stats[6],
+        tww_vita_model_recorder_stats[7]);
+    g_poses = g_poseMatrices = g_poseUs = g_poseFull = 0;
     if (g_frames) {
         log(fd, "vita-overlap-joins(n/us) draw_pass=%u/%u late=%u/%u free=%u/%u heap=%u/%u shadow=%u/%u model=%u/%u gx=%u/%u\n",
             g_joins[0], g_joinUs[0] / n, g_joins[1], g_joinUs[1] / n, g_joins[2], g_joinUs[2] / n, g_joins[3], g_joinUs[3] / n,
