@@ -1464,3 +1464,11 @@ Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH
   `replay` (3,8 ms) y `pipe_*` (2,6 ms) deberían bajar.
 - Worker, siguientes: despacho (3,6), XF (3), grupos de texturas (2,8), inmediatos (2,7), uniformes (4,3).
 - Juego: queda la espera a que el painter salga del cielo (~7,5 ms).
+
+## Balance de Isla Initia (23 dic, con el log de la 04.01)
+
+- DRAW OVERLAP pasa a ON por defecto desde la próxima versión (pedido del usuario; sin fallos vistos desde la 03.94).
+- Puntos 2 y 4: 44-47 ms por imagen. Worker 41-44 ms. Juego: painter ~26,5 de reloj (17-18 de CPU) + ~18.
+- GPU sin medir desde la 03.91 (~56 ms con GPU TIMING, que la infla). Hoy no se la espera, así que cabe en
+  ~44 ms, pero no consta que quepa en 33. Medirla otra vez antes de dar por hecho el objetivo.
+- Después de Initia: propuesta, repetir STUDY TOUR con la versión actual y seguir por el mar.

@@ -36,7 +36,7 @@ extern "C" int tww_vita_core3;                  // vita_cores.cpp
 extern "C" int tww_vita_model_recorder;         // vita_model_recorder.cpp
 extern "C" unsigned tww_vita_model_recorder_stats[16], tww_vita_model_recorder_wrong[4];
 
-extern "C" int tww_vita_draw_overlap = 0; // vita_menu.cpp DRAW OVERLAP: 0 OFF, 1 SERIAL, 2 ON
+extern "C" int tww_vita_draw_overlap = 2; // vita_menu.cpp DRAW OVERLAP: 0 OFF, 1 SERIAL, 2 ON
 extern "C" int tww_vita_overlap_active = 0;
 
 namespace {
