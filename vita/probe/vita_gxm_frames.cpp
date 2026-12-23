@@ -48,6 +48,8 @@ extern "C" unsigned tww_vita_audio_cuts, tww_vita_audio_cut_frames, tww_vita_aud
     tww_vita_audio_wait_us, tww_vita_audio_forced, tww_vita_audio_low, tww_vita_audio_dsp_late; // 03.98 AI.cpp, JASDSPBuf.cpp
 extern "C" int tww_vita_sound_buffer;
 extern "C" int aurora_vita_light_quads;
+extern "C" int aurora_vita_skip_offscreen;
+extern "C" void aurora_vita_offscreen_stats(uint32_t* out3); // 03.99 aurora command_processor.cpp
 extern "C" void aurora_vita_light_quad_stats(uint32_t* out3); // 03.98 aurora renderer.cpp
 extern "C" void tww_vita_overlap_report(int fd, void (*log)(int, const char *, ...)); // 03.93 vita_overlap.cpp
 extern "C" void tww_vita_perf_totals(unsigned long long *out, unsigned int count);
@@ -476,6 +478,11 @@ extern "C" void pc_frame_end()
             tww_vita_audio_cuts = tww_vita_audio_cut_frames = tww_vita_audio_stale = tww_vita_audio_dsp_late = 0;
             tww_vita_audio_waits = tww_vita_audio_wait_us = tww_vita_audio_forced = 0;
             tww_vita_audio_low = ~0u;
+            uint32_t offscreen[3];
+            aurora_vita_offscreen_stats(offscreen);
+            probe_log(boot_log, "vita-offscreen-shapes enabled=%d per_frame tested=%.1f skipped=%.1f vertices=%.0f\n", aurora_vita_skip_offscreen,
+                      offscreen[0] / double(submitted ? submitted : 1), offscreen[1] / double(submitted ? submitted : 1),
+                      offscreen[2] / double(submitted ? submitted : 1));
             uint32_t quads[3];
             aurora_vita_light_quad_stats(quads);
             const double quadFrames = submitted ? double(submitted) : 1.0;

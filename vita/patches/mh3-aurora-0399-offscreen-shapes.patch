@@ -1,0 +1,122 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -3859,6 +3859,10 @@
+   gxm::MappedMemory nativeMemory;
+   gl::MeshLayout nativeLayout;
+   const void* nativePositionSource = nullptr;
++  // 03.99 SKIP OFF-SCREEN SHAPES: the box of the vertices each position matrix moves (slot 0xFF:
++  // the current one); empty: not known.
++  struct Box { u8 slot; float centre[3], half[3]; };
++  std::vector<Box> boxes;
+   std::array<AttrConfig, MaxVtxAttr> nativeAttrs{};
+   gfx::PipelineRef lastNativeGX = 0;
+   gfx::PipelineRef lastNativePipeline = 0;
+@@ -5287,6 +5291,38 @@
+     }
+   }
+ 
++  {
++    // 03.99 SKIP OFF-SCREEN SHAPES. The position is the first attribute, three floats.
++    const bool perVertex = (layout.matrixIndexMask & 1u) != 0;
++    std::array<float, 3> low[MaxPnMtx], high[MaxPnMtx];
++    std::array<bool, MaxPnMtx> used{};
++    bool finite = shape.vertexCount != 0;
++    for (unsigned v = 0; v < shape.vertexCount; ++v) {
++      const auto* vertex = output + v * layout.stride;
++      const unsigned slot = perVertex ? vertex[matrixOffset] : 0;
++      float p[3];
++      std::memcpy(p, vertex, sizeof(p));
++      for (unsigned k = 0; k < 3; ++k) {
++        finite &= std::isfinite(p[k]);
++        low[slot][k] = used[slot] ? std::min(low[slot][k], p[k]) : p[k];
++        high[slot][k] = used[slot] ? std::max(high[slot][k], p[k]) : p[k];
++      }
++      used[slot] = true;
++    }
++    shape.boxes.clear();
++    for (unsigned slot = 0; finite && slot < MaxPnMtx; ++slot) {
++      if (!used[slot])
++        continue;
++      PreparedShape::Box box{};
++      box.slot = perVertex ? u8(slot) : u8(0xFF);
++      for (unsigned k = 0; k < 3; ++k) {
++        box.centre[k] = (low[slot][k] + high[slot][k]) * 0.5f;
++        box.half[k] = (high[slot][k] - low[slot][k]) * 0.5f;
++      }
++      shape.boxes.push_back(box);
++    }
++  }
++
+   allocated.fetch_add(static_cast<u32>(memory.size()), std::memory_order_relaxed);
+   shape.nativeMemory = std::move(memory);
+   shape.nativeLayout = std::move(layout);
+@@ -5556,6 +5592,58 @@
+   }
+   return step;
+ }
++// 03.99 SKIP OFF-SCREEN SHAPES (vita_menu.cpp). The game leaves out whole models that the camera
++// does not see, never the shapes of one it sees in part (an island, a house), and each costs this
++// thread its pipeline, textures, uniforms and draw. A shape whose boxes are all beyond the same side
++// of the view is not drawn. The view is taken 5 % wider, for whatever lands just past the edge.
++extern "C" int aurora_vita_skip_offscreen;
++int aurora_vita_skip_offscreen = 1;
++static std::atomic<u32> s_offscreen[3]; // tested, skipped, vertices skipped
++extern "C" void aurora_vita_offscreen_stats(u32* out3) {
++  for (int i = 0; i < 3; ++i)
++    out3[i] = s_offscreen[i].exchange(0, std::memory_order_relaxed);
++}
++static bool shape_offscreen(const PreparedShape& shape) {
++  if (shape.boxes.empty() || shape.nativePositionSource != g_gxState.arrays[GX_VA_POS].data)
++    return false;
++  s_offscreen[0].fetch_add(1, std::memory_order_relaxed);
++  const auto& proj = g_gxState.proj;
++  bool out[4] = {true, true, true, true}; // left, right, bottom, top
++  for (const auto& box : shape.boxes) {
++    const u32 slot = box.slot == 0xFF ? g_gxState.currentPnMtx : box.slot;
++    if (slot >= MaxPnMtx)
++      return false;
++    const auto& m = g_gxState.pnMtx[slot].pos;
++    float c[3], h[3][3]; // the centre and the half sides, in view space
++    for (int r = 0; r < 3; ++r) {
++      const auto& row = r == 0 ? m.m0 : r == 1 ? m.m1 : m.m2;
++      c[r] = row.m[0] * box.centre[0] + row.m[1] * box.centre[1] + row.m[2] * box.centre[2] + row.m[3];
++      for (int k = 0; k < 3; ++k)
++        h[k][r] = row.m[k] * box.half[k];
++    }
++    bool any = false;
++    for (int side = 0; side < 4; ++side) {
++      if (!out[side])
++        continue;
++      const auto& axis = side < 2 ? proj.m0 : proj.m1;
++      const float sign = side & 1 ? -1.f : 1.f;
++      float p[4];
++      for (int k = 0; k < 4; ++k)
++        p[k] = proj.m3.m[k] * 1.05f + sign * axis.m[k];
++      float d = p[0] * c[0] + p[1] * c[1] + p[2] * c[2] + p[3];
++      for (int k = 0; k < 3; ++k)
++        d += std::fabs(p[0] * h[k][0] + p[1] * h[k][1] + p[2] * h[k][2]);
++      out[side] = d < 0.f;
++      any |= out[side];
++    }
++    if (!any)
++      return false;
++  }
++  s_offscreen[1].fetch_add(1, std::memory_order_relaxed);
++  s_offscreen[2].fetch_add(shape.vertexCount, std::memory_order_relaxed);
++  return true;
++}
++
+ static DrawStep handle_prepared_shape_body(const void* original, std::shared_ptr<PreparedShape>& shape, bool& fellBack) {
+   // 03.73: the worker's copy of the shapes it drew, dropped whole when the generation moves (so a
+   // retired shape is not kept alive by it).
+@@ -5630,6 +5718,9 @@
+     return DrawStep::Next;
+   }
+ 
++  if (aurora_vita_skip_offscreen && !plain && shape_offscreen(*shape))
++    return DrawStep::Next;
++
+   // Only uniforms need staging. All three vertex/index buffers are resident.
+   const auto& info = resolve_pipeline_state(prim, fmt).shaderInfo;
+   gfx::StagingSizes demand{0, gfx::staging_uniform_bytes(g_vitaColourMerge ? std::max<u32>(info.uniformSize, MaxUniformSize) : info.uniformSize), 0, 0};

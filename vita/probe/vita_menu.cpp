@@ -54,6 +54,7 @@ extern "C" int aurora_vita_fast_registers; // 03.84 command_processor.cpp FAST R
 extern "C" int aurora_vita_skip_matrix_arrays; // 03.84 GXGeometry.cpp SKIP MATRIX ARRAYS
 extern "C" int aurora_vita_worker_helper; // 03.83 vita_fill.cpp WORKER HELPER
 extern "C" int tww_vita_cut_grass_leaves; // 03.98 vita_particle_census.cpp CUT GRASS LEAVES
+extern "C" int aurora_vita_skip_offscreen; // 03.99 command_processor.cpp SKIP OFF-SCREEN SHAPES
 extern "C" int tww_vita_sound_buffer; // 03.98 AI.cpp SOUND BUFFER
 extern "C" int aurora_vita_light_quads; // 03.98 aurora renderer.cpp LIGHT QUADS
 extern "C" int tww_vita_draw_overlap; // 03.93 vita_overlap.cpp DRAW OVERLAP
@@ -288,7 +289,7 @@ const int kProfileSets[] = {0, 1, 2}; // 02.97 GPU PROFILE AUTO: OFF, ALL, CLOUD
 const int kParamBuffers[] = {16, 24, 32}; // 02.98 GXM parameter buffer (MB)
 const int kScissorModes[] = {2, 1, 0}; // 03.03 SHADOW SCISSOR: FOOTPRINT, RECEIVERS, OFF
 const int kOverlapModes[] = {2, 1, 0}; // 03.93 DRAW OVERLAP: ON, SERIAL, OFF
-const int kLeafModes[] = {2, 3, 1, 0}; // 03.98 CUT GRASS LEAVES: LIMITED, FULL, TINY, HIDDEN
+const int kLeafModes[] = {3, 2, 1, 0}; // 03.98 CUT GRASS LEAVES: FULL (03.99), LIMITED, TINY, HIDDEN
 const int kSoundBuffers[] = {40, 80, 0}; // 03.98 SOUND BUFFER (ms)
 const int kShadowModes[] = {1, 2, 0};
 const int kGxThread[] = {0, 1, 2};
@@ -325,7 +326,7 @@ const Item kItems[] = {
     {"cmpr_bc1", "CMPR AS DXT1 (NEXT START)", &g_cmprBc1, kOnOff, 2, ON_OFF, 1, -1, -1, 0, 0},
     {"core_layout", "CORE LAYOUT (NEXT START)", &tww_vita_core_layout, kOnOff, 2, CORES, 1},
     {"cpu_profile", "CPU PROFILE (LOG)", &tww_vita_cpu_profile, kOnOff, 2, ON_OFF, 0},
-    {"cut_grass_leaves", "CUT GRASS LEAVES", &tww_vita_cut_grass_leaves, kLeafModes, 4, LEAVES, 2},
+    {"cut_grass_leaves2", "CUT GRASS LEAVES", &tww_vita_cut_grass_leaves, kLeafModes, 4, LEAVES, 3},
     {"demo_realtime", "CUTSCENES IN REAL TIME", &tww_vita_demo_realtime, kOnOff, 2, ON_OFF, 1},
     {"draw_distance", "DRAW DISTANCE", &tww_vita_draw_distance, kDistances, 4, PERCENT, 100, -1, 35},
     {"draw_overlap", "DRAW OVERLAP", &tww_vita_draw_overlap, kOverlapModes, 3, OVERLAP, 0},
@@ -421,6 +422,7 @@ const Item kItems[] = {
     {"skip_intro", "SKIP INTRO (NEXT START)", &g_skipIntro, kOnOff, 2, ON_OFF, 0},
     {"skip_matrix_arrays", "SKIP MATRIX ARRAYS", &aurora_vita_skip_matrix_arrays, kOnOff, 2, ON_OFF, 1},
     {"noop_alpha_test", "SKIP NO-OP ALPHA TEST", &aurora_vita_noop_alpha_test, kOnOff, 2, ON_OFF, 1},
+    {"skip_offscreen", "SKIP OFF-SCREEN SHAPES", &aurora_vita_skip_offscreen, kOnOff, 2, ON_OFF, 1},
     {"bp_filter", "SKIP REPEATED GX STATE", &g_bpFilter, kOnOff, 2, ON_OFF, 1},
     {"skip_unused_copies", "SKIP UNUSED COPIES", &g_skipUnusedCopies, kOnOff, 2, ON_OFF, 1},
     {"sky_late", "SKY AFTER GROUND", &aurora_vita_sky_late, kOnOff, 2, ON_OFF, 1},

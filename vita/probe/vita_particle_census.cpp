@@ -14,7 +14,7 @@ extern "C" void GXGetProjectionv(float* p);
 // take 150-250 ms. Hiding only the ones over a tenth of the screen (03.97) was not enough: most are
 // a hundredth each, and there are 900. LIMITED also makes all of them smaller when together they
 // would cover more than kLeafScreens, by what the frame before had: with few leaves nothing changes.
-extern "C" int tww_vita_cut_grass_leaves = 2;
+extern "C" int tww_vita_cut_grass_leaves = 3; // 03.99: FULL by default, LIGHT QUADS makes it cheap enough
 constexpr float kNearLeaf = 0.10f, kLeafScreens = 1.0f;
 
 namespace {

@@ -1438,3 +1438,9 @@ Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH
 - Comprobar en el log `vita-audio-cuts` (cuts/stale/dsp_late a 0 con SOUND BUFFER 40 MS) y si la latencia molesta.
 - Ver cuánto ahorra LIGHT QUADS con CUT GRASS LEAVES en FULL; si basta, FULL podría ser el valor por defecto.
 - Worker: sigue siendo el límite (~39,5 ms en el punto 2, ~40,7 en el 4; objetivo 33). Datos de CPU PROFILE en el log de la 03.97.
+
+## Tras la 03.99
+
+- `vita-offscreen-shapes`: cuántas formas se saltan en los puntos 2 y 4 y cuánto baja `worker_run` (~41 ms).
+- Si se saltan pocas, seguir con el coste por dibujo: en `opa`, ~15-17 ms para ~255-295 dibujos.
+- El hilo del juego (~41 ms de CPU) limita justo después: aligerar los dos a la vez.
