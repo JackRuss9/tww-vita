@@ -407,7 +407,7 @@ const Item kItems[] = {
     {"prepared_shapes", "PREPARED ROOM SHAPES", &g_preparedShapes, kOnOff, 2, ON_OFF, 1, 0},
     {"n2d_same_skip", "QUAD CACHE SAME-VALUE SKIP", &aurora_vita_n2d_same_skip, kOnOff, 2, ON_OFF, 1},
     {"real_shadows", "REAL SHADOWS", &tww_vita_real_shadows, kShadowModes, 3, SHADOWS, 1, -1, 0},
-    {"list_memo", "REMEMBER MATERIAL LISTS", &aurora_vita_list_memo, kOnOff, 2, ON_OFF, 1},
+    {"list_memo2", "REMEMBER MATERIAL LISTS", &aurora_vita_list_memo, kOnOff, 2, ON_OFF, 0},
     {"native_tex_memo", "REMEMBER NATIVE TEXTURES", &g_nativeTexMemo, kOnOff, 2, ON_OFF, 1},
     {"pipe_memo", "REMEMBER PIPELINES", &aurora_vita_pipe_memo, kOnOff, 2, ON_OFF, 1},
     {"render_thread", "RENDER THREAD", &g_renderThread, kOnOff, 2, ON_OFF, 1},

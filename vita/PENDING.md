@@ -1472,3 +1472,11 @@ Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH
 - GPU sin medir desde la 03.91 (~56 ms con GPU TIMING, que la infla). Hoy no se la espera, así que cabe en
   ~44 ms, pero no consta que quepa en 33. Medirla otra vez antes de dar por hecho el objetivo.
 - Después de Initia: propuesta, repetir STUDY TOUR con la versión actual y seguir por el mar.
+
+## Tras la 04.03
+
+- Enemigo que no se ve: saber cuál y dónde. Ver si `e7887ac7f5df65c8_v` compila y si queda algún `vita-shader-failed`.
+- `block_mb` debería ser ~30. Vigilar `free_user_kb` y los destinos de dibujo en el mar (el bloque se queda).
+- DRAW OVERLAP durante los eventos (Isla del Dragón: 19 fps sin él).
+- GPU: ~47 ms con GPU TIMING en Initia; la escena principal, ~40.
+- Zonas más lentas del tour: Isla del Dragón 19, mar de la Fortaleza 23, Hyrule 23, Bosque Kolog 24 (espera a la GPU).
