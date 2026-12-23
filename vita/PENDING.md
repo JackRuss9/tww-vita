@@ -1512,3 +1512,8 @@ Objetivo Initia, puntos 2 y 4: de ~42,5 a 33 ms por imagen.
   la copia de la foto y la zona del obturador con su alfa (`dSnap_packet::PcJudgePixels`). `lib/gfx/efb_ram_copy.cpp`
   ya sabe leer texturas.
 - Repaso: sincronía de cinemáticas, partida completa, memoria en sesiones largas, limpiar opciones del menú.
+
+## Tras la 04.06
+
+- Medir el perfil PGO en Initia, puntos 2 y 4 (04.05: 23,4-23,7 y 22,8-23,8 fps; worker 39,6-40,8 ms).
+- Probar las fotos (`vita-photo`): blanco y negro, color, y un encargo de verdad (Lenzo o las figuras).

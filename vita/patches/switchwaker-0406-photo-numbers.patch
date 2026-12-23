@@ -1,0 +1,85 @@
+diff --git a/game/src/d/d_snap.cpp b/game/src/d/d_snap.cpp
+--- a/game/src/d/d_snap.cpp
++++ b/game/src/d/d_snap.cpp
+@@ -36,6 +36,14 @@
+ 
+ static dSnap_packet l_snap;
+ 
++#ifdef __vita__
++// 04.06 PICTO BOX PHOTOS (vita_photo.cpp). GXM cannot blend a constant destination alpha such as
++// GXSetDstAlpha(GX_TRUE, col*4): those draws left the alpha alone. The object's number goes out as
++// the TEV's own alpha instead, in the middle of its step of 4.
++extern "C" int tww_vita_picto_photos;
++#define DSNAP_VITA_ALPHA (tww_vita_picto_photos != 0)
++#endif
++
+ #if TARGET_PC
+ static void dSnap_PcJudgeDone() {
+     l_snap.PcJudgePixels();
+@@ -1654,6 +1662,9 @@
+             GXPosition3f32(-cylvtx[i+1].x, 0.0f, cylvtx[i+1].z);
+             GXPosition3f32(-cylvtx[i+1].x, 1.0f, cylvtx[i+1].z);
+         }
++#ifdef __vita__
++        GXEnd();
++#endif
+         
+         GXBegin(GX_TRIANGLES, GX_VTXFMT0, field_0x19 * 0xC);
+         for (int i = 0; i < field_0x19; i++) {
+@@ -1673,6 +1684,9 @@
+             GXPosition3f32(-cylvtx[i+1].x, 0.0f, cylvtx[i+1].z);
+             GXPosition3f32(-cylvtx[i].x, 0.0f, cylvtx[i].z);
+         }
++#ifdef __vita__
++        GXEnd();
++#endif
+     } else {
+         f32 scale = mRadius;
+         mDoMtx_stack_c::copy(j3dSys.getViewMtx());
+@@ -1689,6 +1703,9 @@
+             GXPosition3f32(vdata[tindices[i][0]].x, vdata[tindices[i][0]].y, vdata[tindices[i][0]].z);
+             GXPosition3f32(vdata[tindices[i][1]].x, vdata[tindices[i][1]].y, vdata[tindices[i][1]].z);
+             GXPosition3f32(vdata[tindices[i][2]].x, vdata[tindices[i][2]].y, vdata[tindices[i][2]].z);
++#ifdef __vita__
++            GXEnd();
++#endif
+         }
+     }
+ }
+@@ -1907,6 +1924,13 @@
+     dSnap_MatDl();
+     for (int col = 0; col < field_0x14; col++) {
+         GXColor color = {0xFF, 0x00, 0x00, 0xFF};
++#ifdef __vita__
++        if (DSNAP_VITA_ALPHA) {
++            color.a = col*4 + 2;
++            GXSetDstAlpha(GX_FALSE, 0);
++            GXSetBlendMode(GX_BM_NONE, GX_BL_ZERO, GX_BL_ZERO, GX_LO_CLEAR);
++        } else
++#endif
+         GXSetDstAlpha(GX_TRUE, col*4);
+         GXSetTevColor(GX_TEVREG0, color);
+         m_tbl[col].m_obj.draw();
+@@ -1922,6 +1946,12 @@
+ void dSnap_packet::ClearAlphaBuffer() {
+     GXColor color = {0x00, 0xFF, 0x00, 0xFF};
+     dSnap_AlphaClearDL();
++#ifdef __vita__
++    if (DSNAP_VITA_ALPHA) {
++        color.a = 0xFE;
++        GXSetDstAlpha(GX_FALSE, 0);
++    } else
++#endif
+     GXSetDstAlpha(GX_TRUE, 0xFC);
+     GXSetTevColor(GX_TEVREG0, color);
+     Mtx44 mtx;
+@@ -1938,6 +1968,9 @@
+     GXPosition3s16(0x1D4, 0x083, -0x005);
+     GXPosition3s16(0x1D4, 0x149, -0x005);
+     GXPosition3s16(0x0AE, 0x149, -0x005);
++#ifdef __vita__
++    GXEnd();
++#endif
+     
+     camera_process_class* view = dComIfGp_getCamera(dComIfGp_getWindow(0)->getCameraID());
+     GXSetProjection(view->view.mProjMtx, GX_PERSPECTIVE);

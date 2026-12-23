@@ -1,0 +1,42 @@
+diff --git a/lib/gfx/efb_ram_copy.cpp b/lib/gfx/efb_ram_copy.cpp
+--- a/lib/gfx/efb_ram_copy.cpp
++++ b/lib/gfx/efb_ram_copy.cpp
+@@ -258,3 +258,38 @@
+ }
+ 
+ } // namespace aurora::gfx::efb_ram
++
++#ifdef TWW_GXM_RUNTIME_SHADERS
++#include "../gx/gx.hpp"
++#include "../gx/fifo.hpp"
++#include <cstdlib>
++// tww-vita 04.06 PICTO BOX PHOTOS: the EFB copy GXCopyTex made for dest, as RGBA8 rows at the EFB's own
++// scale, handed to use() (the pixels only live during the call). Called between two frames by the
++// thread that ends them: it waits for the worker and for the GPU. 0, or why there are no pixels.
++extern "C" int aurora_vita_read_copy(const void* dest, void (*use)(const uint8_t*, uint32_t, uint32_t, void*), void* arg) {
++  using namespace aurora;
++  VitaHostAllocScope hostAlloc;
++  if (gx::fifo::threaded())
++    gx::fifo::drain();
++  gx::fifo::producer_acquire();
++  gfx::TextureHandle handle;
++  {
++    std::lock_guard gpuLock(renderer_gpu_mutex());
++    const auto it = gx::g_gxState.copyTextures.find(dest);
++    if (it != gx::g_gxState.copyTextures.end())
++      handle = it->second.handle;
++  }
++  if (!handle || !handle->texture)
++    return 1;
++  if (handle->format != gl::Format::RGBA8)
++    return 2;
++  const uint32_t width = handle->size.width, height = handle->size.height;
++  auto* pixels = static_cast<uint8_t*>(std::malloc(size_t(width) * height * 4));
++  if (pixels == nullptr)
++    return 3;
++  gl::call([&] { gl::read_pixels(handle->texture->gl(), 0, 0, width, height, pixels); });
++  use(pixels, width, height, arg);
++  std::free(pixels);
++  return 0;
++}
++#endif

@@ -61,6 +61,7 @@ extern "C" int aurora_vita_fast_state; // 04.01 aurora command_processor.cpp FAS
 extern "C" int tww_vita_samples; // 04.00 vita_samples.cpp WORKER SAMPLES
 extern "C" int tww_vita_sound_buffer; // 03.98 AI.cpp SOUND BUFFER
 extern "C" int aurora_vita_light_quads; // 03.98 aurora renderer.cpp LIGHT QUADS
+extern "C" int tww_vita_picto_photos; // 04.06 vita_photo.cpp
 extern "C" int aurora_vita_native_smoke, aurora_vita_native_depth_filter; // 04.05 aurora command_processor.cpp
 extern "C" int tww_vita_draw_overlap; // 03.93 vita_overlap.cpp DRAW OVERLAP
 extern "C" int tww_vita_sleeping_threads; // 03.83 vita_cores.cpp SLEEPING THREADS
@@ -404,6 +405,7 @@ const Item kItems[] = {
     {"weather_native", "NATIVE WEATHER (RAIN/SNOW)", &tww_vita_weather_native, kOnOff, 2, ON_OFF, 1},
     {"efb_copy_pairs", "PAIR FRAMEBUFFER COPIES", &g_efbCopyPairs, kOnOff, 2, ON_OFF, 0},
     {"param_buffer", "PARAM BUFFER (NEXT START)", &g_paramBuffer, kParamBuffers, 3, MEGABYTES, 16},
+    {"picto_photos", "PICTO BOX PHOTOS", &tww_vita_picto_photos, kOnOff, 2, ON_OFF, 1},
     {"plant_batch", "PLANT BATCH", &tww_vita_plant_batch, kOnOff, 2, ON_OFF, 1},
     {"prepared_cache", "PREPARED LOOKUP CACHE", &aurora_vita_prepared_cache, kOnOff, 2, ON_OFF, 1},
     {"prepared_materials2", "PREPARED MATERIALS", &g_preparedMaterials, kOnOff, 2, ON_OFF, 1},

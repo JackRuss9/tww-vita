@@ -48,6 +48,7 @@ extern "C" unsigned tww_vita_audio_cuts, tww_vita_audio_cut_frames, tww_vita_aud
     tww_vita_audio_wait_us, tww_vita_audio_forced, tww_vita_audio_low, tww_vita_audio_dsp_late; // 03.98 AI.cpp, JASDSPBuf.cpp
 extern "C" int tww_vita_sound_buffer;
 extern "C" int aurora_vita_light_quads;
+extern "C" void tww_vita_photo_frame_end(); // 04.06 vita_photo.cpp
 extern "C" int aurora_vita_native_smoke, aurora_vita_native_depth_filter; // 04.05
 extern "C" void GXVitaNativeSmokeStats(unsigned* out6);
 extern "C" void aurora_vita_smoke_draw_stats(uint32_t* out2);
@@ -404,6 +405,7 @@ extern "C" void pc_frame_end()
     const uint64_t submit_start_us = sceKernelGetSystemTimeWide();
     total_game_us += submit_start_us - frame_begin_us;
     aurora_end_frame();
+    tww_vita_photo_frame_end(); // 04.06
     total_submit_us += sceKernelGetSystemTimeWide() - submit_start_us;
     if (!first_frame_submitted) {
         first_frame_submitted = true;
