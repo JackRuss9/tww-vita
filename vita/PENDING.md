@@ -1485,3 +1485,16 @@ Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH
 
 - Stalfos en `kaze` sala 0: entero, y sin `vita-shader-failed` ni `vita-shader-deferred`. `shader_gx` = 0.
 - Repasar otros objetos invisibles: mismo motivo probable (un GX que nadie usa rompía el compilador).
+
+## 04.04 probada (23 dic, log ee340f28)
+
+- Stalfos arreglado. `kaze` 28,4-29,8 fps. Kalle Demos 28-29,8 (bajón a 23,7: worker 29 ms, ~300 cuadros).
+- Gohma 23,6-29,7: los bajones son GPU (6-13 ms de espera), con 950-1.500 partículas grandes a la vez.
+- Castillo de Hyrule: fuera, GPU (15-19 ms de espera, 25,5 fps). Dentro (`Hyroom`), CPU: worker 30-47 ms, procesos
+  `bd` (MO2, 7-10 ms) y `c0` (TN, 5-10); hasta 14-19 fps en un evento con Link 18-30 ms. Los eventos van sin DRAW OVERLAP.
+
+## Tras la 04.05
+
+- Intro de Molgera e Hyrule exterior con NATIVE SMOKE / NATIVE DEPTH FILTER: `vita-native-smoke`, `gx` y `why`.
+- PGO: 24 avisos en `command_processor.cpp` (handle_bp, handle_draw, replay_material, handle_prepared_shape...): sus
+  contadores son de la 03.91 y ya no encajan. Entrenar otra vez puede bajar el worker en todas las zonas.

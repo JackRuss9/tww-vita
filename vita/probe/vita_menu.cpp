@@ -61,6 +61,7 @@ extern "C" int aurora_vita_fast_state; // 04.01 aurora command_processor.cpp FAS
 extern "C" int tww_vita_samples; // 04.00 vita_samples.cpp WORKER SAMPLES
 extern "C" int tww_vita_sound_buffer; // 03.98 AI.cpp SOUND BUFFER
 extern "C" int aurora_vita_light_quads; // 03.98 aurora renderer.cpp LIGHT QUADS
+extern "C" int aurora_vita_native_smoke, aurora_vita_native_depth_filter; // 04.05 aurora command_processor.cpp
 extern "C" int tww_vita_draw_overlap; // 03.93 vita_overlap.cpp DRAW OVERLAP
 extern "C" int tww_vita_sleeping_threads; // 03.83 vita_cores.cpp SLEEPING THREADS
 extern "C" int aurora_vita_fast_lists; // 03.82 command_processor.cpp FAST LIST CALLS
@@ -386,6 +387,7 @@ const Item kItems[] = {
     {"native_patches", "NATIVE ANIMATED PATCHES", &aurora_vita_native_patches, kOnOff, 2, ON_OFF, 1},
     {"native_arrays", "NATIVE ARRAY LISTS", &aurora_vita_native_arrays, kOnOff, 2, ON_OFF, 1},
     {"native_blocks", "NATIVE BLOCKS", &aurora_vita_native_blocks, kOnOff, 2, ON_OFF, 1},
+    {"native_depth_filter", "NATIVE DEPTH FILTER", &aurora_vita_native_depth_filter, kOnOff, 2, ON_OFF, 1},
     {"native_fog", "NATIVE FOG", &aurora_vita_native_fog, kOnOff, 2, ON_OFF, 1},
     {"native_late_texture", "NATIVE LATE TEXTURE", &aurora_vita_native_late_texture, kOnOff, 2, ON_OFF, 1},
     {"native_xf", "NATIVE MATRICES", &aurora_vita_native_xf, kOnOff, 2, ON_OFF, 1},
@@ -394,6 +396,7 @@ const Item kItems[] = {
     {"n2d_cache", "NATIVE QUAD CACHE", &aurora_vita_n2d_cache, kOnOff, 2, ON_OFF, 1},
     {"native_range_fog", "NATIVE RANGE FOG", &aurora_vita_native_range_fog, kOnOff, 2, ON_OFF, 1},
     {"native_skinned", "NATIVE SKINNED MODELS (NEXT AREA)", &g_nativeSkinned, kOnOff, 2, ON_OFF, 1},
+    {"native_smoke", "NATIVE SMOKE", &aurora_vita_native_smoke, kOnOff, 2, ON_OFF, 1},
     {"native_state_lists", "NATIVE STATE LISTS", &aurora_vita_native_state_lists, kOnOff, 2, ON_OFF, 1},
     {"native_stages", "NATIVE TEV STAGES", &aurora_vita_native_stages, kOnOff, 2, ON_OFF, 1},
     {"native_xlu", "NATIVE TRANSLUCENT SHAPES", &g_nativeXlu, kOnOff, 2, ON_OFF, 1},

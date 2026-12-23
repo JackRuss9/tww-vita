@@ -48,6 +48,9 @@ extern "C" unsigned tww_vita_audio_cuts, tww_vita_audio_cut_frames, tww_vita_aud
     tww_vita_audio_wait_us, tww_vita_audio_forced, tww_vita_audio_low, tww_vita_audio_dsp_late; // 03.98 AI.cpp, JASDSPBuf.cpp
 extern "C" int tww_vita_sound_buffer;
 extern "C" int aurora_vita_light_quads;
+extern "C" int aurora_vita_native_smoke, aurora_vita_native_depth_filter; // 04.05
+extern "C" void GXVitaNativeSmokeStats(unsigned* out6);
+extern "C" void aurora_vita_smoke_draw_stats(uint32_t* out2);
 extern "C" int aurora_vita_skip_offscreen;
 extern "C" int aurora_vita_fast_state, tww_vita_audio_away; // 04.01
 extern "C" unsigned tww_vita_audio_moves, tww_vita_model_recorder_stats[16];
@@ -510,6 +513,13 @@ extern "C" void pc_frame_end()
             const double quadFrames = submitted ? double(submitted) : 1.0;
             probe_log(boot_log, "vita-light-quads enabled=%d draws_per_frame whole=%.1f light=%.1f light_test=%.1f\n",
                       aurora_vita_light_quads, quads[0] / quadFrames, quads[1] / quadFrames, quads[2] / quadFrames);
+            unsigned smoke[6];
+            uint32_t smokeDraws[2];
+            GXVitaNativeSmokeStats(smoke);
+            aurora_vita_smoke_draw_stats(smokeDraws);
+            probe_log(boot_log, "vita-native-smoke enabled=%d per_frame particles=%.1f draws=%.1f gx=%.1f why=%u depth_filter=%d native=%.2f draws=%.2f gx=%.2f why=%u\n",
+                      aurora_vita_native_smoke, smoke[0] / quadFrames, smokeDraws[0] / quadFrames, smoke[1] / quadFrames, smoke[2],
+                      aurora_vita_native_depth_filter, smoke[3] / quadFrames, smokeDraws[1] / quadFrames, smoke[4] / quadFrames, smoke[5]);
             probe_log(boot_log, "vita-masked-no-fog enabled=%d draws_per_frame=%.1f\n", aurora_vita_masked_no_fog,
                       aurora_vita_masked_no_fog_draws() / double(submitted ? submitted : 1));
         }
