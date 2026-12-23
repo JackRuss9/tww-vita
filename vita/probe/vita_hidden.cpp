@@ -1,0 +1,146 @@
+// 04.07 HIDE ACTORS BEHIND SCENERY: the game draws every actor in front of the camera, also the ones
+// with a hill or a house in between (on the way to Outset's forest, the whole village: 04.06 log,
+// villagers and pigs, 21 fps against 27-30). An actor whose cull box cannot be seen from the camera,
+// by the game's own collision, is not drawn. Its logic goes on as if it had been.
+//
+// Conservative: the eight corners of the box and two points of its axis; one clear line is enough to
+// draw it. Lines go only against the static scenery, not through what the game's camera ignores.
+// Two failed tests in a row to hide, one clear line to show it again. Never the player, enemies,
+// actors near the camera, big ones, in events or right after the camera jumps.
+#include "d/d_com_inf_game.h"
+#include "d/d_bg_s.h"
+#include "SSystem/SComponent/c_counter.h"
+#include "d/d_bg_s_lin_chk.h"
+#include "f_op/f_op_actor.h"
+#include "f_op/f_op_actor_mng.h"
+#include "f_op/f_op_camera_mng.h"
+#include "pc_internal.h"
+#include <psp2/kernel/processmgr.h>
+#include <cstdio>
+#include <cstring>
+
+extern "C" void tww_vita_actor_cull_box(fopAc_ac_c *actor, cXyz *min, cXyz *max);
+extern "C" {
+int tww_vita_hidden_actors = 1; // vita_menu.cpp HIDE ACTORS BEHIND SCENERY
+}
+
+namespace {
+constexpr float kNear = 500.f, kBig = 600.f, kJump = 300.f;
+struct Entry {
+    fpc_ProcID id;
+    u32 next;   // frame of the next test
+    u8 failed;  // tests in a row without a clear line
+    u8 point;   // the last point seen
+    s16 name;
+};
+Entry g_entries[256];
+u32 g_frame = ~0u, g_jumpFrame;
+cXyz g_eye;
+bool g_ready;
+unsigned g_tests, g_rays, g_hiddenDraws, g_us;
+struct Name { s16 name; unsigned n; } g_names[16];
+
+bool clear_line(cXyz eye, cXyz to, fopAc_ac_c *actor)
+{
+    ++g_rays;
+    dBgS_CamLinChk line;
+    line.Set(&eye, &to, actor);
+    return !dComIfG_Bgsp()->LineCrossNonMoveBG(&line);
+}
+
+// True when some point of the actor's box can be seen.
+bool seen(fopAc_ac_c *actor, Entry &e)
+{
+    cXyz lo, hi;
+    tww_vita_actor_cull_box(actor, &lo, &hi);
+    if (hi.x - lo.x > kBig || hi.y - lo.y > kBig || hi.z - lo.z > kBig)
+        return true;
+    const float mx = (lo.x + hi.x) * 0.5f, mz = (lo.z + hi.z) * 0.5f;
+    MtxP m = fopAcM_GetMtx(actor);
+    for (int k = 0; k < 10; ++k) {
+        const int i = (e.point + k) % 10;
+        cXyz p = i == 8 ? cXyz(mx, hi.y, mz) : i == 9 ? cXyz(mx, lo.y + (hi.y - lo.y) * 0.6f, mz)
+                                                      : cXyz(i & 1 ? hi.x : lo.x, i & 2 ? hi.y : lo.y, i & 4 ? hi.z : lo.z);
+        cXyz w = p;
+        if (m != NULL)
+            mDoMtx_multVec(m, &p, &w);
+        if (k == 0) {
+            const float dx = w.x - g_eye.x, dy = w.y - g_eye.y, dz = w.z - g_eye.z;
+            if (dx * dx + dy * dy + dz * dz < kNear * kNear)
+                return true;
+        }
+        if (clear_line(g_eye, w, actor)) {
+            e.point = u8(i);
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
+extern "C" int tww_vita_actor_hidden(fopAc_ac_c *actor, int forced)
+{
+    if (!tww_vita_hidden_actors || forced || actor->group == fopAc_PLAYER_e || actor->group == fopAc_ENEMY_e ||
+        !fopAcM_CheckStatus(actor, fopAcStts_CULL_e) || dComIfGp_event_runCheck())
+        return 0;
+    const u32 frame = g_Counter.mCounter0;
+    if (frame != g_frame) {
+        camera_class *camera = dComIfGp_getCamera(0);
+        g_ready = camera != NULL;
+        if (!g_ready)
+            return 0;
+        const cXyz eye = camera->view.mLookat.mEye;
+        const float dx = eye.x - g_eye.x, dy = eye.y - g_eye.y, dz = eye.z - g_eye.z;
+        if (dx * dx + dy * dy + dz * dz > kJump * kJump)
+            g_jumpFrame = frame;
+        g_eye = eye;
+        g_frame = frame;
+    }
+    if (!g_ready || frame - g_jumpFrame < 3)
+        return 0;
+    const fpc_ProcID id = fopAcM_GetID(actor);
+    Entry &e = g_entries[(u32(id) * 2654435761u) >> 24];
+    if (e.id != id) {
+        std::memset(&e, 0, sizeof e);
+        e.id = id;
+        e.name = fopAcM_GetName(actor);
+        e.point = 9;
+        e.next = frame;
+    }
+    if (s32(frame - e.next) >= 0) {
+        const uint64_t t0 = sceKernelGetProcessTimeWide();
+        ++g_tests;
+        if (seen(actor, e))
+            e.failed = 0;
+        else if (e.failed < 2)
+            ++e.failed;
+        // Hidden or about to be: again soon. Seen: every few frames, spread by the id.
+        e.next = frame + (e.failed ? 3 : 8 + (u32(id) & 3));
+        g_us += unsigned(sceKernelGetProcessTimeWide() - t0);
+    }
+    if (e.failed < 2)
+        return 0;
+    ++g_hiddenDraws;
+    for (Name &n : g_names)
+        if (n.n == 0 || n.name == e.name) {
+            n.name = e.name;
+            ++n.n;
+            break;
+        }
+    return 1;
+}
+
+extern "C" void tww_vita_hidden_log(unsigned frames)
+{
+    const double f = frames ? double(frames) : 1.0;
+    char line[320];
+    int len = 0;
+    line[0] = '\0';
+    for (const Name &n : g_names)
+        if (n.n && len < int(sizeof line) - 24)
+            len += std::snprintf(line + len, sizeof line - len, " %x:%.1f", unsigned(u16(n.name)), n.n / f);
+    pc::writef(2, "vita-hidden-actors enabled=%d per_frame hidden=%.1f tests=%.1f rays=%.1f us=%.0f names%s\n", tww_vita_hidden_actors,
+               g_hiddenDraws / f, g_tests / f, g_rays / f, g_us / f, line);
+    g_hiddenDraws = g_tests = g_rays = g_us = 0;
+    std::memset(g_names, 0, sizeof g_names);
+}

@@ -61,6 +61,7 @@ extern "C" int aurora_vita_fast_state; // 04.01 aurora command_processor.cpp FAS
 extern "C" int tww_vita_samples; // 04.00 vita_samples.cpp WORKER SAMPLES
 extern "C" int tww_vita_sound_buffer; // 03.98 AI.cpp SOUND BUFFER
 extern "C" int aurora_vita_light_quads; // 03.98 aurora renderer.cpp LIGHT QUADS
+extern "C" int tww_vita_hidden_actors; // 04.07 vita_hidden.cpp
 extern "C" int tww_vita_picto_photos; // 04.06 vita_photo.cpp
 extern "C" int aurora_vita_native_smoke, aurora_vita_native_depth_filter; // 04.05 aurora command_processor.cpp
 extern "C" int tww_vita_draw_overlap; // 03.93 vita_overlap.cpp DRAW OVERLAP
@@ -180,6 +181,7 @@ volatile int tww_vita_cheat_ammo = 0;          // magic, arrows and bombs refill
 volatile int tww_vita_cheat_clock_speed = 1;   // 1, 10 or 60 times the game's clock
 volatile int tww_vita_cheat_teleport = 0;      // destination (d_kankyo.cpp kVitaTeleports); action
 volatile int tww_vita_cheat_teleport_serial = 0;
+volatile int tww_vita_cheat_final_bosses = 0;   // 04.07: event 2D01, for Puppet Ganon and Ganondorf
 volatile int tww_vita_cheat_inventory = 0;      // 03.24: every item and upgrade, once when turned on
 }
 
@@ -370,6 +372,7 @@ const Item kItems[] = {
     {"begin_census", "GXBEGIN CENSUS (LOG)", &aurora_vita_begin_census, kOnOff, 2, ON_OFF, 1},
     {"native_room", "GXM DIRECT", &g_nativeRoom, kNativeGxm, 4, WINDFALL_GXM, 3, 0},  // 02.55: WORLD by default
     {"half_colour", "HALF PRECISION COLOUR (NEXT START)", &g_halfColour, kOnOff, 2, ON_OFF, 1, -1, -1, 0},
+    {"hidden_actors", "HIDE ACTORS BEHIND SCENERY", &tww_vita_hidden_actors, kOnOff, 2, ON_OFF, 1},
     {"magma_batch", "LAVA BUBBLES IN ONE DRAW", &tww_vita_magma_batch, kOnOff, 2, ON_OFF, 1},
     {"light_quads", "LIGHT QUADS", &aurora_vita_light_quads, kOnOff, 2, ON_OFF, 1},
     {"link_native", "LINK NATIVE", &tww_vita_link_native, kOnOff, 2, ON_OFF, 1},
@@ -478,6 +481,7 @@ const Item kCheats[] = {
     {"health", "INFINITE HEALTH", &tww_vita_cheat_health, kOnOff, 2, ON_OFF, 0},
     {"ammo", "INFINITE MAGIC AND AMMO", &tww_vita_cheat_ammo, kOnOff, 2, ON_OFF, 0},
     {"inventory", "FULL INVENTORY (ALL UPGRADES)", &tww_vita_cheat_inventory, kOnOff, 2, ON_OFF, 0},
+    {"final_bosses", "PUPPET GANON AND GANONDORF FLAG", &tww_vita_cheat_final_bosses, kOnOff, 2, ON_OFF, 0},
     {"teleport", "TELEPORT (CROSS/SQUARE: GO)", &tww_vita_cheat_teleport, kPlaces, kPlaceCount, PLACE, 0},
 };
 constexpr int kCheatCount = int(sizeof kCheats / sizeof kCheats[0]);

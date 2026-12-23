@@ -11,6 +11,7 @@
 #include "d/d_snap.h"
 #include <dolphin/gx.h>
 #include <psp2/kernel/processmgr.h>
+#include "vita_snap_raster.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
@@ -31,8 +32,66 @@ struct Capture {
 alignas(32) u8 g_peekKey[32]; // names the copy of the shutter's area
 void (*g_peekDone)();
 u16 g_peekLeft, g_peekTop, g_peekWidth, g_peekHeight;
-const uint8_t *g_peek; // while g_peekDone runs
+bool g_peek; // while g_peekDone runs with the numbers in g_id
 uint32_t g_peekSrcWidth, g_peekSrcHeight;
+
+// 04.07: the 04.06 put the objects' numbers in the EFB's alpha by the GPU, and the copy never had
+// them (04.06 log: 5 photos, 1 to 15 objects, 0 seen). The CPU draws them now, over the depth.
+constexpr int kMaxObjects = 0x3F, kMaxPixels = 300 * 200;
+struct Object {
+    float model[3][4];
+    uint8_t number, ball, segments;
+} g_objects[kMaxObjects];
+int g_objectCount;
+float g_proj[4][4], g_viewport[6];
+float g_depth[kMaxPixels];
+uint8_t g_id[kMaxPixels];
+float g_depthMin, g_depthMax;
+
+// d_snap.cpp cylvtx, vdata and tindices.
+const float kCylinder[5][2] = {{0.f, 1.f}, {0.7071f, 0.7071f}, {1.f, 0.f}, {0.7071f, -0.7071f}, {0.f, -1.f}};
+const float kA = 0.525731086730957f, kB = 0.8506507873535156f;
+const float kBall[12][3] = {{-kA, 0, kB}, {kA, 0, kB}, {-kA, 0, -kB}, {kA, 0, -kB}, {0, kB, kA}, {0, kB, -kA},
+                            {0, -kB, kA}, {0, -kB, -kA}, {kB, kA, 0}, {-kB, kA, 0}, {kB, -kA, 0}, {-kB, -kA, 0}};
+const uint8_t kBallFaces[20][3] = {{0, 4, 1}, {0, 9, 4}, {9, 5, 4}, {4, 5, 8}, {4, 8, 1}, {8, 10, 1}, {8, 3, 10}, {5, 3, 8}, {5, 2, 3}, {2, 7, 3},
+                                   {7, 10, 3}, {7, 6, 10}, {7, 11, 6}, {11, 0, 6}, {0, 1, 6}, {6, 1, 10}, {9, 0, 11}, {9, 11, 2}, {9, 2, 5}, {7, 2, 11}};
+
+void draw_objects()
+{
+    snap::Target target{g_peekLeft, g_peekTop, g_peekWidth, g_peekHeight, g_depth, g_id,
+                        g_viewport[0], g_viewport[1], g_viewport[2], g_viewport[3], g_viewport[4], g_viewport[5]};
+    static float tri[32][3][3];
+    for (int o = 0; o < g_objectCount; ++o) {
+        const Object &obj = g_objects[o];
+        int n = 0;
+        const auto put = [&](const float *a, const float *b, const float *c) {
+            std::memcpy(tri[n][0], a, 12);
+            std::memcpy(tri[n][1], b, 12);
+            std::memcpy(tri[n][2], c, 12);
+            ++n;
+        };
+        if (obj.ball) {
+            for (const auto &f : kBallFaces)
+                put(kBall[f[0]], kBall[f[1]], kBall[f[2]]);
+        } else {
+            const float top[3] = {0.f, 1.f, 0.f}, bottom[3] = {0.f, 0.f, 0.f};
+            for (int i = 0; i < obj.segments && i < 4; ++i) {
+                const float x = kCylinder[i][0], z = kCylinder[i][1], x2 = kCylinder[i + 1][0], z2 = kCylinder[i + 1][1];
+                const float a0[3] = {x, 0, z}, a1[3] = {x, 1, z}, b0[3] = {x2, 0, z2}, b1[3] = {x2, 1, z2};
+                const float c0[3] = {-x, 0, z}, c1[3] = {-x, 1, z}, d0[3] = {-x2, 0, z2}, d1[3] = {-x2, 1, z2};
+                put(a0, a1, b1);
+                put(a0, b1, b0);
+                put(c1, c0, d0);
+                put(c1, d0, d1);
+                put(top, b1, a1);
+                put(bottom, a0, b0);
+                put(top, c1, d1);
+                put(bottom, d0, c0);
+            }
+        }
+        snap::draw(target, obj.model, g_proj, tri, n, obj.number);
+    }
+}
 unsigned g_lumaMin, g_lumaMax;
 
 // GX's tiled layout, as encode_s3tc reads it: I8 in 8x4 tiles, RGB565 in 4x4 (host u16). rgba null: grey.
@@ -72,11 +131,26 @@ void write_photo(const uint8_t *rgba, uint32_t sw, uint32_t sh, void *)
 
 void run_peek(const uint8_t *rgba, uint32_t w, uint32_t h, void *done)
 {
-    g_peek = rgba;
     g_peekSrcWidth = w;
     g_peekSrcHeight = h;
+    g_depthMin = 1.f;
+    g_depthMax = 0.f;
+    if (int(g_peekWidth) * g_peekHeight <= kMaxPixels) {
+        for (int y = 0; y < g_peekHeight; ++y)
+            for (int x = 0; x < g_peekWidth; ++x) {
+                const uint32_t sx = (uint32_t(x) * 2 + 1) * w / (2u * g_peekWidth), sy = (uint32_t(y) * 2 + 1) * h / (2u * g_peekHeight);
+                const uint8_t *p = rgba + (size_t(sy) * w + sx) * 4; // GX_TF_Z24X8: high, middle, low
+                const float z = float(uint32_t(p[0]) << 16 | uint32_t(p[1]) << 8 | p[2]) / 16777215.f;
+                g_depth[y * g_peekWidth + x] = z;
+                g_id[y * g_peekWidth + x] = 0x3F;
+                g_depthMin = std::min(g_depthMin, z);
+                g_depthMax = std::max(g_depthMax, z);
+            }
+        draw_objects();
+        g_peek = true;
+    }
     reinterpret_cast<void (*)()>(done)();
-    g_peek = nullptr;
+    g_peek = false;
 }
 } // namespace
 
@@ -109,9 +183,8 @@ void pc_efb_peek_request(u16 left, u16 top, u16 width, u16 height, void (*done)(
     g_peekWidth = width;
     g_peekHeight = height;
     g_peekDone = done;
-    GXSetCopyFilter(GX_FALSE, nullptr, GX_FALSE, nullptr); // numbers, not colours: no mixing of rows
     GXSetTexCopySrc(left, top, width, height);
-    GXSetTexCopyDst(width, height, GX_TF_RGBA8, GX_FALSE);
+    GXSetTexCopyDst(width, height, GX_TF_Z24X8, GX_FALSE);
     GXCopyTex(g_peekKey, GX_FALSE);
     GXPixModeSync();
 }
@@ -120,10 +193,7 @@ u32 pc_efb_peek_argb(u16 x, u16 y)
 {
     if (!g_peek || x < g_peekLeft || y < g_peekTop || x >= g_peekLeft + g_peekWidth || y >= g_peekTop + g_peekHeight)
         return 0xFFFFFFFF;
-    const uint32_t sx = (uint32_t(x - g_peekLeft) * 2 + 1) * g_peekSrcWidth / (2u * g_peekWidth);
-    const uint32_t sy = (uint32_t(y - g_peekTop) * 2 + 1) * g_peekSrcHeight / (2u * g_peekHeight);
-    const uint8_t *p = g_peek + (size_t(sy) * g_peekSrcWidth + sx) * 4;
-    return u32(p[3]) << 24 | u32(p[0]) << 16 | u32(p[1]) << 8 | p[2];
+    return u32(g_id[(y - g_peekTop) * g_peekWidth + (x - g_peekLeft)]) << 26; // the number, in alpha's top 6 bits
 }
 
 void pc_snap_judged(int count, const dSnap_RegistObjElm *table, int result)
@@ -133,14 +203,33 @@ void pc_snap_judged(int count, const dSnap_RegistObjElm *table, int result)
     line[0] = '\0';
     for (int i = 0; i < count; ++i) {
         const dSnap_Obj &obj = table[i].m_obj;
-        if (obj.mCapturedPixels == 0)
+        seen += obj.mCapturedPixels != 0;
+        // The story's subjects (below 0x48) always, seen or not; the rest when seen.
+        if (obj.mCapturedPixels == 0 && obj.mPhotoNo >= 0x48)
             continue;
-        ++seen;
         if (len < int(sizeof line) - 40)
             len += std::snprintf(line + len, sizeof line - len, " %02x:%d/%.2f", int(obj.mPhotoNo), int(obj.mCapturedPixels), double(obj.mCapturedRatio));
     }
-    pc::writef(2, "vita-photo judged registered=%d seen=%d result=%d readback=%d src=%ux%u photo:pixels/ratio%s\n", count, seen, result,
-               g_peek != nullptr, unsigned(g_peekSrcWidth), unsigned(g_peekSrcHeight), line);
+    pc::writef(2, "vita-photo judged registered=%d seen=%d result=%d readback=%d src=%ux%u depth=%.5f..%.5f photo:pixels/ratio%s\n", count, seen, result,
+               g_peek, unsigned(g_peekSrcWidth), unsigned(g_peekSrcHeight), double(g_depthMin), double(g_depthMax), line);
+}
+
+extern "C" void tww_vita_photo_begin(const f32 (*proj)[4])
+{
+    g_objectCount = 0;
+    std::memcpy(g_proj, proj, sizeof g_proj);
+    GXGetViewportv(g_viewport);
+}
+
+extern "C" void tww_vita_photo_object(const f32 (*model)[4], int number, int ball, int segments)
+{
+    if (g_objectCount >= kMaxObjects)
+        return;
+    Object &o = g_objects[g_objectCount++];
+    std::memcpy(o.model, model, sizeof o.model);
+    o.number = uint8_t(number);
+    o.ball = uint8_t(ball);
+    o.segments = uint8_t(segments);
 }
 
 extern "C" void tww_vita_photo_frame_end()

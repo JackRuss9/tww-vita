@@ -1517,3 +1517,10 @@ Objetivo Initia, puntos 2 y 4: de ~42,5 a 33 ms por imagen.
 
 - Medir el perfil PGO en Initia, puntos 2 y 4 (04.05: 23,4-23,7 y 22,8-23,8 fps; worker 39,6-40,8 ms).
 - Probar las fotos (`vita-photo`): blanco y negro, color, y un encargo de verdad (Lenzo o las figuras).
+
+## Tras la 04.07
+
+- Medir HIDE ACTORS BEHIND SCENERY (ON/OFF) en los tres puntos de Initia; vigilar personajes que desaparezcan estando a la vista.
+- Fotos: encargo del buzón (motivo 01: más de 2000 píxeles y proporción mayor de 0,25).
+- Por qué el alfa no llega a la copia en 04.06 (puede afectar a otros efectos que lean el alfa del EFB).
+- El perfil PGO no da más: el worker baja solo con menos trabajo.
