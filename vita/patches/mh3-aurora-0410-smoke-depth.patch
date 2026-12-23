@@ -1,0 +1,101 @@
+diff --git a/include/dolphin/gx/GXAurora.h b/include/dolphin/gx/GXAurora.h
+--- a/include/dolphin/gx/GXAurora.h
++++ b/include/dolphin/gx/GXAurora.h
+@@ -191,6 +191,7 @@
+ // 03.31 BULK VERTICES: whole GX draw commands (big-endian bytes) in one write. layout:
+ #define GX_VITA_BULK_POS_IDX16_TEX_F32 1u // position index16, tex0 direct F32 st
+ #define GX_VITA_BULK_POS_F32_TEX_F32 2u   // position direct F32 xyz, tex0 direct F32 st
++#define GX_VITA_BULK_POS_NRM_CLR_TEX 3u   // 04.10: direct F32 xyz, F32 normal, RGBA8 colour, F32 st
+ int GXVitaBulkDraw(u32 vtxFmt, u32 layout, const void* bytes, u32 size);
+ void GXVitaNativeParticleStats(u32* out14); // 03.30: 14 entries
+ /* Worker counters since the last call: quads, draw commands, quads joined to the previous draw,
+diff --git a/lib/dolphin/gx/GXVert.cpp b/lib/dolphin/gx/GXVert.cpp
+--- a/lib/dolphin/gx/GXVert.cpp
++++ b/lib/dolphin/gx/GXVert.cpp
+@@ -1078,13 +1078,19 @@
+   ensure_vtx_cache(static_cast<GXVtxFmt>(vtxFmt));
+   const auto& pos = attr_cache(GX_VA_POS);
+   const auto& tex = attr_cache(GX_VA_TEX0);
+-  bool match = sVtxCache.first == GX_VA_POS && pos.next == GX_VA_TEX0 && tex.type == GX_DIRECT &&
++  bool match = sVtxCache.first == GX_VA_POS && (layout == GX_VITA_BULK_POS_NRM_CLR_TEX || pos.next == GX_VA_TEX0) && tex.type == GX_DIRECT &&
+                tex.fmt.type == GX_F32 && tex.expected == 2 && tex.next == GX_VA_NULL;
+   if (layout == GX_VITA_BULK_POS_IDX16_TEX_F32)
+     match = match && pos.type == GX_INDEX16;
+   else if (layout == GX_VITA_BULK_POS_F32_TEX_F32)
+     match = match && pos.type == GX_DIRECT && pos.fmt.type == GX_F32 && pos.expected == 3;
+-  else
++  else if (layout == GX_VITA_BULK_POS_NRM_CLR_TEX) {
++    const auto& nrm = attr_cache(GX_VA_NRM);
++    const auto& clr = attr_cache(GX_VA_CLR0);
++    match = match && pos.type == GX_DIRECT && pos.fmt.type == GX_F32 && pos.expected == 3 && pos.next == GX_VA_NRM &&
++            nrm.type == GX_DIRECT && nrm.fmt.type == GX_F32 && nrm.expected == 3 && nrm.next == GX_VA_CLR0 &&
++            clr.type == GX_DIRECT && clr.fmt.type == GX_RGBA8 && clr.next == GX_VA_TEX0;
++  } else
+     match = false;
+   if (!match)
+     return 0;
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -7766,6 +7766,47 @@
+   }
+   return test;
+ }
++// 04.10: the smoke's other pass (JPADraw::zDraw), depth only: the same fan with the emitter's own TEV, one
++// texture and no lighting. Half of the smoke's draws; they all went through GX (why = 2, three stages expected).
++// The fan is a rectangle with plain texture corners, so it is one quad.
++static bool vita_native_smoke_depth(const u8* v, bool bigEndian, u32& why) {
++  u32 black = 0, white = 0, test = 0;
++  bool texAlpha = false;
++  s_tevAllowFog = true; // the colour is not written
++  const bool ok = particle_tev(black, white, texAlpha, why, test);
++  s_tevAllowFog = false;
++  if (!ok) {
++    why += 20;
++    return false;
++  }
++  const auto& tg = g_gxState.tcgs[0];
++  const Mat3x4<float>* tm = nullptr;
++  if (tg.mtx != GX_IDENTITY && tg.mtx >= GX_TEXMTX0 && (tg.mtx - GX_TEXMTX0) / 3 < MaxTexMtx)
++    tm = &g_gxState.texMtxs[(tg.mtx - GX_TEXMTX0) / 3];
++  GXVitaNativeQuadData quad{};
++  for (int k = 0; k < 4; ++k) {
++    const u8* c = v + (k + 1) * 36;
++    quad.v[k].x = read_f32(c, bigEndian);
++    quad.v[k].y = read_f32(c + 4, bigEndian);
++    quad.v[k].z = read_f32(c + 8, bigEndian);
++    float sc = read_f32(c + 28, bigEndian), tc = read_f32(c + 32, bigEndian);
++    if (tm) {
++      const float s2 = tm->m0.m[0] * sc + tm->m0.m[1] * tc + tm->m0.m[2] + tm->m0.m[3];
++      const float t2 = tm->m1.m[0] * sc + tm->m1.m[1] * tc + tm->m1.m[2] + tm->m1.m[3];
++      sc = s2;
++      tc = t2;
++    }
++    quad.v[k].s = sc;
++    quad.v[k].t = tc;
++    quad.v[k].color = 0xFFFFFFFFu;
++  }
++  quad.black = black;
++  quad.white = white;
++  quad.params = texAlpha ? 0xFF00u : 0u;
++  quad.numTextures = 1u | 0x100u;
++  vita_native_quads(&quad, 1, test, nullptr, nullptr);
++  return true;
++}
+ static bool vita_native_smoke(GXVtxFmt fmt, const u8* v, bool bigEndian) {
+   VITA_ZONE(VZ_IMMEDIATE);
+   const auto gx = [](u32 why) {
+@@ -7774,6 +7815,13 @@
+     return false;
+   };
+   const u32 state = vita_smoke_state(fmt);
++  if (state == 2 && !g_gxState.colorUpdate && !g_gxState.alphaUpdate) {
++    u32 why = 0;
++    if (!vita_native_smoke_depth(v, bigEndian, why))
++      return gx(why);
++    s_smokeNative.fetch_add(1, std::memory_order_relaxed);
++    return true;
++  }
+   if (state)
+     return gx(state);
+   u32 test = vita_alpha_test_word();

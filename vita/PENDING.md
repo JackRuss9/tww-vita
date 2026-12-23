@@ -1537,3 +1537,9 @@ Objetivo Initia, puntos 2 y 4: de ~42,5 a 33 ms por imagen.
 - Escudo espejo: `a9:5` de `vita-overlap-processes` a ~0 con DEFER SKINNED VERTICES.
 - Molgera, actor `dc`: 13 ms de CPU por imagen en combate.
 - Gohma, última parte: 26-43 ms de GPU sin desenfoque ni partículas grandes; causa sin mirar.
+
+## Tras la 04.10
+
+- Probar el estado guardado: misma zona, otra zona, en el barco, dentro de una mazmorra, tras reiniciar, y con Medli o Makar de compañeros.
+- Humo de Molgera: `vita-native-smoke` con `gx=0` y `particle_toon` más bajo en painter y worker.
+- FPS pendientes: interior de Hyrule, mar, sala de lava de Dragon Roost, Puppet Ganon y Ganondorf (falta log), final de Gohma (GPU).

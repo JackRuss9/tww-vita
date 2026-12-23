@@ -9,10 +9,12 @@
 #include <cstdlib>
 #include <psp2/ctrl.h>
 #include <psp2/io/fcntl.h>
+#include <psp2/kernel/processmgr.h>
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 extern "C" int aurora_vita_razor_enabled;    // 02.98 vita_razor.cpp
 extern "C" int aurora_vita_gpucap_enabled;   // 02.99 vita_gpucap.cpp
 extern "C" int aurora_vita_param_buffer_mb;  // 02.98 device.cpp
@@ -61,6 +63,7 @@ extern "C" int aurora_vita_fast_state; // 04.01 aurora command_processor.cpp FAS
 extern "C" int tww_vita_samples; // 04.00 vita_samples.cpp WORKER SAMPLES
 extern "C" int tww_vita_sound_buffer; // 03.98 AI.cpp SOUND BUFFER
 extern "C" int aurora_vita_light_quads; // 03.98 aurora renderer.cpp LIGHT QUADS
+extern "C" void tww_vita_state_request(int what); // 04.10 vita_state.cpp
 extern "C" int tww_vita_mist_blur; // 04.09 vita_runtime_hooks.cpp
 extern "C" int aurora_vita_compiler_reserve; // 04.09 aurora runtime_shader.cpp
 extern "C" int tww_vita_defer_skinned; // 04.08 vita_overlap.cpp
@@ -235,6 +238,7 @@ volatile int g_aspect = 1;       // read at start-up: 0 4:3, 1 16:9
 volatile int g_asyncShaders = 1; // live: 1 new shaders compile in the background
 volatile int g_gxThread = 2;     // read at start-up: 0 off, 1 on, 2 full
 volatile int g_nativeTexMemo = 1; // live: native texture bindings remembered (02.78)
+volatile int g_saveState = 1;     // 04.10 vita_state.cpp: D-pad up + R saves, D-pad down + L loads
 volatile int g_guestWrites = 1;   // live: texture caches trust the write log instead of re-hashing (02.82)
 volatile int g_texIdMerge = 1; // live: same image under a new texture id keeps merging (02.72)
 volatile int g_texSwapJoin = 1; // live: particles with different textures join one draw (02.91)
@@ -277,7 +281,7 @@ struct AutoRes {
     uint64_t blockedUntil = 0;
 } g_auto;
 
-enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS, WINDFALL_GXM, WEATHER, HOUR, FLOAT_IND, SPEED, PLACE, PROFILE, MEGABYTES, SCISSOR, OVERLAP, LEAVES, MILLISECONDS };
+enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS, WINDFALL_GXM, WEATHER, HOUR, FLOAT_IND, SPEED, PLACE, PROFILE, MEGABYTES, SCISSOR, OVERLAP, LEAVES, MILLISECONDS, SUBMENU };
 struct Item {
     const char* key;
     const char* label;
@@ -314,7 +318,8 @@ const int kBatch[] = {0, 16, 64};
 const Item kItems[] = {
     {"show_fps", "SHOW FPS", &g_showFps, kOnOff, 2, ON_OFF, 1},
     {"resolution", "RESOLUTION", &g_resolution, kScales, 7, PERCENT, 100, 0, 0},
-    // 03.59: the rest in alphabetical order of their label.
+    {"aspect", "SCREEN (NEXT START)", &g_aspect, kOnOff, 2, ASPECT, 1},
+    // 04.10: everything below is in the ADVANCED SETTINGS list, in alphabetical order of its label.
     {"j2d_flat", "2D FLAT MATRIX", &tww_vita_j2d_flat, kOnOff, 2, ON_OFF, 1},
     {"j2d_native", "2D NATIVE (HUD)", &tww_vita_j2d_native, kOnOff, 2, ON_OFF, 1},
     {"j2d_native_text", "2D NATIVE TEXT/WINDOWS", &tww_vita_j2d_native_text, kOnOff, 2, ON_OFF, 1},
@@ -355,8 +360,8 @@ const Item kItems[] = {
     {"fast_registers", "FAST REGISTERS", &aurora_vita_fast_registers, kOnOff, 2, ON_OFF, 1},
     {"merge_runs", "FAST STRIPS", &g_mergeRuns, kOnOff, 2, ON_OFF, 1},
     {"fast_tex", "FAST TEXCOORDS (NEXT START)", &g_fastTex, kGxThread, 3, FAST_TEX, 1, -1, -1, 0},
-    {"fast_vertices", "FAST VERTICES", &aurora_vita_fast_vertices, kOnOff, 2, ON_OFF, 1},
     {"fast_imm_light", "FAST VERTEX LIGHTING", &aurora_vita_fast_imm_light, kOnOff, 2, ON_OFF, 1},
+    {"fast_vertices", "FAST VERTICES", &aurora_vita_fast_vertices, kOnOff, 2, ON_OFF, 1},
     {"weather_fit", "FAST WEATHER QUADS", &aurora_vita_weather_fit_reuse, kOnOff, 2, ON_OFF, 1},
     {"fast_state", "FAST WORKER STATE", &aurora_vita_fast_state, kOnOff, 2, ON_OFF, 1},
     {"fixed_world_tev", "FIXED WORLD SHADER", &g_fixedWorldTev, kOnOff, 2, ON_OFF, 0},
@@ -427,7 +432,7 @@ const Item kItems[] = {
     {"room_arrays", "RESIDENT ROOM GEOMETRY", &g_roomArrays, kOnOff, 2, ON_OFF, 1, 0},
     {"material_bindings", "REUSE MATERIAL BINDINGS", &g_materialBindings, kOnOff, 2, ON_OFF, 1, 0},
     {"prepared_shape_cdram", "ROOM SHAPES CDRAM", &g_preparedShapeCdram, kOnOff, 2, ON_OFF, 1, 0},
-    {"aspect", "SCREEN (NEXT START)", &g_aspect, kOnOff, 2, ASPECT, 1},
+    {"save_state", "SAVE STATE (UP+R / DOWN+L)", &g_saveState, kOnOff, 2, ON_OFF, 1},
     {"shader_reserve", "SHADER COMPILER RESERVE", &aurora_vita_compiler_reserve, kOnOff, 2, ON_OFF, 1},
     {"shader_dictionary", "SHADER DICTIONARY (LOG)", (volatile int*)&aurora_vita_shader_dictionary, kOnOff, 2, ON_OFF, 0},
     {"shader_lab2", "SHADER LAB (NEXT START)", &g_shaderLab, kOnOff, 2, ON_OFF, 0},
@@ -464,6 +469,15 @@ const Item kItems[] = {
     {"worker_samples", "WORKER SAMPLES (LOG)", &tww_vita_samples, kOnOff, 2, ON_OFF, 1},
 };
 constexpr int kCount = int(sizeof kItems / sizeof kItems[0]);
+constexpr int kBasicCount = 3; // SHOW FPS, RESOLUTION, SCREEN: the ones a player may want
+volatile int g_submenu = 0;
+const int kNone[] = {0};
+const Item kMainItems[] = {
+    kItems[0],
+    kItems[1],
+    kItems[2],
+    {"", "ADVANCED SETTINGS", &g_submenu, kNone, 1, SUBMENU, 0},
+};
 
 // 02.92: the cheats menu. TIME OF DAY is an action (not saved): choosing an hour jumps to it.
 const int kWeathers[] = {0, 1, 2, 3, 4, 5, 6};
@@ -499,10 +513,11 @@ struct MenuList {
     const Item* items;
     int count;
 };
-const MenuList kSettingsMenu{"SETTINGS", kItems, kCount};
+const MenuList kSettingsMenu{"SETTINGS", kMainItems, kBasicCount + 1};
+const MenuList kAdvancedMenu{"ADVANCED SETTINGS (FOR TESTING)", kItems + kBasicCount, kCount - kBasicCount};
 const MenuList kCheatMenu{"CHEATS", kCheats, kCheatCount};
 const MenuList* volatile g_menu = &kSettingsMenu;
-int g_settingsSelected, g_settingsTop, g_cheatSelected, g_cheatTop;
+int g_settingsSelected, g_settingsTop, g_advancedSelected, g_advancedTop, g_cheatSelected, g_cheatTop;
 
 volatile bool g_open;
 volatile int g_selected;
@@ -734,9 +749,25 @@ struct Canvas {
 };
 
 // Display callback thread (core 3): reads the menu state, writes nothing back.
+// 04.10: a line at the bottom of the screen for two seconds (vita_state.cpp).
+const char* volatile g_message = nullptr;
+volatile uint32_t g_messageMs = 0;
+
 void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
 {
     if (!g_open) {
+        if (const char* message = g_message) {
+            if (uint32_t(sceKernelGetProcessTimeWide() / 1000) - g_messageMs < 2000u) {
+                Canvas c{static_cast<volatile uint32_t*>(address), stride, width, height, 0};
+                const int tw = int(std::strlen(message)) * kCellW + 16;
+                const int x = (int(width) - tw) / 2, y = int(height) - 46;
+                c.color = 0xff181818;
+                c.rect(x, y, tw, 24);
+                c.color = 0xffffffff;
+                c.text(x + 8, y + 5, message);
+            } else
+                g_message = nullptr;
+        }
         // Under Aurora's FPS counter: the render size in use (with AUTO, its current step).
         if (g_showFps) {
             Canvas c{static_cast<volatile uint32_t*>(address), stride, width, height, 0};
@@ -783,6 +814,8 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
         char v[24];
         if (it.shown == ON_OFF)
             std::snprintf(v, sizeof v, "%s", *it.value ? "ON" : "OFF");
+        else if (it.shown == SUBMENU)
+            std::snprintf(v, sizeof v, "CROSS: OPEN");
         else if (it.shown == ASPECT)
             std::snprintf(v, sizeof v, "%s", *it.value ? "16:9" : "4:3");
         else if (it.shown == SHADER_TEST)
@@ -849,15 +882,25 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
         c.text(x0 + pad + valueCol, y, v);
     }
     char info[48];
-    std::snprintf(info, sizeof info, "RENDER %uX%u", aurora_vita_efb_width(), aurora_vita_efb_height());
+    if (&menu == &kAdvancedMenu)
+        std::snprintf(info, sizeof info, "LEAVE THESE ALONE TO PLAY. GREEN: CHANGED");
+    else
+        std::snprintf(info, sizeof info, "RENDER %uX%u", aurora_vita_efb_width(), aurora_vita_efb_height());
     c.color = 0xffb3b3b3;
     c.text(x0 + pad, y0 + pad + (shown + 2) * kLineH, info);
-    c.text(x0 + pad, y0 + pad + (shown + 3) * kLineH + kLineH / 2, "CROSS/RIGHT: CHANGE  LEFT: BACK  CIRCLE: CLOSE");
+    c.text(x0 + pad, y0 + pad + (shown + 3) * kLineH + kLineH / 2, &menu == &kAdvancedMenu ? "CROSS/RIGHT: CHANGE  LEFT: BACK  CIRCLE: RETURN"
+                                                                              : "CROSS/RIGHT: CHANGE  LEFT: BACK  CIRCLE: CLOSE");
     c.text(x0 + pad, y0 + pad + (shown + 4) * kLineH + kLineH / 2, "L/R: PAGE UP/DOWN");
 }
 } // namespace
 
 // Start-up: the saved choices, applied before Aurora creates its targets.
+extern "C" void tww_vita_menu_message(const char* text)
+{
+    g_messageMs = uint32_t(sceKernelGetProcessTimeWide() / 1000);
+    g_message = text;
+}
+
 extern "C" void tww_vita_settings_load()
 {
     for (const Item& it : kItems)
@@ -865,7 +908,8 @@ extern "C" void tww_vita_settings_load()
 
     const SceUID file = sceIoOpen(kFile, SCE_O_RDONLY, 0);
     if (file >= 0) {
-        char text[2048];
+        // 04.10: 2048 bytes no longer held the file: the settings past it went back to their default at each start.
+        static char text[8192];
         const int length = sceIoRead(file, text, sizeof text - 1);
         sceIoClose(file);
         text[length > 0 ? length : 0] = '\0';
@@ -1079,6 +1123,21 @@ extern "C" bool tww_vita_menu_pad(uint32_t buttons)
     const uint32_t pressed = buttons & ~g_prev;
     g_prev = buttons;
     if (!g_open) {
+        // 04.10 SAVE STATE: the game sees none of the two buttons until they are let go.
+        static bool stateHeld = false;
+        constexpr uint32_t kSaveCombo = SCE_CTRL_UP | SCE_CTRL_RTRIGGER, kLoadCombo = SCE_CTRL_DOWN | SCE_CTRL_LTRIGGER;
+        if (stateHeld) {
+            if (buttons & (kSaveCombo | kLoadCombo))
+                return true;
+            stateHeld = false;
+        }
+        if (g_saveState)
+            for (const uint32_t combo : {kSaveCombo, kLoadCombo})
+                if ((buttons & combo) == combo && (pressed & combo)) {
+                    tww_vita_state_request(combo == kSaveCombo ? 1 : 2);
+                    stateHeld = true;
+                    return true;
+                }
         if (g_waitRelease) {
             if (buttons & (SCE_CTRL_CIRCLE | SCE_CTRL_SQUARE | SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_CROSS))
                 return true;
@@ -1102,6 +1161,14 @@ extern "C" bool tww_vita_menu_pad(uint32_t buttons)
             return true;
         }
         return false;
+    }
+    if ((pressed & SCE_CTRL_CIRCLE) && g_menu == &kAdvancedMenu) { // 04.10: back to the short list
+        g_advancedSelected = g_selected;
+        g_advancedTop = g_top;
+        g_top = 0;
+        g_selected = kBasicCount;
+        g_menu = &kSettingsMenu;
+        return true;
     }
     if (pressed & SCE_CTRL_CIRCLE) {
         if (g_menu == &kCheatMenu) {
@@ -1151,6 +1218,17 @@ extern "C" bool tww_vita_menu_pad(uint32_t buttons)
             g_cheatTop = g_top;
             g_open = false;
             g_waitRelease = true;
+        }
+        return true;
+    }
+    if (row.shown == SUBMENU) {
+        if (pressed & (SCE_CTRL_CROSS | SCE_CTRL_RIGHT)) {
+            // Selection and first row before the list: the overlay draws from another thread.
+            g_selected = 0;
+            g_top = 0;
+            g_menu = &kAdvancedMenu;
+            g_top = g_advancedTop;
+            g_selected = g_advancedSelected;
         }
         return true;
     }
