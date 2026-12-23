@@ -26,6 +26,8 @@ void writef(int, const char* format, ...);
 extern "C" void tww_vita_thread_register(const char* name);
 extern "C" unsigned tww_vita_helper_cpu_mask();
 extern "C" void tww_vita_model_helper_relax(unsigned spins);
+extern "C" void tww_vita_model_helper_pin(bool pinned);
+extern "C" unsigned tww_vita_model_helper_withdrawn();
 extern "C" bool aurora_vita_producer_release();
 extern "C" void aurora_vita_producer_role(uintptr_t low, uintptr_t high, void (*join)());
 extern "C" int aurora_vita_gx_thread();
@@ -130,9 +132,9 @@ bool start_painter()
         SceUID thread = -1;
         for (const SceSize stack : {1024u * 1024u, 512u * 1024u})
             if (thread < 0)
-                // 03.94: on core 3 alone and ahead of the audio and render threads, which have core
-                // 2 (03.93 shared both cores as an equal: 22 ms of work took 30).
-                thread = sceKernelCreateThread("tww_painter", painter_main, sceKernelGetThreadCurrentPriority() - 1, stack, 0,
+                // 03.94: on core 3 alone. 03.96: ahead of the audio and render threads, which run at 159
+                // (the pthread library's 319 - 160): with 159 too (game thread - 1) it was their equal.
+                thread = sceKernelCreateThread("tww_painter", painter_main, sceKernelGetThreadCurrentPriority() - 3, stack, 0,
                                                tww_vita_core3 ? int(SCE_KERNEL_CPU_MASK_USER_0 << 3)
                                                               : int(tww_vita_helper_cpu_mask()), nullptr);
         if (g_wake < 0 || !lock || thread < 0 || sceKernelStartThread(thread, 0, nullptr) < 0)
@@ -297,6 +299,7 @@ extern "C" bool tww_vita_overlap_launch(void (*job)(), J3DSys* j3d, TwwVitaMtxSt
         ++g_failed;
         return false;
     }
+    tww_vita_model_helper_pin(tww_vita_core3 != 0);
     g_j3dOriginal = tww_vita_painter.j3d[1];
     g_mtxOriginal = tww_vita_painter.mtx[1];
     g_job = job;
@@ -326,7 +329,11 @@ extern "C" bool tww_vita_overlap_launch(void (*job)(), J3DSys* j3d, TwwVitaMtxSt
     return true;
 }
 
-extern "C" void tww_vita_overlap_alone(int why) { ++g_alone[why & 7]; }
+extern "C" void tww_vita_overlap_alone(int why)
+{
+    tww_vita_model_helper_pin(false);
+    ++g_alone[why & 7];
+}
 
 extern "C" void tww_vita_overlap_join(int cause)
 {
@@ -396,10 +403,10 @@ extern "C" void tww_vita_overlap_report(int fd, void (*log)(int, const char*, ..
         g_alone[6], g_alone[7], g_failed, g_painterUs / n, g_stageUs / n, g_particleWaitUs / n);
     // Models listed, matrices copied and us per frame; draw passes that did not fit. And MODELS ON TWO
     // CORES' own check, which turns it off by itself: packets compared and different.
-    log(fd, "vita-overlap-poses models=%u matrices=%u us=%u full=%u recorder=%d checked=%u wrong=%u where=%u/%u/%u/%u\n", g_poses / n,
+    log(fd, "vita-overlap-poses models=%u matrices=%u us=%u full=%u recorder=%d checked=%u wrong=%u where=%u/%u/%u/%u withdrawn=%u\n", g_poses / n,
         g_poseMatrices / n, g_poseUs / n, g_poseFull, tww_vita_model_recorder, tww_vita_model_recorder_stats[6],
         tww_vita_model_recorder_stats[7], tww_vita_model_recorder_wrong[0], tww_vita_model_recorder_wrong[1],
-        tww_vita_model_recorder_wrong[2], tww_vita_model_recorder_wrong[3]);
+        tww_vita_model_recorder_wrong[2], tww_vita_model_recorder_wrong[3], tww_vita_model_helper_withdrawn() / n);
     if (g_clocked) {
         // Per painter phase, one frame in four: us on the clock / us running. The difference is time
         // asleep, waiting, or without its core.

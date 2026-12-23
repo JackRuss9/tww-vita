@@ -1416,3 +1416,11 @@ Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH
   buscar en el shader de esas partículas o en las listas de hierba cortada.
 - `vita-overlap-painter-us`: fases con mucho más reloj que CPU.
 - Después: aligerar el worker (~39 ms).
+
+## 03.95 probada (23 dic) — peor por las esperas al ayudante de modelos
+
+## 03.96 (por probar)
+
+- `painter_us` debería bajar de 31 a ~22-24 ms. Escuchar el sonido (audio por detrás del painter).
+- Hierba con CUT GRASS TEST: si TINY quita los tirones, es relleno; si no los quita y HIDDEN sí, el coste es
+  por quad; si ninguno, no son las hojas. Quitar la opción cuando se sepa.

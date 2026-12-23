@@ -103,7 +103,9 @@ extern "C" int __wrap_pte_osSemaphoreCancellablePend(int semaphore, unsigned int
 // job of the game thread. Jobs come one after another while the frame is drawn, so it looks for the
 // next one a little before it sleeps.
 namespace {
-SceUID g_modelWake = -1;
+SceUID g_modelWake = -1, g_modelThread = -1;
+bool g_modelPinned;
+unsigned g_modelClaimed, g_modelWithdrawn; // the last job somebody took: the helper, or the join
 int g_modelState; // 0 not started, 1 running, 2 could not start
 void (*g_modelJob)();
 unsigned g_modelAsked, g_modelDone, g_modelUs; // jobs asked for / finished
@@ -123,10 +125,15 @@ int model_helper_main(SceSize, void*)
             __atomic_store_n(&g_modelSleeping, false, __ATOMIC_SEQ_CST);
             continue;
         }
-        const unsigned start = sceKernelGetProcessTimeLow();
-        g_modelJob();
-        g_modelUs += sceKernelGetProcessTimeLow() - start;
-        __atomic_store_n(&g_modelDone, ++done, __ATOMIC_RELEASE);
+        const unsigned job = __atomic_load_n(&g_modelAsked, __ATOMIC_ACQUIRE); // one at a time
+        unsigned before = job - 1;
+        if (__atomic_compare_exchange_n(&g_modelClaimed, &before, job, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            const unsigned start = sceKernelGetProcessTimeLow();
+            g_modelJob();
+            g_modelUs += sceKernelGetProcessTimeLow() - start;
+            __atomic_store_n(&g_modelDone, job, __ATOMIC_RELEASE);
+        }
+        done = job;
     }
     return 0;
 }
@@ -139,6 +146,7 @@ extern "C" bool tww_vita_model_helper_start(void (*job)())
         g_modelWake = sceKernelCreateSema("tww_models_wake", 0, 0, 0x7fffffff, nullptr);
         const SceUID thread = sceKernelCreateThread("tww_models", model_helper_main, sceKernelGetThreadCurrentPriority() - 1,
                                                     0x10000, 0, int(g_helperMask), nullptr);
+        g_modelThread = thread;
         if (g_modelWake >= 0 && thread >= 0 && sceKernelStartThread(thread, 0, nullptr) >= 0)
             g_modelState = 1;
     }
@@ -162,8 +170,36 @@ extern "C" void tww_vita_model_helper_relax(unsigned spins)
         __asm__ volatile("yield");
 }
 
+// 03.96: with the painter on core 3 (DRAW OVERLAP) the helper stays on core 2. In 03.95 it was woken
+// on core 3, behind the painter, which waited for it there.
+extern "C" void tww_vita_model_helper_pin(bool pinned)
+{
+    if (g_modelState != 1 || g_modelPinned == pinned)
+        return;
+    g_modelPinned = pinned;
+    // Called by the game thread (160). The toolchain's threads (audio, render) run at 159.
+    sceKernelChangeThreadPriority(g_modelThread, sceKernelGetThreadCurrentPriority() - 2);
+    sceKernelChangeThreadCpuAffinityMask(g_modelThread, int(pinned ? kCore2 : g_helperMask));
+}
+
+extern "C" unsigned tww_vita_model_helper_withdrawn()
+{
+    const unsigned n = g_modelWithdrawn;
+    g_modelWithdrawn = 0;
+    return n;
+}
+
 extern "C" void tww_vita_model_helper_join()
 {
+    // 03.96: a job the helper has not reached is taken back, not waited for: whoever asked has drawn
+    // every packet by now.
+    unsigned before = g_modelAsked - 1;
+    if (__atomic_load_n(&g_modelDone, __ATOMIC_ACQUIRE) != g_modelAsked &&
+        __atomic_compare_exchange_n(&g_modelClaimed, &before, g_modelAsked, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        ++g_modelWithdrawn;
+        __atomic_store_n(&g_modelDone, g_modelAsked, __ATOMIC_RELEASE);
+        return;
+    }
     for (unsigned spins = 0; __atomic_load_n(&g_modelDone, __ATOMIC_ACQUIRE) != g_modelAsked; ++spins)
         tww_vita_model_helper_relax(spins);
 }
