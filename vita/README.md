@@ -5161,3 +5161,30 @@ Sin probar en consola. Parches: `mh3-aurora-0407-depth-copy.patch`, `switchwaker
   Log: `vita-overlap-deferred` (modelos y µs por imagen).
 
 Sin probar en consola. Parche: `switchwaker-0408-defer-skinned.patch`.
+
+### Jefes con la 04.07 (23 dic, log 3daec90b, todos menos Puppet Ganon y Ganondorf)
+
+| Jefe | En combate | Qué limita |
+|---|---|---|
+| Gohma (`M_DragB`) | 20-25 fps; 7-14 en escenas | Espera de Link 16-24 ms; en escenas, GPU 30-104 ms |
+| Kalle Demos (`kinBOSS`) | 19-23 | Espera de Link 18-23 ms |
+| Gohdan (`SirenB`) | 27,5-29,7 | - |
+| Jalhalla (`M_DaiB`) | 22,7-29,5 | Espera de Link 9-15 ms |
+| Molgera (`kazeB`) | 21,5-24; 7-15 en escenas | Espera de Link 12-16 ms y actor `dc` 13 ms; en escenas, GPU 23-114 ms |
+
+- Espera de Link: el escudo espejo lleva un `J3DSkinDeform` simple, como el barco. DEFER SKINNED VERTICES (04.08) debería quitarla.
+- Los bichos de Molgera y el gancho no salían: `d72144cea10187e4_v`, en Jalhalla, agotó la memoria del compilador de shaders
+  (32 MB de bloque y 20,8 del heap) y nada más compiló hasta reiniciar.
+- GPU en las escenas: con el desenfoque de movimiento encendido, LOW-RES MIST no se aplicaba, y los ~100 sprites de niebla se dibujaban a
+  tamaño completo. Coincide en todas las ventanas de Gohma y Molgera: 100 sprites por imagen y 55-114 ms de GPU con desenfoque; 200 (dos
+  pasadas pequeñas) y ~0 de espera sin él. Es el mismo coste que la 02.46 midió en la Caverna del Dragón (~75 ms). No era el humo.
+
+## 04.09 — Niebla con desenfoque y memoria del compilador
+
+- **LOW-RES MIST WITH BLUR** (ON): la niebla a baja resolución también con el desenfoque. Se excluía por el alfa del EFB, que el
+  desenfoque no lee: mezcla una copia RGB565 con una tasa constante. Log: `vita-mist`.
+- **SHADER COMPILER RESERVE** (ON): cuando el bloque se llena, el compilador usa hasta 24 MB de memoria contigua (`phycont`, 26 MB libres en
+  todos los logs) antes de tocar el heap del juego, y los devuelve al acabar. Si entre todo no llega a 54 MB, un programa de vértices GX grande se
+  aplaza 20 s sin contar como fallo. Log: `reserve_peak_kb`, `vita-shader-postponed`.
+
+Sin probar en consola. Parches: `mh3-aurora-0409-compiler-reserve.patch`, `switchwaker-0409-mist-blur.patch`.

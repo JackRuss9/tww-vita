@@ -204,6 +204,8 @@ extern "C" int tww_vita_actor_hidden(fopAc_ac_c *actor, int forced)
     return 1;
 }
 
+extern "C" int tww_vita_mist_lowres, tww_vita_mist_blur; // vita_runtime_hooks.cpp (04.09)
+extern "C" unsigned tww_vita_mist_counts[3];
 extern "C" void tww_vita_hidden_log(unsigned frames)
 {
     const double f = frames ? double(frames) : 1.0;
@@ -215,6 +217,9 @@ extern "C" void tww_vita_hidden_log(unsigned frames)
             len += std::snprintf(line + len, sizeof line - len, " %x:%.1f", unsigned(u16(n.name)), n.n / f);
     pc::writef(2, "vita-hidden-actors enabled=%d per_frame hidden=%.1f tests=%.1f rays=%.1f us=%.0f names%s\n", tww_vita_hidden_actors,
                g_hiddenDraws / f, g_tests / f, g_rays / f, g_us / f, line);
+    pc::writef(2, "vita-mist enabled=%d blur=%d per_frame low=%.2f low_in_blur=%.2f full=%.2f\n", tww_vita_mist_lowres != 0,
+               tww_vita_mist_blur, tww_vita_mist_counts[0] / f, tww_vita_mist_counts[1] / f, tww_vita_mist_counts[2] / f);
+    std::memset(tww_vita_mist_counts, 0, sizeof tww_vita_mist_counts);
     g_hiddenDraws = g_tests = g_rays = g_us = 0;
     std::memset(g_names, 0, sizeof g_names);
 }

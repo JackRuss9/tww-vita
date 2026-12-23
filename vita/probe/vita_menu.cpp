@@ -61,6 +61,8 @@ extern "C" int aurora_vita_fast_state; // 04.01 aurora command_processor.cpp FAS
 extern "C" int tww_vita_samples; // 04.00 vita_samples.cpp WORKER SAMPLES
 extern "C" int tww_vita_sound_buffer; // 03.98 AI.cpp SOUND BUFFER
 extern "C" int aurora_vita_light_quads; // 03.98 aurora renderer.cpp LIGHT QUADS
+extern "C" int tww_vita_mist_blur; // 04.09 vita_runtime_hooks.cpp
+extern "C" int aurora_vita_compiler_reserve; // 04.09 aurora runtime_shader.cpp
 extern "C" int tww_vita_defer_skinned; // 04.08 vita_overlap.cpp
 extern "C" int tww_vita_hidden_actors; // 04.07 vita_hidden.cpp
 extern "C" int tww_vita_picto_photos; // 04.06 vita_photo.cpp
@@ -382,6 +384,7 @@ const Item kItems[] = {
     {"cloud_lowres", "LOW-RES CLOUDS", &tww_vita_cloud_lowres, kOnOff, 2, ON_OFF, 1},
     {"lowres_fire2", "LOW-RES FIRE", &g_lowresFire, kOnOff, 2, ON_OFF, 0},
     {"lowres_mist", "LOW-RES MIST", &g_lowresMist, kOnOff, 2, ON_OFF, 1},
+    {"lowres_mist_blur", "LOW-RES MIST WITH BLUR", &tww_vita_mist_blur, kOnOff, 2, ON_OFF, 1},
     {"lowres_sky2", "LOW-RES SKY (TEST)", &g_lowresSky, kOnOff, 2, ON_OFF, 0},
     {"masked_no_fog", "MASKED NO FOG", &aurora_vita_masked_no_fog, kOnOff, 2, ON_OFF, 1},
     {"material_bp_filter", "MATERIAL BP FILTER", &aurora_vita_material_bp_filter, kOnOff, 2, ON_OFF, 1},
@@ -425,6 +428,7 @@ const Item kItems[] = {
     {"material_bindings", "REUSE MATERIAL BINDINGS", &g_materialBindings, kOnOff, 2, ON_OFF, 1, 0},
     {"prepared_shape_cdram", "ROOM SHAPES CDRAM", &g_preparedShapeCdram, kOnOff, 2, ON_OFF, 1, 0},
     {"aspect", "SCREEN (NEXT START)", &g_aspect, kOnOff, 2, ASPECT, 1},
+    {"shader_reserve", "SHADER COMPILER RESERVE", &aurora_vita_compiler_reserve, kOnOff, 2, ON_OFF, 1},
     {"shader_dictionary", "SHADER DICTIONARY (LOG)", (volatile int*)&aurora_vita_shader_dictionary, kOnOff, 2, ON_OFF, 0},
     {"shader_lab2", "SHADER LAB (NEXT START)", &g_shaderLab, kOnOff, 2, ON_OFF, 0},
     {"shader_test", "SHADER TEST (NEXT START)", &g_shaderTest, kShaderTests, 7, SHADER_TEST, 0},

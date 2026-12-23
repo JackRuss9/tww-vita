@@ -1529,3 +1529,11 @@ Objetivo Initia, puntos 2 y 4: de ~42,5 a 33 ms por imagen.
 
 - Fotos: hecho (04.07). Queda compilar el programa de la copia Z24X8 antes de la primera foto (2,6 s de parón, una vez).
 - Medir los tres puntos de Initia, Taura y el mar: DEFER SKINNED VERTICES ON/OFF donde esté el barco; `rays` y `us` de `vita-hidden-actors`.
+
+## Tras la 04.09
+
+- Intro y ataques de Molgera, escenas de Gohma: LOW-RES MIST WITH BLUR ON/OFF (`vita-mist`, `begin_frame`).
+- Sesión larga por los jefes: que no salga `vita-shader-compiler-broken`; bichos de Molgera y gancho visibles.
+- Escudo espejo: `a9:5` de `vita-overlap-processes` a ~0 con DEFER SKINNED VERTICES.
+- Molgera, actor `dc`: 13 ms de CPU por imagen en combate.
+- Gohma, última parte: 26-43 ms de GPU sin desenfoque ni partículas grandes; causa sin mirar.

@@ -1,0 +1,222 @@
+diff --git a/lib/gxm/runtime_shader.cpp b/lib/gxm/runtime_shader.cpp
+--- a/lib/gxm/runtime_shader.cpp
++++ b/lib/gxm/runtime_shader.cpp
+@@ -36,6 +36,8 @@
+ #include <aurora/vita_host_alloc.hpp>
+ 
+ extern "C" int tww_vita_core3; // vita_cores.cpp (02.26)
++extern "C" int aurora_vita_compiler_reserve;
++int aurora_vita_compiler_reserve = 1; // 04.09 vita_menu.cpp SHADER COMPILER RESERVE
+ 
+ namespace aurora::gxm {
+ namespace {
+@@ -67,6 +69,7 @@
+   bool queued = false; // a compile of it is in flight
+   bool optional = false;
+   bool failed = false;
++  uint64_t retryAt = 0; // 04.09: put off for lack of memory; asked for again from then on
+ };
+ 
+ struct Store {
+@@ -415,12 +418,71 @@
+ OverflowHeader g_overflowList{0, &g_overflowList, &g_overflowList, 0};
+ SceUID g_compilerBlock = -1;
+ bool g_compilerReleased = false;
++// 04.09 SHADER COMPILER RESERVE. In the 04.07 boss tour the game's heap left the compiler 20.8 MB
++// besides its 32 MB block, one GX vertex program (d72144cea10187e4_v) used them up, and nothing else
++// compiled until the next start: Molgera's young and the hookshot were never drawn. The game leaves
++// ~26 MB of physically contiguous memory unused in every log; the compiler now goes there before it
++// takes from the game's heap, and gives it back as soon as nothing is left in it.
++SceClibMspace g_reserveSpace;
++SceUID g_reserveBlock = -1;
++uintptr_t g_reserveBase = 0, g_reserveEnd = 0;
++size_t g_reserveBytes = 0, g_reservePeak = 0, g_reserveCount = 0;
++bool g_reserveTried = false; // once per compile
++size_t reserve_size() {
++  if (!aurora_vita_compiler_reserve)
++    return 0;
++  if (g_reserveBlock >= 0)
++    return g_reserveEnd - g_reserveBase;
++  SceKernelFreeMemorySizeInfo info{};
++  info.size = sizeof(info);
++  sceKernelGetFreeMemorySize(&info);
++  const size_t mb = size_t(info.size_phycont) >> 20;
++  return mb > 6 ? std::min(mb - 2, size_t(24)) << 20 : 0;
++}
++void reserve_open() {
++  if (g_reserveSpace || g_reserveTried)
++    return;
++  g_reserveTried = true;
++  const size_t bytes = reserve_size();
++  if (!bytes)
++    return;
++  const SceUID block = sceKernelAllocMemBlock("shader-reserve", SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_RW, bytes, nullptr);
++  if (block < 0)
++    return;
++  void* base = nullptr;
++  if (sceKernelGetMemBlockBase(block, &base) < 0 || !(g_reserveSpace = sceClibMspaceCreate(base, bytes))) {
++    sceKernelFreeMemBlock(block);
++    return;
++  }
++  g_reserveBlock = block;
++  g_reserveBase = reinterpret_cast<uintptr_t>(base);
++  g_reserveEnd = g_reserveBase + bytes;
++}
++void reserve_close() {
++  if (g_reserveBlock < 0)
++    return;
++  sceClibMspaceDestroy(g_reserveSpace);
++  sceKernelFreeMemBlock(g_reserveBlock);
++  g_reserveSpace = nullptr;
++  g_reserveBlock = -1;
++  g_reserveBase = g_reserveEnd = 0;
++  g_reserveBytes = g_reserveCount = 0;
++}
+ void* compiler_malloc(size_t size) {
+   if (g_compilerReleased)
+     return nullptr;
+   if (g_compilerSpace)
+     if (void* p = sceClibMspaceMalloc(g_compilerSpace, size))
+       return p;
++  if (g_compilerSpace)
++    reserve_open();
++  if (g_reserveSpace)
++    if (void* p = sceClibMspaceMalloc(g_reserveSpace, size)) {
++      ++g_reserveCount;
++      g_reserveBytes += sceClibMspaceMallocUsableSize(p);
++      g_reservePeak = std::max(g_reservePeak, g_reserveBytes);
++      return p;
++    }
+   if (g_overflowBytes + size > kOverflowCap)
+     return nullptr;
+   auto* raw = static_cast<OverflowHeader*>(std::malloc(size + sizeof(OverflowHeader)));
+@@ -444,6 +506,12 @@
+     sceClibMspaceFree(g_compilerSpace, p);
+     return;
+   }
++  if (at >= g_reserveBase && at < g_reserveEnd) {
++    g_reserveBytes -= sceClibMspaceMallocUsableSize(p);
++    --g_reserveCount;
++    sceClibMspaceFree(g_reserveSpace, p);
++    return;
++  }
+   auto* raw = static_cast<OverflowHeader*>(p) - 1;
+   g_overflowBytes -= raw->size;
+   raw->prev->next = raw->next;
+@@ -463,6 +531,7 @@
+     std::free(raw);
+   }
+   g_overflowBytes = 0;
++  reserve_close();
+   g_compilerSpace = nullptr;
+   g_compilerBase = g_compilerEnd = 0;
+   if (g_compilerBlock >= 0)
+@@ -520,6 +589,18 @@
+ void* compiler_space_create() { return nullptr; }
+ #endif
+ 
++#if defined(TWW_GXM_RUNTIME_SHADERS) && defined(__vita__)
++// 04.09: put off, not failed: no attempt is counted and it is asked for again later.
++struct Postponed : std::runtime_error {
++  using std::runtime_error::runtime_error;
++};
++unsigned g_postponed = 0;
++SceUID g_compileThread = -1; // only its programs can wait; the others are needed at once
++// The largest GX vertex programs seen took a 32 MB block and 31 MB more.
++constexpr size_t kLargeVertexBytes = 54u << 20;
++constexpr uint64_t kPostponeUs = 20u * 1000 * 1000;
++#endif
++
+ void start_compiler(Store& s) {
+   if (s.compiler)
+     return;
+@@ -896,6 +977,10 @@
+       shark_clear_output();
+       if (g_compilerBroken)
+         compiler_release();
++#if defined(TWW_GXM_RUNTIME_SHADERS) && defined(__vita__)
++      else if (!g_reserveCount)
++        reserve_close();
++#endif
+     }
+   } output;
+   const auto shaderType = stage == RuntimeShaderStage::Vertex ? SHARK_VERTEX_SHADER : SHARK_FRAGMENT_SHADER;
+@@ -909,6 +994,8 @@
+     compilerError[0] = '\0';
+ #ifdef __vita__
+     update_overflow_cap();
++    g_reserveTried = false;
++    g_reservePeak = g_reserveBytes;
+ #endif
+     g_overflowPeak = g_overflowBytes;
+     const auto* result = shark_compile_shader_extended(source->c_str(), &compiledSize, shaderType, optimization,
+@@ -921,9 +1008,9 @@
+     ShaderLog.info("Compiler returned {} {} ok={} bytes={} elapsed_ms={} t_ms={}", shaderId, options,
+                    result != nullptr, compiledSize, elapsed, sceKernelGetSystemTimeWide() / 1000);
+ #else
+-    ShaderLog.info("Compiler returned {} {} ok={} bytes={} elapsed_ms={} heap_overflow_peak_kb={} cap_kb={} kept_kb={}", shaderId,
++    ShaderLog.info("Compiler returned {} {} ok={} bytes={} elapsed_ms={} heap_overflow_peak_kb={} cap_kb={} kept_kb={} reserve_peak_kb={} reserve_kb={} reserve_kept={}", shaderId,
+                    options, result != nullptr, compiledSize, elapsed, g_overflowPeak / 1024, kOverflowCap / 1024,
+-                   g_overflowBytes / 1024); // 03.66: heap the compiler still holds
++                   g_overflowBytes / 1024, g_reservePeak / 1024, (g_reserveEnd - g_reserveBase) / 1024, g_reserveCount); // 03.66: heap the compiler still holds
+ #endif
+     return result;
+   };
+@@ -958,6 +1045,20 @@
+     AURORA_THROW(std::runtime_error("skipped: every version broke the shader compiler (see failed.txt)"));
+   if (g_compilerBroken)
+     AURORA_THROW(std::runtime_error("deferred: the shader compiler is unavailable after a fatal error; compiled on the next start"));
++#ifdef __vita__
++  // 04.09: too little memory for a large GX vertex program: it would end in a fatal error and take
++  // every later program with it. It waits; the others go on compiling.
++  if (aurora_vita_compiler_reserve && sceKernelGetThreadId() == g_compileThread && safeVertex && origin.find("\"GX Shader") != std::string::npos && cg.size() > 9000) {
++    update_overflow_cap();
++    const size_t block = g_compilerEnd - g_compilerBase, reserve = reserve_size();
++    if (block + reserve + kOverflowCap < kLargeVertexBytes) {
++      ++g_postponed;
++      ShaderLog.info("vita-shader-postponed {} block_kb={} reserve_kb={} heap_kb={} times={}", shaderId, block / 1024,
++                     reserve / 1024, kOverflowCap / 1024, g_postponed);
++      AURORA_THROW(Postponed("postponed: not enough memory for a large vertex program"));
++    }
++  }
++#endif
+   compiling_mark(shaderId);
+   const auto fatal = [] { return std::strstr(compilerError, "fatal") != nullptr; };
+   if (safeVertex) {
+@@ -1466,6 +1567,9 @@
+ 
+ void* compile_thread(void*) {
+   VitaHostAllocScope hostAlloc; // never allocate from the game's heaps
++#if defined(TWW_GXM_RUNTIME_SHADERS) && defined(__vita__)
++  g_compileThread = sceKernelGetThreadId();
++#endif
+   // The third core, below the game, GX worker and audio threads; 02.26: the fourth one
+   // when CapUnlocker opens it (CORE LAYOUT), so compiles no longer share a core with audio.
+   if (tww_vita_core3 && sceKernelChangeThreadCpuAffinityMask(SCE_KERNEL_THREAD_ID_SELF, SCE_KERNEL_CPU_MASK_USER_0 << 3) >= 0)
+@@ -1516,6 +1620,15 @@
+     {
+       try {
+         resolve(s, lock, *job.entry, job.key, job.requestedAt);
++#if defined(TWW_GXM_RUNTIME_SHADERS) && defined(__vita__)
++      } catch (const Postponed&) {
++        if (!lock.owns_lock())
++          lock.lock();
++        job.entry->failed = true;
++        job.entry->queued = false;
++        job.entry->retryAt = sceKernelGetSystemTimeWide() + kPostponeUs;
++        store_changed().notify_all();
++#endif
+       } catch (const std::exception& error) {
+         if (!lock.owns_lock())
+           lock.lock();
+@@ -1598,6 +1711,10 @@
+   if (!entry || entry->binary)
+     return true;
+ 
++  if (entry->failed && entry->retryAt && !g_compilerBroken && uint64_t(sceKernelGetSystemTimeWide()) >= entry->retryAt) {
++    entry->failed = false; // 04.09: there may be memory for it now
++    entry->retryAt = 0;
++  }
+   if (entry->queued || entry->failed)
+     return false;
+ 

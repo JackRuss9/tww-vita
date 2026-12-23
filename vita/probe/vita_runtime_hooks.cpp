@@ -723,6 +723,10 @@ void pc_play_draw()
 // the mist alone cost ~75 ms of GPU per frame at full resolution.
 extern "C" int tww_vita_mist_lowres;
 int tww_vita_mist_lowres = 4; // vita_menu.cpp LOW-RES MIST (4 or 0)
+extern "C" int tww_vita_mist_blur;
+int tww_vita_mist_blur = 1; // 04.09 vita_menu.cpp LOW-RES MIST WITH BLUR
+extern "C" unsigned tww_vita_mist_counts[3];
+unsigned tww_vita_mist_counts[3]; // low-res, low-res with the blur on, full size
 extern "C" unsigned aurora_vita_efb_width();
 extern "C" unsigned aurora_vita_efb_height();
 extern "C" int pc_mist_lowres(void) { return tww_vita_mist_lowres; }
