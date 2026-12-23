@@ -204,6 +204,8 @@ extern "C" int tww_vita_actor_hidden(fopAc_ac_c *actor, int forced)
     return 1;
 }
 
+extern "C" void GXVitaNativeLineStats(u32* out5); // 04.12 aurora
+extern "C" int aurora_vita_native_lines;
 extern "C" void GXVitaNativeFireStats(u32* out3); // 04.11 aurora
 extern "C" uint32_t aurora_vita_fire_draws();
 extern "C" int aurora_vita_native_fire;
@@ -224,6 +226,10 @@ extern "C" void tww_vita_hidden_log(unsigned frames)
     GXVitaNativeFireStats(fire);
     pc::writef(2, "vita-native-fire enabled=%d per_frame particles=%.1f draws=%.1f gx=%.1f why=%u\n", aurora_vita_native_fire,
                fire[0] / f, aurora_vita_fire_draws() / f, fire[1] / f, fire[2]);
+    u32 lines[5];
+    GXVitaNativeLineStats(lines);
+    pc::writef(2, "vita-native-lines enabled=%d per_frame strips=%.1f vertices=%.1f gx=%.1f why=%u us=%.0f\n", aurora_vita_native_lines,
+               lines[0] / f, lines[1] / f, lines[2] / f, lines[3], lines[4] / f);
     pc::writef(2, "vita-mist enabled=%d blur=%d per_frame low=%.2f low_in_blur=%.2f full=%.2f\n", tww_vita_mist_lowres != 0,
                tww_vita_mist_blur, tww_vita_mist_counts[0] / f, tww_vita_mist_counts[1] / f, tww_vita_mist_counts[2] / f);
     std::memset(tww_vita_mist_counts, 0, sizeof tww_vita_mist_counts);

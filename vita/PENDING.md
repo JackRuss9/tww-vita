@@ -1550,3 +1550,8 @@ Objetivo Initia, puntos 2 y 4: de ~42,5 a 33 ms por imagen.
 - Puppet Ganon y Ganondorf por teletransporte.
 - Cuerdas (`vita-gx-tev`): sala de lava y puentes de Initia, en nativo.
 - Molgera: actor `dc`, 13-17 ms de CPU por imagen; falta saber en qué (los `Move()` de sus colisiones ya salen antes de tiempo).
+
+## Tras la 04.12
+
+- `Hyroom` con enemigos: `vita-native-lines` (`gx=0`), worker por debajo de 30 ms. Después manda el juego: `bd` (Moblins) 15 ms, `c0` (Darknuts) 9.
+- Vídeo del castillo con enemigos: es un evento, sin DRAW OVERLAP.
