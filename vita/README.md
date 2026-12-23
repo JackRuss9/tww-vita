@@ -4754,3 +4754,17 @@ cuadran. Entre ellas `handle_prepared_shape_body`, `replay_material`, `vita_nati
 - Código de la 03.91 con contadores (`build-vita-gxm-pgogen`, `build-vita-game-pgogen`). En el log,
   `vita-build-03.91-pgo`. Escribe `ux0:data/tww/pgo-0391-N.stream`.
 - `TWW_VITA_SHADER_BANK_DIR` va ahora también en la compilación de entrenamiento.
+
+## 03.92 — Perfil PGO nuevo
+
+Mismo código que la 03.91, compilado con el perfil de la 03.91-pgo (`vita/pgo/pgo-0391-1.stream`: ~12 min
+en Initia, puntos 2 y 4, y ~1,5 min dentro de la casa).
+
+- `gcov-tool merge-stream` no crea las carpetas de destino: hay que hacer antes `mkdir` de `game` y `gxm`.
+- `vita/tools/merge_pgo.py` fusiona por función con el perfil de la 02.98 (mar, cuevas, Taura...): si el
+  identificador y las dos sumas de control coinciden, suma los contadores viejos escalados (Aurora 0,119,
+  juego 0,207). Con perfil viejo: 12.159 funciones, 3.717 de ellas sin contar en la sesión nueva; 1.721
+  descartadas porque su código cambió. El perfil anterior queda en `pgo-data-0298` en la máquina.
+- Avisos `-Wmissing-profile`/`-Wcoverage-mismatch` de `command_processor.cpp`, `common.cpp`, `renderer.cpp`
+  y `d_grass.cpp`: 0 (antes 81, 19, 14 y 7 funciones sin perfil).
+- Los objetos no dependen de los `.gcda`: hay que borrar los `.obj` para que ninja recompile.

@@ -1381,3 +1381,10 @@ Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH
   Las zonas sin entrenar pierden el perfil viejo: decidir si se conservan los `.gcda` de los objetos sin cambios.
 - Después: solapar cálculo y dibujo del juego (execute 17 ms, draw_pass 14, painter 25 con perfil), y
   materiales resueltos en el worker (2.386 comandos de Aurora por imagen, 14 ms).
+
+## 03.92 (por probar) — perfil PGO nuevo
+
+- Puntos 2 y 4 por defecto. Comparar con la 03.91: 20,1-20,3 y 18,9-19,0 fps; `game_run` 45,4 y 48,8 ms,
+  `worker_run` 41 y 44,5 ms.
+- Los contadores salen con `sum_max=0` (volcado sin libc): GCC trata como caliente todo lo ejecutado. Probar
+  más adelante a escribir el máximo real.
