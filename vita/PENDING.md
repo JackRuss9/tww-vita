@@ -1432,3 +1432,9 @@ Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH
 - Sonido con DRAW OVERLAP ON (`vita-audio`). Ataques circulares: sin fotogramas de 150-250 ms.
 - Siguiente: worker, 39 y 42,5 ms. Con CPU PROFILE en los dos puntos, y pensar en resolver el estado de cada
   material una vez (5,5 comandos de Aurora y 31 de BP por dibujo en `opa`) o repartirlo.
+
+## Tras la 03.98
+
+- Comprobar en el log `vita-audio-cuts` (cuts/stale/dsp_late a 0 con SOUND BUFFER 40 MS) y si la latencia molesta.
+- Ver cuánto ahorra LIGHT QUADS con CUT GRASS LEAVES en FULL; si basta, FULL podría ser el valor por defecto.
+- Worker: sigue siendo el límite (~39,5 ms en el punto 2, ~40,7 en el 4; objetivo 33). Datos de CPU PROFILE en el log de la 03.97.

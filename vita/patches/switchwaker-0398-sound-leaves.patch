@@ -1,0 +1,245 @@
+diff --git a/game/src/JSystem/JAudio/JASAiCtrl.cpp b/game/src/JSystem/JAudio/JASAiCtrl.cpp
+--- a/game/src/JSystem/JAudio/JASAiCtrl.cpp
++++ b/game/src/JSystem/JAudio/JASAiCtrl.cpp
+@@ -17,6 +17,10 @@
+ #include "dolphin/os/OSCache.h"
+ #include "dolphin/os/OSInterrupt.h"
+ 
++#if defined(__vita__)
++extern "C" void tww_vita_audio_answered(); // tww-vita 03.98 AI.cpp SOUND BUFFER
++#endif
++
+ namespace JASystem {
+     namespace HardStream {
+         void main();
+@@ -121,6 +125,9 @@
+     if (dacCallbackFunc) {
+         dacCallbackFunc(lastRspMadep, getDacSize() / 2);
+     }
++#if defined(__vita__)
++    tww_vita_audio_answered();
++#endif
+ }
+ 
+ /* 8027B160-8027B250       .text mixMonoTrack__Q28JASystem6KernelFPslPFl_Ps */
+diff --git a/game/src/JSystem/JAudio/JASDSPBuf.cpp b/game/src/JSystem/JAudio/JASDSPBuf.cpp
+--- a/game/src/JSystem/JAudio/JASDSPBuf.cpp
++++ b/game/src/JSystem/JAudio/JASDSPBuf.cpp
+@@ -51,6 +51,20 @@
+ 
+ int JASystem::TDSP_DACBuffer::dacSyncCounter;
+ 
++#if defined(__vita__)
++// tww-vita 03.98 SOUND BUFFER (AI.cpp): whether mixDSP would find a frame the DSP has finished; if
++// not it holds the last sample for a whole block. Counted in tww_vita_audio_dsp_late.
++extern "C" unsigned tww_vita_audio_dsp_late;
++unsigned tww_vita_audio_dsp_late;
++extern "C" int tww_vita_audio_dsp_ready() {
++    using namespace JASystem::TDSP_DACBuffer;
++    if (!isInit || numDSPBuf < 3)
++        return 1;
++    const int next = readBuffer + 1 == numDSPBuf ? 0 : readBuffer + 1;
++    return next != writeBuffer;
++}
++#endif
++
+ /* 802893E4-80289438       .text updateDSP__Q28JASystem14TDSP_DACBufferFv */
+ void JASystem::TDSP_DACBuffer::updateDSP() {
+     dacSyncCounter++;
+@@ -70,6 +84,9 @@
+         var4 = 0;
+     }
+     if (var4 == writeBuffer && numDSPBuf >= 3) {
++#if defined(__vita__)
++        ++tww_vita_audio_dsp_late;
++#endif
+         s16 var1 = dsp_buf[readBuffer][frameSamples / 2 - 1];
+         s16 var2 = dsp_buf[readBuffer][frameSamples - 1];
+         for (u32 i = 0; i < frameSamples; i++) {
+diff --git a/game/src/JSystem/JParticle/JPADrawVisitor.cpp b/game/src/JSystem/JParticle/JPADrawVisitor.cpp
+--- a/game/src/JSystem/JParticle/JPADrawVisitor.cpp
++++ b/game/src/JSystem/JParticle/JPADrawVisitor.cpp
+@@ -22,11 +22,21 @@
+ extern "C" int tww_vita_particle_native;
+ int tww_vita_particle_native = 1;
+ unsigned tww_vita_particle_quads;
+-// 03.95 vita_particle_census.cpp; 0: not to be drawn (HIDE LEAVES ON CAMERA).
+-extern "C" int tww_vita_census_quad(const f32* q, const Mtx toView);
++// 03.95 vita_particle_census.cpp. The size to draw it at (CUT GRASS LEAVES): 1 as it is, 0 not at all.
++extern "C" f32 tww_vita_census_quad(const f32* q, const Mtx toView);
+ static inline bool tww_vita_particle_quad(const f32* q) {
+-    if (!tww_vita_census_quad(q, JPADrawContext::pcb->mDrawMtx))
++    const f32 size = tww_vita_census_quad(q, JPADrawContext::pcb->mDrawMtx);
++    if (size <= 0.0f)
+         return true;
++    f32 small[20];
++    if (size < 1.0f) {
++        for (int k = 0; k < 5; ++k) {
++            const f32 mid = k < 3 ? (q[k] + q[5 + k] + q[10 + k] + q[15 + k]) * 0.25f : 0.0f;
++            for (int i = 0; i < 20; i += 5)
++                small[i + k] = k < 3 ? mid + (q[i + k] - mid) * size : q[i + k];
++        }
++        q = small;
++    }
+     if (!tww_vita_particle_native || !GXVitaNativeParticle(q))
+         return false;
+     ++tww_vita_particle_quads;
+diff --git a/native/sdk/src/audio/AI.cpp b/native/sdk/src/audio/AI.cpp
+--- a/native/sdk/src/audio/AI.cpp
++++ b/native/sdk/src/audio/AI.cpp
+@@ -83,11 +83,29 @@
+ // the longest such gap (us), and times the output had nothing left to play when a block came.
+ extern "C" unsigned tww_vita_audio_late, tww_vita_audio_gap_us, tww_vita_audio_dry;
+ unsigned tww_vita_audio_late, tww_vita_audio_gap_us, tww_vita_audio_dry;
++// 03.98 SOUND BUFFER (vita_menu.cpp): 0 as before; otherwise the milliseconds of sound kept ready
++// behind the device's own block. SDL takes 32 ms at once and fills what is missing with silence
++// (counted in `cuts`), and a clock that woke late raised several block ends in a row, before
++// JAudio had answered the first: the engine then played an old block again (`stale`). With it, a
++// block end waits until JAudio has answered the one before and the DSP has the next frame ready
++// (at most 60 ms: `forced`), while the sound kept ready plays.
++extern "C" int tww_vita_sound_buffer;
++int tww_vita_sound_buffer = 40;
++extern "C" unsigned tww_vita_audio_cuts, tww_vita_audio_cut_frames, tww_vita_audio_stale, tww_vita_audio_waits,
++    tww_vita_audio_wait_us, tww_vita_audio_forced, tww_vita_audio_low;
++unsigned tww_vita_audio_cuts, tww_vita_audio_cut_frames, tww_vita_audio_stale, tww_vita_audio_waits,
++    tww_vita_audio_wait_us, tww_vita_audio_forced, tww_vita_audio_low = ~0u;
++// JASDSPBuf.cpp: the DSP has a frame JAudio has not taken yet.
++extern "C" int tww_vita_audio_dsp_ready();
++static std::atomic<bool> sAnswered{true};
++// JASAiCtrl.cpp: JAudio has dealt with the last block end (the next block is set).
++extern "C" void tww_vita_audio_answered() { sAnswered.store(true, std::memory_order_release); }
+ #endif
+ #if defined(__vita__)
+ #include <psp2/kernel/threadmgr.h>
+ #endif
+ 
++#include <atomic>
+ #include <chrono>
+ #include <cstdint>
+ #include <cstdio>
+@@ -244,6 +262,15 @@
+         Log("AI: no SDL playback stream (%s); the DMA runs without output", SDL_GetError());
+         return;
+     }
++#if defined(__vita__)
++    // Called when the device takes a block; `missing` bytes of it are not there.
++    SDL_SetAudioStreamGetCallback(sStream, [](void*, SDL_AudioStream*, int missing, int) {
++        if (missing > 0) {
++            ++tww_vita_audio_cuts;
++            tww_vita_audio_cut_frames += unsigned(missing) / kFrameBytes;
++        }
++    }, nullptr);
++#endif
+     SDL_ResumeAudioStreamDevice(sStream);
+     Log("AI: audio output over SDL3 (driver %s), 16-bit stereo, %u Hz",
+         SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "?", hz);
+@@ -312,11 +339,39 @@
+         sAI.curAddr = sAI.dmaStart;
+         sAI.curBlocksLeft = sAI.dmaLength / kDmaStep;
+         if (sAI.dmaCallback != nullptr) {
++#if defined(__vita__)
++            if (!sAnswered.exchange(false, std::memory_order_acq_rel))
++                ++tww_vita_audio_stale;
++#endif
+             sAI.dmaCallback();
+         }
+     }
+ }
+ 
++#if defined(__vita__)
++// Whether the next step may run: always, but for the last one of a block (see SOUND BUFFER).
++bool StepAllowedLocked() {
++    static u64 since = 0;
++    if (!sAI.dmaEnabled || sAI.curBlocksLeft > 1 || sAI.dmaCallback == nullptr)
++        return true;
++    const bool ready = sAnswered.load(std::memory_order_acquire) && tww_vita_audio_dsp_ready();
++    const u64 now = sceKernelGetSystemTimeWide();
++    if (!ready) {
++        if (since == 0) {
++            since = now;
++            ++tww_vita_audio_waits;
++        }
++        if (now - since < 60000)
++            return false;
++        ++tww_vita_audio_forced;
++    }
++    if (since != 0 && now - since > tww_vita_audio_wait_us)
++        tww_vita_audio_wait_us = unsigned(now - since);
++    since = 0;
++    return true;
++}
++#endif
++
+ void* DmaThreadMain(void*) {
+ #if defined(__vita__)
+     // tww-vita: any core. Pinned to one core with the game's audio threads (01.60) the
+@@ -377,7 +432,7 @@
+             base = now;
+             played = 0;
+         }
+-        const u64 due = u64(std::chrono::duration_cast<std::chrono::microseconds>(now - base)
++        u64 due = u64(std::chrono::duration_cast<std::chrono::microseconds>(now - base)
+                                 .count()) * hz / 1000000;
+         if (due - played > hz / 10) {
+             // More than 100 ms behind (the process was stopped): skip ahead, as a console that
+@@ -386,6 +441,28 @@
+                              "(logged once)");
+             played = due - due % kStepFrames;
+         }
++#if defined(__vita__)
++        const bool buffered = tww_vita_sound_buffer > 0 && sStream != nullptr;
++        if (buffered) {
++            // Real time sets the pace; what is queued (and what is owed) stays between the wanted
++            // sound and that plus the device's block and 30 ms more.
++            const int queued = SDL_GetAudioStreamQueued(sStream);
++            if (queued >= 0) {
++                const u64 ready = u64(queued) / kFrameBytes;
++                if (ready < tww_vita_audio_low)
++                    tww_vita_audio_low = unsigned(ready);
++                const u64 have = ready + (due - played);
++                const u64 low = u64(tww_vita_sound_buffer) * hz / 1000;
++                if (have < low) {
++                    const u64 more = low - have;
++                    base -= std::chrono::microseconds(more * 1000000 / hz);
++                    due += more;
++                } else if (have > low + 1024 + u64(hz) * 30 / 1000 && due - played >= kStepFrames) {
++                    played += kStepFrames; // owed no longer
++                }
++            }
++        }
++#endif
+         frames.clear();
+         while (played + kStepFrames <= due) {
+             std::unique_lock<std::mutex> os(Lock());
+@@ -394,6 +471,12 @@
+                 tInterruptsDisabled = false;
+                 return nullptr;
+             }
++#if defined(__vita__)
++            if (buffered && !StepAllowedLocked()) {
++                tInterruptsDisabled = false;
++                break;
++            }
++#endif
+             StepLocked(frames);
+             tInterruptsDisabled = false;
+             played += kStepFrames;
+diff --git a/native/sdk/src/audio/DSP.cpp b/native/sdk/src/audio/DSP.cpp
+--- a/native/sdk/src/audio/DSP.cpp
++++ b/native/sdk/src/audio/DSP.cpp
+@@ -54,6 +54,7 @@
+ #include <pthread.h>
+ #if defined(__vita__)
+ extern "C" unsigned tww_vita_helper_cpu_mask();
++extern "C" void tww_vita_audio_priority(int clock); // 03.98 vita_cores.cpp
+ #endif
+ #if defined(__vita__)
+ #include <psp2/kernel/threadmgr.h>
+@@ -243,6 +244,7 @@
+     {
+         // 02.65: its CPU time in the 10 s report (vita_runtime_hooks.cpp).
+         tww_vita_thread_register("dsp");
++        tww_vita_audio_priority(0); // 03.98: with JAudio, before the painter and the model helper
+     }
+ #endif
+     {

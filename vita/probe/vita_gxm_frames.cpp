@@ -44,6 +44,11 @@ extern "C" void aurora_vita_prepared_shape_stats(uint32_t* mode, uint32_t* draws
 extern "C" void tww_vita_census_report(int fd, unsigned frames, void (*log)(int, const char *, ...)); // 03.95
 extern "C" void tww_vita_census_frame();
 extern "C" unsigned tww_vita_audio_late, tww_vita_audio_gap_us, tww_vita_audio_dry; // 03.97 AI.cpp
+extern "C" unsigned tww_vita_audio_cuts, tww_vita_audio_cut_frames, tww_vita_audio_stale, tww_vita_audio_waits,
+    tww_vita_audio_wait_us, tww_vita_audio_forced, tww_vita_audio_low, tww_vita_audio_dsp_late; // 03.98 AI.cpp, JASDSPBuf.cpp
+extern "C" int tww_vita_sound_buffer;
+extern "C" int aurora_vita_light_quads;
+extern "C" void aurora_vita_light_quad_stats(uint32_t* out3); // 03.98 aurora renderer.cpp
 extern "C" void tww_vita_overlap_report(int fd, void (*log)(int, const char *, ...)); // 03.93 vita_overlap.cpp
 extern "C" void tww_vita_perf_totals(unsigned long long *out, unsigned int count);
 extern "C" unsigned long long aurora_vita_fifo_drain_us();
@@ -462,6 +467,20 @@ extern "C" void pc_frame_end()
             // when the output had already run out.
             probe_log(boot_log, "vita-audio late_5ms=%u max_gap_us=%u dry=%u\n", tww_vita_audio_late, tww_vita_audio_gap_us, tww_vita_audio_dry);
             tww_vita_audio_late = tww_vita_audio_gap_us = tww_vita_audio_dry = 0;
+            // 03.98: cuts = device blocks with silence in them, stale = blocks played twice, dsp_late =
+            // blocks JAudio filled without a DSP frame; the three are heard. waits/forced = block
+            // ends held back, low = least sound ready (frames of 1/32 ms).
+            probe_log(boot_log, "vita-audio-cuts buffer_ms=%d cuts=%u cut_frames=%u stale=%u dsp_late=%u waits=%u max_wait_us=%u forced=%u low_frames=%d\n",
+                      tww_vita_sound_buffer, tww_vita_audio_cuts, tww_vita_audio_cut_frames, tww_vita_audio_stale, tww_vita_audio_dsp_late,
+                      tww_vita_audio_waits, tww_vita_audio_wait_us, tww_vita_audio_forced, int(tww_vita_audio_low));
+            tww_vita_audio_cuts = tww_vita_audio_cut_frames = tww_vita_audio_stale = tww_vita_audio_dsp_late = 0;
+            tww_vita_audio_waits = tww_vita_audio_wait_us = tww_vita_audio_forced = 0;
+            tww_vita_audio_low = ~0u;
+            uint32_t quads[3];
+            aurora_vita_light_quad_stats(quads);
+            const double quadFrames = submitted ? double(submitted) : 1.0;
+            probe_log(boot_log, "vita-light-quads enabled=%d draws_per_frame whole=%.1f light=%.1f light_test=%.1f\n",
+                      aurora_vita_light_quads, quads[0] / quadFrames, quads[1] / quadFrames, quads[2] / quadFrames);
             probe_log(boot_log, "vita-masked-no-fog enabled=%d draws_per_frame=%.1f\n", aurora_vita_masked_no_fog,
                       aurora_vita_masked_no_fog_draws() / double(submitted ? submitted : 1));
         }
