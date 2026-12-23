@@ -1388,3 +1388,14 @@ Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH
   `worker_run` 41 y 44,5 ms.
 - Los contadores salen con `sum_max=0` (volcado sin libc): GCC trata como caliente todo lo ejecutado. Probar
   más adelante a escribir el máximo real.
+
+## 03.92 probada (23 dic) — punto 2 ~21 fps, punto 4 ~19,7
+
+## 03.93 (por probar) — DRAW OVERLAP
+
+- Sin probar en consola. Orden: OFF, SERIAL, ON en los puntos 2 y 4.
+- `vita-overlap`: `frames` debe ser casi todas; `alone` dice por qué no; `sky_wait_us` y los joins
+  tempranos (`free`, `heap`, `model`) son lo que falta por solapar. `heap` puede salir de Link:
+  `resetActAnimeUpper` hace `freeAll` al cambiar de animación.
+- OFF contra la 03.92: lo que cuesta elegir la copia de `j3dSys` y de la pila de matrices.
+- Estimación: hilo del juego a ~33-35 ms; después limita el worker (~42 ms en el punto 4), a ~23-24 fps.

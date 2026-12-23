@@ -41,6 +41,7 @@ extern "C" void aurora_vita_prepared_material_stats(uint32_t* mode, uint32_t* pa
 extern "C" void aurora_vita_native_room_stats(uint32_t* stats);
 extern "C" void aurora_vita_prepared_shape_stats(uint32_t* mode, uint32_t* draws, uint32_t* fallback, uint32_t* bytes,
                                                  uint32_t* cdram_mode, uint32_t* cdram_draws, uint32_t* cdram_bytes);
+extern "C" void tww_vita_overlap_report(int fd, void (*log)(int, const char *, ...)); // 03.93 vita_overlap.cpp
 extern "C" void tww_vita_perf_totals(unsigned long long *out, unsigned int count);
 extern "C" unsigned long long aurora_vita_fifo_drain_us();
 extern "C" int aurora_vita_gx_thread();
@@ -451,6 +452,7 @@ extern "C" void pc_frame_end()
                 probe_log(boot_log, "vita-scenes-saved empty=%d depth_clears=%u dropped=%u display_copy=%d spared=%u made=%u final_depth=%d unstored=%u frames=%u\n",
                           aurora_vita_skip_empty_scenes, o[9], o[10], aurora_vita_skip_display_copy, o[11], o[12], aurora_vita_skip_final_depth, o[13], unsigned(submitted));
             }
+            tww_vita_overlap_report(boot_log, probe_log); // 03.93
             probe_log(boot_log, "vita-masked-no-fog enabled=%d draws_per_frame=%.1f\n", aurora_vita_masked_no_fog,
                       aurora_vita_masked_no_fog_draws() / double(submitted ? submitted : 1));
         }

@@ -1,0 +1,274 @@
+// 03.93 DRAW OVERLAP: the painter (which draws the last draw pass's lists) on a thread of its own on
+// the helper cores while the game thread runs the actors of the next frame. The game side is in
+// vita_overlap.h and fpcM_Management; Aurora's side (which thread is the GX producer) in fifo.cpp.
+//
+// The game thread, in this order: hands the producer role over, launches the painter, waits until it
+// has left the sky (the shadow images, the sea and the weather are drawn by then: they read what the
+// environment and the actors are about to change), runs the actors, waits for the painter to finish
+// before the camera, the HUD and the menus, and before anything that takes memory away.
+
+#include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/threadmgr.h>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <initializer_list>
+
+#include "vita_overlap.h"
+
+namespace pc {
+void writef(int, const char* format, ...);
+}
+extern "C" void tww_vita_thread_register(const char* name);
+extern "C" unsigned tww_vita_helper_cpu_mask();
+extern "C" void tww_vita_model_helper_relax(unsigned spins);
+extern "C" bool aurora_vita_producer_release();
+extern "C" void aurora_vita_producer_role(uintptr_t low, uintptr_t high, void (*join)());
+extern "C" int aurora_vita_gx_thread();
+
+extern "C" int tww_vita_draw_overlap = 0; // vita_menu.cpp DRAW OVERLAP: 0 OFF, 1 SERIAL, 2 ON
+extern "C" int tww_vita_overlap_active = 0;
+
+namespace {
+int g_state; // 0 not started, 1 running, 2 could not start
+SceUID g_wake = -1, g_gameThread = -1;
+void (*g_job)();
+unsigned g_low, g_size;                  // the painter's stack
+unsigned g_asked, g_done, g_stage;       // jobs; g_stage: this job has left the sky
+bool g_stagePassed;                      // game thread: seen for this job
+J3DSys* g_j3dOriginal;
+TwwVitaMtxStack* g_mtxOriginal;
+SceKernelLwMutexWork g_particles;
+
+// Totals of the report window; the game thread's, but for g_painterUs and g_particleWaitUs.
+unsigned g_frames, g_serial, g_alone[8], g_painterUs, g_stageUs, g_joins[TWW_JOIN_COUNT], g_joinUs[TWW_JOIN_COUNT],
+    g_particleWaitUs, g_failed;
+int g_particleDepth; // taken by the game thread
+int g_process = -1; // the process whose execute is running
+struct ProcessWait { int name; unsigned us, count, cause; } g_waits[24];
+
+unsigned now_us() { return sceKernelGetProcessTimeLow(); }
+
+int painter_main(SceSize, void*)
+{
+    tww_vita_thread_register("painter");
+    SceKernelThreadInfo info{};
+    info.size = sizeof info;
+    const char probe = 0;
+    if (sceKernelGetThreadInfo(sceKernelGetThreadId(), &info) >= 0) {
+        g_low = unsigned(reinterpret_cast<uintptr_t>(info.stack));
+        g_size = unsigned(info.stackSize);
+    }
+    if (unsigned(reinterpret_cast<uintptr_t>(&probe)) - g_low >= g_size)
+        g_size = 0;
+    __atomic_store_n(&g_state, g_size ? 1 : 2, __ATOMIC_RELEASE);
+    if (!g_size)
+        return 0;
+    unsigned done = 0;
+    for (;;) {
+        sceKernelWaitSema(g_wake, 1, nullptr);
+        const unsigned start = now_us();
+        g_job();
+        aurora_vita_producer_release(); // this thread took the renderer, this thread gives it back
+        g_painterUs += now_us() - start;
+        __atomic_store_n(&g_done, ++done, __ATOMIC_RELEASE);
+    }
+    return 0;
+}
+
+bool start_painter()
+{
+    if (g_state == 0) {
+        g_gameThread = sceKernelGetThreadId();
+        g_wake = sceKernelCreateSema("tww_painter_wake", 0, 0, 0x7fffffff, nullptr);
+        const bool lock = sceKernelCreateLwMutex(&g_particles, "tww_particles", SCE_KERNEL_MUTEX_ATTR_RECURSIVE, 0, nullptr) >= 0;
+        SceUID thread = -1;
+        for (const SceSize stack : {1024u * 1024u, 512u * 1024u})
+            if (thread < 0)
+                thread = sceKernelCreateThread("tww_painter", painter_main, sceKernelGetThreadCurrentPriority(), stack, 0,
+                                               int(tww_vita_helper_cpu_mask()), nullptr);
+        if (g_wake < 0 || !lock || thread < 0 || sceKernelStartThread(thread, 0, nullptr) < 0)
+            g_state = 2;
+        else
+            while (__atomic_load_n(&g_state, __ATOMIC_ACQUIRE) == 0)
+                sceKernelDelayThread(100);
+    }
+    return g_state == 1;
+}
+
+bool finished() { return __atomic_load_n(&g_done, __ATOMIC_ACQUIRE) == g_asked; }
+
+// Waits for the painter (stage: only until it has left the sky). A wait of 3 s is a deadlock: say
+// so in the log, with what the game thread was doing.
+void wait_painter(bool stage, int cause)
+{
+    unsigned start = now_us();
+    for (unsigned spins = 0; !finished() && !(stage && __atomic_load_n(&g_stage, __ATOMIC_ACQUIRE)); ++spins) {
+        tww_vita_model_helper_relax(spins);
+        if ((spins & 4095) == 4095 && now_us() - start > 3000000) {
+            pc::writef(2, "vita-overlap-stall cause=%d process=%x sky_left=%u\n", stage ? -1 : cause, g_process, g_stage);
+            start = now_us();
+        }
+    }
+}
+
+void take_back()
+{
+    aurora_vita_producer_role(0, 0, nullptr);
+    tww_vita_painter.low = tww_vita_painter.size = 0;
+    tww_vita_painter.j3d[0] = g_j3dOriginal;
+    tww_vita_painter.mtx[0] = g_mtxOriginal;
+}
+
+void note_process(unsigned us, unsigned cause)
+{
+    for (auto& w : g_waits) {
+        if (w.count == 0) {
+            w.name = g_process;
+            w.cause = cause;
+        }
+        if (w.name == g_process && w.cause == cause) {
+            w.us += us;
+            ++w.count;
+            return;
+        }
+    }
+}
+
+void join_for_gx() { tww_vita_overlap_join(TWW_JOIN_GX); }
+} // namespace
+
+// The painter passes its PC_GPU_GROUP markers (vita_runtime_hooks.cpp).
+extern "C" void tww_vita_overlap_stage(const char* name)
+{
+    if (tww_vita_painter.size != 0 && std::strcmp(name, "opa_bg") == 0)
+        __atomic_store_n(&g_stage, 1u, __ATOMIC_RELEASE);
+}
+
+// False: nothing was launched, draw as before.
+extern "C" bool tww_vita_overlap_launch(void (*job)(), J3DSys* j3d, TwwVitaMtxStack* mtx, int serial)
+{
+    if (aurora_vita_gx_thread() == 0 || !start_painter() || !aurora_vita_producer_release()) {
+        ++g_failed;
+        return false;
+    }
+    g_j3dOriginal = tww_vita_painter.j3d[1];
+    g_mtxOriginal = tww_vita_painter.mtx[1];
+    g_job = job;
+    g_stagePassed = false;
+    g_process = -1;
+    __atomic_store_n(&g_stage, 0u, __ATOMIC_RELAXED);
+    tww_vita_painter.low = g_low;
+    tww_vita_painter.size = g_size;
+    if (!serial) {
+        tww_vita_painter.j3d[0] = j3d;
+        tww_vita_painter.mtx[0] = mtx;
+    }
+    aurora_vita_producer_role(g_low, g_low + g_size, join_for_gx);
+    ++g_asked;
+    if (!serial)
+        tww_vita_overlap_active = 1;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    sceKernelSignalSema(g_wake, 1);
+    if (serial) {
+        wait_painter(false, -2);
+        take_back();
+        ++g_serial;
+    } else {
+        ++g_frames;
+    }
+    return true;
+}
+
+extern "C" void tww_vita_overlap_alone(int why) { ++g_alone[why & 7]; }
+
+extern "C" void tww_vita_overlap_join(int cause)
+{
+    if (!tww_vita_overlap_active || sceKernelGetThreadId() != g_gameThread)
+        return;
+    const unsigned start = now_us();
+    // Never wait for the painter with the particle lock taken: it may be waiting for that lock.
+    const int locked = g_particleDepth;
+    for (int k = 0; k < locked; ++k)
+        sceKernelUnlockLwMutex(&g_particles, 1);
+    wait_painter(false, cause);
+    for (int k = 0; k < locked; ++k)
+        sceKernelLockLwMutex(&g_particles, 1, nullptr);
+    take_back();
+    tww_vita_overlap_active = 0;
+    const unsigned us = now_us() - start;
+    ++g_joins[cause];
+    g_joinUs[cause] += us;
+    if (cause != TWW_JOIN_DRAW_PASS)
+        note_process(us, unsigned(cause));
+}
+
+// Before each process's execute while the painter runs.
+extern "C" void tww_vita_overlap_gate(int name, int list)
+{
+    if (!g_stagePassed) {
+        const unsigned start = now_us();
+        wait_painter(true, 0);
+        g_stagePassed = true;
+        g_stageUs += now_us() - start;
+    }
+    g_process = name;
+    if (list >= 0xB) // camera (0xB), HUD, messages, menus (0xC on): the painter reads them to the end
+        tww_vita_overlap_join(TWW_JOIN_LATE);
+}
+
+extern "C" void tww_vita_particle_lock()
+{
+    const bool game = !tww_vita_on_painter();
+    if (sceKernelTryLockLwMutex(&g_particles, 1) < 0) {
+        const unsigned start = now_us();
+        sceKernelLockLwMutex(&g_particles, 1, nullptr);
+        if (game)
+            g_particleWaitUs += now_us() - start;
+    }
+    if (game)
+        ++g_particleDepth;
+}
+extern "C" void tww_vita_particle_unlock()
+{
+    // The game thread may have joined with the lock taken; the painter unlocks before it ends.
+    if (!tww_vita_on_painter())
+        --g_particleDepth;
+    sceKernelUnlockLwMutex(&g_particles, 1);
+}
+
+// Every 10 s. frames: overlapped / SERIAL / drawn on the game thread, and why (no scene, processes
+// coming or going, event, menu, scene change, photo; failed: no thread or no GX worker). Then per
+// overlapped frame, in us: the painter, the wait for it to leave the sky, the joins by cause
+// (count/us) and for particle emitters; and the processes that joined early (name:cause=count/us).
+extern "C" void tww_vita_overlap_report(int fd, void (*log)(int, const char*, ...))
+{
+    const unsigned n = g_frames + g_serial ? g_frames + g_serial : 1;
+    log(fd, "vita-overlap mode=%d state=%d frames=%u serial=%u alone=%u/%u/%u/%u/%u/%u failed=%u painter_us=%u sky_wait_us=%u particle_wait_us=%u\n",
+        tww_vita_draw_overlap, g_state, g_frames, g_serial, g_alone[1], g_alone[2], g_alone[3], g_alone[4], g_alone[5],
+        g_alone[6], g_failed, g_painterUs / n, g_stageUs / n, g_particleWaitUs / n);
+    if (g_frames) {
+        log(fd, "vita-overlap-joins(n/us) draw_pass=%u/%u late=%u/%u free=%u/%u heap=%u/%u shadow=%u/%u model=%u/%u gx=%u/%u\n",
+            g_joins[0], g_joinUs[0] / n, g_joins[1], g_joinUs[1] / n, g_joins[2], g_joinUs[2] / n, g_joins[3], g_joinUs[3] / n,
+            g_joins[4], g_joinUs[4] / n, g_joins[5], g_joinUs[5] / n, g_joins[6], g_joinUs[6] / n);
+        char line[400];
+        int len = std::snprintf(line, sizeof line, "vita-overlap-processes");
+        for (int k = 0; k < 10; ++k) {
+            ProcessWait* best = nullptr;
+            for (auto& w : g_waits)
+                if (w.count && (!best || w.us > best->us))
+                    best = &w;
+            if (!best)
+                break;
+            len += std::snprintf(line + len, sizeof line - len, " %x:%u=%u/%u", best->name, best->cause, best->count, best->us / n);
+            best->count = 0;
+        }
+        log(fd, "%s\n", line);
+    }
+    std::memset(g_waits, 0, sizeof g_waits);
+    std::memset(g_joins, 0, sizeof g_joins);
+    std::memset(g_joinUs, 0, sizeof g_joinUs);
+    std::memset(g_alone, 0, sizeof g_alone);
+    g_frames = g_serial = g_failed = g_painterUs = g_stageUs = g_particleWaitUs = 0;
+}

@@ -420,11 +420,14 @@ static void vita_gpu_phase(const char *name)
         }
     }
 }
+void tww_vita_overlap_stage(const char *name); // vita_overlap.cpp
 void pc_gpu_group(const char *name)
 {
     // 02.48: the phase markers also feed the GX worker census (CPU time per painter phase).
-    if (name)
+    if (name) {
         vita_gpu_phase(name);
+        tww_vita_overlap_stage(name); // 03.93 DRAW OVERLAP
+    }
     if (!tww_vita_cpu_profile || !g_bucketName)
         return;
     const unsigned long long now = sceKernelGetProcessTimeWide();
