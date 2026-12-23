@@ -5088,3 +5088,16 @@ translúcidas, con un programa GX de tres etapas TEV y dos texturas. Sin humo, l
 
 Log: `vita-native-smoke` (partículas y dibujos por imagen, las que siguen en GX y por qué). Sin probar en consola.
 Parche: `mh3-aurora-0405-native-smoke.patch`.
+
+### 04.05 probada (23 dic)
+
+- Isla Initia: 23,4-23,7 y 22,8-23,8 fps. Worker 39,6-40,8 ms; painter 22,9-24,4.
+- Intro de Molgera: igual (7,8-12 fps, espera a la GPU 46-94 ms). Por cada partícula de humo hay dos dibujos: el de color
+  ya es nativo, y otro sigue por GX (`gx` = `particles`, `why` 2: otro número de etapas TEV; puede ser la pasada de
+  profundidad, `isZDraw`, sin confirmar). Aplazado a petición del usuario.
+- Hyrule exterior: NATIVE DEPTH FILTER sin efecto claro (25,8-27,3 con ON, 25,2-25,9 con OFF; sitios distintos).
+
+## 04.05-pgo — cuarta versión de entrenamiento PGO
+
+Código de la 04.05 con contadores. En el log, `vita-build-04.05-pgo`. Escribe `ux0:data/tww/pgo-0405-N.stream`.
+Es solo para entrenar: va más lenta. Si CMake reconfigura `build-vita-gxm-pgogen`, quitar la segunda regla de `libz.a`.

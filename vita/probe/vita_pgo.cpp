@@ -44,7 +44,7 @@ void choose_stream_name()
     if (kStream[0])
         return;
     for (int n = 1; n < 1000; ++n) {
-        std::snprintf(kStream, sizeof kStream, "ux0:data/tww/pgo-0391-%d.stream", n);
+        std::snprintf(kStream, sizeof kStream, "ux0:data/tww/pgo-0405-%d.stream", n);
         SceIoStat st;
         if (sceIoGetstat(kStream, &st) < 0)
             break;

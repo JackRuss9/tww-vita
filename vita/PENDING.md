@@ -1498,3 +1498,17 @@ Otros núcleos: sonido nativo (hoy ~22 ms por imagen), reparto y prioridades (KH
 - Intro de Molgera e Hyrule exterior con NATIVE SMOKE / NATIVE DEPTH FILTER: `vita-native-smoke`, `gx` y `why`.
 - PGO: 24 avisos en `command_processor.cpp` (handle_bp, handle_draw, replay_material, handle_prepared_shape...): sus
   contadores son de la 03.91 y ya no encajan. Entrenar otra vez puede bajar el worker en todas las zonas.
+
+## Cierre del port (lista del 23 dic, tras la 04.05)
+
+Objetivo Initia, puntos 2 y 4: de ~42,5 a 33 ms por imagen.
+- Worker (~40 ms): replay 4,6-4,8, despacho 3,9-4,2, uniformes 3,8, XF 2,8-3,2, bind 2,7-2,9, inmediatos 2,7, preparados 2,5,
+  cuadros 1,9+1,1, bp 2-2,2. Perfil PGO nuevo; juntar dibujos nativos; no repetir uniformes iguales.
+- Juego (~34 ms de CPU, 6-7 de ellos esperando al painter): recorte del draw pass (`1007`), 5b, Link (`a9`), 145.
+- CPU: DRAW OVERLAP en eventos; Hyroom (`bd`, `c0`, Link en eventos); repartir más trabajo con el ayudante de modelos.
+- GPU: ~47 ms con GPU TIMING en Initia (la infla). Medirla otra vez sin ella. Hyrule exterior, humo de Molgera, Gohma.
+- Funciones: cámara luminográfica (foto y reconocimiento): `pc_gph_capture_ready` rellena de gris y
+  `pc_efb_peek_argb` devuelve siempre 0xffffffff, así que ningún motivo se reconoce. Hace falta leer del GPU
+  la copia de la foto y la zona del obturador con su alfa (`dSnap_packet::PcJudgePixels`). `lib/gfx/efb_ram_copy.cpp`
+  ya sabe leer texturas.
+- Repaso: sincronía de cinemáticas, partida completa, memoria en sesiones largas, limpiar opciones del menú.
