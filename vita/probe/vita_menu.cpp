@@ -65,6 +65,7 @@ extern "C" int tww_vita_sound_buffer; // 03.98 AI.cpp SOUND BUFFER
 extern "C" int aurora_vita_light_quads; // 03.98 aurora renderer.cpp LIGHT QUADS
 extern "C" void tww_vita_state_request(int what); // 04.10 vita_state.cpp
 extern "C" int aurora_vita_native_lines; // 04.12 aurora GXVert.cpp
+extern "C" int aurora_vita_line_groups; // 04.13 aurora command_processor.cpp
 extern "C" int aurora_vita_native_fire; // 04.11 aurora command_processor.cpp
 extern "C" int tww_vita_mist_blur; // 04.09 vita_runtime_hooks.cpp
 extern "C" int aurora_vita_compiler_reserve; // 04.09 aurora runtime_shader.cpp
@@ -386,6 +387,7 @@ const Item kItems[] = {
     {"hidden_actors", "HIDE ACTORS BEHIND SCENERY", &tww_vita_hidden_actors, kOnOff, 2, ON_OFF, 1},
     {"magma_batch", "LAVA BUBBLES IN ONE DRAW", &tww_vita_magma_batch, kOnOff, 2, ON_OFF, 1},
     {"light_quads", "LIGHT QUADS", &aurora_vita_light_quads, kOnOff, 2, ON_OFF, 1},
+    {"line_groups", "LINE GROUPS", &aurora_vita_line_groups, kOnOff, 2, ON_OFF, 1},
     {"link_native", "LINK NATIVE", &tww_vita_link_native, kOnOff, 2, ON_OFF, 1},
     {"list_census", "LIST CENSUS (LOG)", &aurora_vita_list_census, kOnOff, 2, ON_OFF, 0},
     {"cloud_lowres", "LOW-RES CLOUDS", &tww_vita_cloud_lowres, kOnOff, 2, ON_OFF, 1},

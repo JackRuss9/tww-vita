@@ -1555,3 +1555,13 @@ Objetivo Initia, puntos 2 y 4: de ~42,5 a 33 ms por imagen.
 
 - `Hyroom` con enemigos: `vita-native-lines` (`gx=0`), worker por debajo de 30 ms. Después manda el juego: `bd` (Moblins) 15 ms, `c0` (Darknuts) 9.
 - Vídeo del castillo con enemigos: es un evento, sin DRAW OVERLAP.
+
+## Tras el log f0ad4366 (04.12)
+
+- 04.13 por confirmar: Puppet Ganon con bumerán sin pantalla negra (`overdue_tasks=0`), y `us` de `vita-native-lines`.
+- Castillo con enemigos despiertos: casi siempre 25-29,5 fps, bajadas a 17,7-21. Tras las líneas quedan los uniformes y
+  replay del worker (36-43 ms) y los Moblins (8-10 ms) y Darknuts (7-8 ms) del juego.
+- Puppet Ganon: grupo `sky` (150-219 dibujos por imagen, 14-18 ms de worker); intro con 28-30 ms de GPU.
+- Vídeos: sin DRAW OVERLAP (kenroom 21,8-24 fps con 23-28 ms de GPU).
+- Forest Haven: el proceso `76:5` obliga a esperar unos 14 ms por imagen.
+- Guardar y cargar estado: confirmado por el usuario.

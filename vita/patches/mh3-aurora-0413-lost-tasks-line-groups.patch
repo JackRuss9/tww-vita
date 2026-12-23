@@ -1,0 +1,565 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -782,6 +782,17 @@
+ static bool vita_native_immediate(const u8* quads, u32 nq, u32 flags, u32& why); // 03.38, 03.41 flags
+ extern "C" int aurora_vita_native_smoke, aurora_vita_native_depth_filter; // 04.05
+ static bool vita_native_line(const u8* xyz, u32 n, u32& why); // 04.12 NATIVE LINES
++extern "C" int aurora_vita_line_groups;
++int aurora_vita_line_groups = 1; // vita_menu.cpp LINE GROUPS
++static constexpr u32 kLineVerts = 2048;
++static bool vita_line_begin(u32& why);
++static bool vita_line_strip(const u8* xyz, u32 n, u32& why);
++static void vita_line_flush();
++static std::atomic<u32> s_lineGroups{0}, s_lineFits{0};
++extern "C" void GXVitaLineGroupStats(u32* out2) {
++  out2[0] = s_lineGroups.exchange(0, std::memory_order_relaxed);
++  out2[1] = s_lineFits.exchange(0, std::memory_order_relaxed);
++}
+ static std::atomic<u32> s_lineNative{0}, s_lineVerts{0}, s_lineGx{0}, s_lineWhy{0}, s_lineUs{0};
+ extern "C" void GXVitaNativeLineStats(u32* out5) {
+   out5[0] = s_lineNative.exchange(0, std::memory_order_relaxed);
+@@ -1047,6 +1058,45 @@
+         if (!gfx::staging_has_space({n * 100u + origLen * 8u + 4096u, 0, n * 8u + 1024u, 0}))
+           return commandStart;
+         u32 why = 0;
++        // 04.13 LINE GROUPS: the strips of one object follow each other with only their position array in
++        // between: the state is resolved once and they leave as one mesh.
++        if (aurora_vita_line_groups && vita_line_begin(why)) {
++          u32 at = pos - 1, strips = 0, verts = 0;
++          for (;;) {
++            u32 p = at;
++            // GXSetArray's packet (GXGeometry.cpp write_array): the array and its stride. The strips
++            // bring their own positions.
++            if (strips && size - p >= 22 && data[p] == GX_LOAD_AURORA &&
++                read_u16(data + p + 1, bigEndian) == GX_LOAD_AURORA_ARRAYBASE && data[p + 16] == CP_CMD_LOAD_CP_REG &&
++                data[p + 17] == 0xB0)
++              p += 22;
++            if (size - p < 7 || data[p] != GX_LOAD_AURORA || read_u16(data + p + 1, bigEndian) != GX_LOAD_AURORA_NATIVE_LINE)
++              break;
++            const u32 m = read_u16(data + p + 3, bigEndian), orig = read_u16(data + p + 5, bigEndian);
++            CHECK(size - p >= 7 + m * 12 + orig, "GX_LOAD_AURORA_NATIVE_LINE read overrun");
++            if (verts + m > kLineVerts ||
++                !gfx::staging_has_space({(verts + m) * 100u + 4096u, 0, (verts + m) * 8u + 1024u, 0}) ||
++                !vita_line_strip(data + p + 7, m, why))
++              break;
++            if (p != at) {
++              u32 q = at + 1;
++              (void)handle_aurora(data, q, size, bigEndian); // the array, for whoever draws with it next
++              handle_cp(data[at + 17], read_u32(data + at + 18, bigEndian), bigEndian);
++            }
++            verts += m;
++            ++strips;
++            at = p + 7 + m * 12 + orig;
++          }
++          if (strips) {
++            vita_line_flush();
++            s_lineNative.fetch_add(strips, std::memory_order_relaxed);
++            s_lineVerts.fetch_add(verts, std::memory_order_relaxed);
++            s_lineGroups.fetch_add(1, std::memory_order_relaxed);
++            pos = at;
++            vita_vprof_token(1, tokT0);
++            continue;
++          }
++        }
+         if (vita_native_line(data + pos + 6, n, why)) {
+           s_lineNative.fetch_add(1, std::memory_order_relaxed);
+           s_lineVerts.fetch_add(n, std::memory_order_relaxed);
+@@ -6496,7 +6546,15 @@
+ }
+ 
+ // 04.05: mode 0 the picture programs, 4 NATIVE SMOKE, 8 NATIVE DEPTH FILTER (two textures each).
+-static void vita_native_quads(GXVitaNativeQuadData* ins, u32 n, u32 test, const u32* vb, const u32* vw, u8 mode = 0) {
++// 04.13: strips whose vertices are already in view space, with their own indices (vita_line_flush): each
++// vertex is projected and stored once. `ins` is then one quad with the common fields.
++struct VitaN2dMesh {
++  const GXVitaNativeVtx* v;
++  const u16* idx;
++  u32 nv, ni;
++};
++static void vita_native_quads(GXVitaNativeQuadData* ins, u32 n, u32 test, const u32* vb, const u32* vw, u8 mode = 0,
++                              const VitaN2dMesh* mesh = nullptr) {
+   VITA_ZONE(VZ_QUADS);
+   if (n == 0)
+     return;
+@@ -6510,7 +6568,7 @@
+     kind |= range ? 0 : 1;
+     kind |= test ? 2 : 0;
+   }
+-  for (u32 q = 0; q < n && !(kind & 1); ++q)
++  for (u32 q = 0; q < n && !(kind & 1) && !mesh; ++q)
+     kind |= (ins[q].params & 0xFFFF00FFu) ? 1 : 0;
+   kind |= mode;
+   static u32 timingTick = 0;
+@@ -6642,8 +6700,9 @@
+   const float cx = cache.cx, cy = cache.cy;
+ 
+   VITA_ZONE_TO(VZ_QUAD_VERTS);
+-  const size_t vertexBytes = size_t(n) * 4 * sizeof(VitaN2dVertex);
+-  const size_t indexBytes = size_t(n) * 6 * sizeof(u16);
++  const u32 vertexCount = mesh ? mesh->nv : 4 * n, indexCount = mesh ? mesh->ni : 6 * n;
++  const size_t vertexBytes = size_t(vertexCount) * sizeof(VitaN2dVertex);
++  const size_t indexBytes = size_t(indexCount) * sizeof(u16);
+   const unsigned long long t1 = timed ? sceKernelGetProcessTimeWide() : 0ull;
+   gfx::ensure_staging_space({vertexBytes + 4, 0, indexBytes + 4, 0});
+   auto [vbuf, vrange] = gfx::map_verts(vertexBytes);
+@@ -6656,7 +6715,31 @@
+   put_rgba(testBytes, test);
+   // Each quad is built in cached memory and copied in one go: the staging memory is
+   // write-combined, where byte stores are slow.
+-  for (u32 q = 0; q < n; ++q, out += 4) {
++  if (mesh) {
++    VitaN2dVertex tmp[16];
++    for (u32 i = 0; i < mesh->nv;) {
++      u32 k = 0;
++      for (; k < 16 && i < mesh->nv; ++k, ++i) {
++        const auto& v = mesh->v[i];
++        auto& o = tmp[k];
++        const float w = dot(proj.m3, v);
++        o.position[0] = dot(proj.m0, v) + w * cx;
++        o.position[1] = dot(proj.m1, v) + w * cy;
++        o.position[2] = 2.f * dot(proj.m2, v) - w;
++        o.position[3] = w;
++        o.uv[0] = v.s;
++        o.uv[1] = v.t;
++        put_rgba(o.color, v.color);
++        put_rgba(o.black, vb[i]);
++        put_rgba(o.white, vw[i]);
++        put_rgba(o.params, ins[0].params);
++        std::memcpy(o.test, testBytes, 4);
++      }
++      std::memcpy(out, tmp, k * sizeof(tmp[0]));
++      out += k;
++    }
++  }
++  for (u32 q = 0; q < n && !mesh; ++q, out += 4) {
+     const auto& in = ins[q];
+     VitaN2dVertex tmp[4];
+     u8 black[4], white[4], params[4];
+@@ -6704,25 +6787,34 @@
+                     static_cast<const u8*>(last->native2dVertices) + last->vtxCount * sizeof(VitaN2dVertex) ==
+                         vbuf.data() &&
+                     static_cast<const u8*>(last->native2dIndices) + last->indexCount * sizeof(u16) == ibuf.data() &&
+-                    last->vtxCount + 4 * n <= 65536u;
++                    last->vtxCount + vertexCount <= 65536u;
+   const u32 base = join ? last->vtxCount : 0;
+-  for (u32 q = 0; q < n; ++q) {
++  if (mesh) {
++    u16 tmp[96];
++    for (u32 i = 0; i < mesh->ni;) {
++      u32 k = 0;
++      for (; k < 96 && i < mesh->ni; ++k, ++i)
++        tmp[k] = u16(base + mesh->idx[i]);
++      std::memcpy(ibuf.data() + (i - k) * sizeof(u16), tmp, k * sizeof(u16));
++    }
++  }
++  for (u32 q = 0; q < n && !mesh; ++q) {
+     const u16 b = u16(base + q * 4);
+     const u16 idx[6]{b, u16(b + 1), u16(b + 2), b, u16(b + 2), u16(b + 3)};
+     std::memcpy(ibuf.data() + q * sizeof(idx), idx, sizeof(idx));
+   }
+ 
+   if (join) {
+-    last->vtxCount += 4 * n;
+-    last->indexCount += 6 * n;
++    last->vtxCount += vertexCount;
++    last->indexCount += indexCount;
+     last->native2dKind |= kind;
+     s_n2dJoined.fetch_add(n, std::memory_order_relaxed);
+   } else {
+     DrawData draw{};
+     draw.vertRange = vrange;
+     draw.idxRange = irange;
+-    draw.vtxCount = 4 * n;
+-    draw.indexCount = 6 * n;
++    draw.vtxCount = vertexCount;
++    draw.indexCount = indexCount;
+     draw.instanceCount = 1;
+     draw.bindGroups = groups;
+     draw.dstAlpha = dstAlpha;
+@@ -6775,7 +6867,7 @@
+ // 03.41 NATIVE FOG: GX fog on each vertex (the fog factor from the vertex's clip z and w, as the
+ // GX shaders' fog varying: perspective a*2^24*w/(P*w + Q*z), orthographic R + S*z/w), folded into
+ // its black and white: the TEV output is linear in them, the fog too (alpha untouched).
+-static void vita_fog_vertices(const GXVitaNativeVtx* v, bool applyPn, u32* vb, u32* vw) {
++static void vita_fog_vertices(const GXVitaNativeVtx* v, bool applyPn, u32* vb, u32* vw, u32 count = 4) {
+   const auto& fogState = g_gxState.fog;
+   const Fog f = ::aurora::gx::vita_fog_uniform();
+   const auto& vp = g_gxState.renderViewport;
+@@ -6799,7 +6891,7 @@
+     s_rangeFogQuads.fetch_add(1, std::memory_order_relaxed);
+   }
+   const float rx = proj.m0.m[0], ry = proj.m0.m[1], rz = proj.m0.m[2], rw = proj.m0.m[3];
+-  for (int k = 0; k < 4; ++k) {
++  for (u32 k = 0; k < count; ++k) {
+     float x = v[k].x, y = v[k].y, z = v[k].z;
+     if (applyPn) {
+       const float x2 = m.m0.m[0] * x + m.m0.m[1] * y + m.m0.m[2] * z + m.m0.m[3];
+@@ -6836,6 +6928,8 @@
+     case GX_FOG_PERSP_REVEXP2 & 7u: ff = 1.f - ff; fz = std::exp2(-8.f * ff * ff); break;
+     default: fz = ff; break;
+     }
++    if (fz == 0.f)
++      continue; // 04.13: before the fog starts, the colours stay as they are
+     const auto mixc = [&](u32 c) {
+       u32 outc = c & 0xFFu;
+       for (int ch = 0; ch < 3; ++ch) {
+@@ -8076,6 +8170,252 @@
+   return true;
+ }
+ 
++// 04.13 LINE GROUPS. 04.12 took 96 us per strip of 20 vertices (13.7 ms a frame with six Moblins): the
++// state resolved per strip, the lights tested one by one per vertex and the TEV evaluated for nearly every
++// lit colour. Here:
++// - the state and the lights that count are worked out once per group;
++// - the TEV of these materials mixes no channels, so its result for a lit colour is put together from the
++//   results for each channel's value (at most 256), which are kept while the TEV does not change;
++// - every vertex is projected once and the strips share theirs between quads.
++static struct {
++  bool ras, shared, lit, sep;
++  u32 test, nv, ni, nLights;
++  float nrm[2][3];
++  int mat[4], amb[4];
++  u8 lights[GX::MaxLights];
++  unsigned long long t0;
++} s_line;
++static GXVitaNativeVtx s_lineV[kLineVerts + 4];
++static u32 s_lineB[kLineVerts + 4], s_lineW[kLineVerts + 4];
++static u16 s_lineIdx[kLineVerts * 3];
++static struct { u32 black[256], white[256]; u8 have[256]; } s_lineTable;
++struct LineTevKey {
++  std::array<TevStage, 4> stages;
++  std::array<Vec4<float>, MaxTevRegs> regs;
++  std::array<Vec4<float>, GX_MAX_KCOLOR> konst;
++};
++static u8 s_lineTev[sizeof(LineTevKey)];
++static u32 s_lineTevStages = 0;
++
++static bool vita_line_fit(const float* lit, u32& black, u32& white, u32& why) {
++  bool texAlpha = false;
++  u32 test = 0;
++  s_tevAllowFog = s_tevAllowNoTex = true;
++  s_tevRasc = lit;
++  const bool ok = particle_tev(black, white, texAlpha, why, test);
++  s_tevRasc = nullptr;
++  s_tevAllowFog = s_tevAllowNoTex = false;
++  s_line.test = test;
++  s_lineFits.fetch_add(1, std::memory_order_relaxed);
++  return ok && !texAlpha;
++}
++
++static bool vita_line_begin(u32& why) {
++  VITA_ZONE(VZ_IMMEDIATE);
++  const auto& gs = g_gxState;
++  const auto& st = gs.tevStages[0];
++  const auto &cc = gs.colorChannelConfig[0], &ca = gs.colorChannelConfig[GX_ALPHA0];
++  const auto &sc = gs.colorChannelState[0], &sa = gs.colorChannelState[GX_ALPHA0];
++  if (gs.numTexGens != 0) { why = 13; return false; }
++  const int ras = tev_ras_uses();
++  if (ras > 1) { why = 14; return false; }
++  if (ras && (st.channelId != GX_COLOR0A0 || gs.numChans < 1)) { why = 15; return false; }
++  if (ras && (cc.matSrc == GX_SRC_VTX || ca.matSrc == GX_SRC_VTX || cc.ambSrc == GX_SRC_VTX || ca.ambSrc == GX_SRC_VTX)) { why = 18; return false; }
++  auto& ln = s_line;
++  ln.t0 = sceKernelGetProcessTimeWide();
++  ln.nv = ln.ni = ln.nLights = 0;
++  ln.ras = ras != 0;
++  ln.shared = cc == ca && sc.lightMask == sa.lightMask;
++  ln.lit = cc.lightingEnabled;
++  // The attenuations of vita_light_rgb that vita_line_strip has.
++  if (ln.lit && cc.attnFn != GX_AF_SPOT && cc.attnFn != GX_AF_NONE)
++    ln.shared = false;
++  const auto& pm = gs.pnMtx[gs.currentPnMtx < MaxPnMtx ? gs.currentPnMtx : 0];
++  float x[3] = {pm.nrm.m0.m[0], pm.nrm.m1.m[0], pm.nrm.m2.m[0]};
++  const float l2 = x[0] * x[0] + x[1] * x[1] + x[2] * x[2];
++  if (l2 > 1e-10f) {
++    const float l = std::sqrt(l2);
++    for (float& c : x)
++      c /= l;
++  }
++  for (int k = 0; k < 3; ++k) {
++    ln.nrm[0][k] = x[k];
++    ln.nrm[1][k] = -x[k];
++  }
++  for (int c = 0; c < 4; ++c) {
++    const auto& ch = c == 3 ? sa : sc;
++    ln.mat[c] = vita_round(ch.matColor.m[c] * 255.f);
++    ln.amb[c] = vita_round(ch.ambColor.m[c] * 255.f);
++  }
++  for (u32 i = 0; i < GX::MaxLights; ++i) {
++    const auto& c = gs.lights[i].color;
++    if (sc.lightMask.test(i) && (c.m[0] != 0.f || c.m[1] != 0.f || c.m[2] != 0.f || c.m[3] != 0.f))
++      ln.lights[ln.nLights++] = u8(i);
++  }
++  // No channel in another: no alpha among the colour's arguments (every stage writes PREV, or
++  // particle_tev says no).
++  ln.sep = true;
++  for (u32 si = 0; si < gs.numTevStages && si < 4; ++si) {
++    const auto& p = gs.tevStages[si].colorPass;
++    for (const auto a : {p.a, p.b, p.c, p.d})
++      ln.sep = ln.sep && a != GX_CC_RASA && a != GX_CC_APREV;
++  }
++  static_assert(sizeof(s_lineTev) == sizeof gs.tevStages[0] * 4 + sizeof gs.colorRegs + sizeof gs.kcolors);
++  const size_t stages = sizeof gs.tevStages[0] * 4;
++  if (s_lineTevStages != gs.numTevStages || std::memcmp(s_lineTev, &gs.tevStages[0], stages) != 0 ||
++      std::memcmp(s_lineTev + stages, &gs.colorRegs, sizeof gs.colorRegs) != 0 ||
++      std::memcmp(s_lineTev + stages + sizeof gs.colorRegs, &gs.kcolors, sizeof gs.kcolors) != 0) {
++    s_lineTevStages = gs.numTevStages;
++    std::memcpy(s_lineTev, &gs.tevStages[0], stages);
++    std::memcpy(s_lineTev + stages, &gs.colorRegs, sizeof gs.colorRegs);
++    std::memcpy(s_lineTev + stages + sizeof gs.colorRegs, &gs.kcolors, sizeof gs.kcolors);
++    std::memset(s_lineTable.have, 0, sizeof s_lineTable.have);
++  }
++  // Whether the material fits at all, and its alpha test.
++  const float dark[4] = {0.f, 0.f, 0.f, 0.f};
++  u32 b, w;
++  if (!vita_line_fit(dark, b, w, why))
++    return false;
++  if (vita_noop_test(ln.test))
++    ln.test = 0;
++  if (!ln.ras) {
++    s_lineTable.black[0] = b;
++    s_lineTable.white[0] = w;
++  }
++  return true;
++}
++
++static bool vita_line_colour(const u8* c, u32& black, u32& white, u32& why) {
++  auto& t = s_lineTable;
++  const u32 test = s_line.test;
++  if (s_line.sep) {
++    bool ok = true;
++    for (int k = 0; k < 4 && ok; ++k)
++      if (!t.have[c[k]]) {
++        const float g = float(c[k]) / 255.f;
++        const float lit[4] = {g, g, g, g};
++        ok = vita_line_fit(lit, t.black[c[k]], t.white[c[k]], why);
++        t.have[c[k]] = ok;
++      }
++    s_line.test = test;
++    if (ok) {
++      black = (t.black[c[0]] & 0xFF000000u) | (t.black[c[1]] & 0xFF0000u) | (t.black[c[2]] & 0xFF00u) | (t.black[c[3]] & 0xFFu);
++      white = (t.white[c[0]] & 0xFF000000u) | (t.white[c[1]] & 0xFF0000u) | (t.white[c[2]] & 0xFF00u) | (t.white[c[3]] & 0xFFu);
++      return true;
++    }
++  }
++  const float lit[4] = {float(c[0]) / 255.f, float(c[1]) / 255.f, float(c[2]) / 255.f, float(c[3]) / 255.f};
++  const bool ok = vita_line_fit(lit, black, white, why);
++  s_line.test = test;
++  return ok;
++}
++
++static bool vita_line_strip(const u8* xyz, u32 n, u32& why) {
++  VITA_ZONE(VZ_IMMEDIATE);
++  if (n < 4 || n > 512) { why = 10; return false; }
++  auto& ln = s_line;
++  const auto& gs = g_gxState;
++  const auto& cc = gs.colorChannelConfig[0];
++  const auto& m = gs.pnMtx[gs.currentPnMtx < MaxPnMtx ? gs.currentPnMtx : 0].pos;
++  GXVitaNativeVtx* v = s_lineV + ln.nv;
++  u32 *b = s_lineB + ln.nv, *w = s_lineW + ln.nv;
++  u8 prev[4] = {};
++  bool havePrev = false;
++  for (u32 i = 0; i < n; ++i) {
++    float p[3];
++    std::memcpy(p, xyz + i * 12, 12);
++    const float pos[3] = {m.m0.m[0] * p[0] + m.m0.m[1] * p[1] + m.m0.m[2] * p[2] + m.m0.m[3],
++                          m.m1.m[0] * p[0] + m.m1.m[1] * p[1] + m.m1.m[2] * p[2] + m.m1.m[3],
++                          m.m2.m[0] * p[0] + m.m2.m[1] * p[1] + m.m2.m[2] * p[2] + m.m2.m[3]};
++    v[i].x = pos[0];
++    v[i].y = pos[1];
++    v[i].z = pos[2];
++    v[i].s = v[i].t = 0.f;
++    v[i].color = 0xFFFFFFFFu;
++    if (!ln.ras) {
++      b[i] = s_lineTable.black[0];
++      w[i] = s_lineTable.white[0];
++      continue;
++    }
++    const float* nrm = ln.nrm[i & 1];
++    u8 c[4];
++    if (!ln.shared) {
++      const float none[4] = {1.f, 1.f, 1.f, 1.f};
++      float lit[4] = {1.f, 1.f, 1.f, 1.f};
++      vita_light_rgb(cc, gs.colorChannelState[0], pos, nrm, none, lit);
++      lit[3] = vita_light_channel(gs.colorChannelConfig[GX_ALPHA0], gs.colorChannelState[GX_ALPHA0], 3, pos, nrm, none);
++      for (int k = 0; k < 4; ++k)
++        c[k] = u8(std::clamp(vita_round(lit[k] * 255.f), 0, 255));
++    } else if (!ln.lit) {
++      for (int k = 0; k < 4; ++k)
++        c[k] = u8(std::clamp(ln.mat[k], 0, 255));
++    } else {
++      int sum[4] = {ln.amb[0], ln.amb[1], ln.amb[2], ln.amb[3]};
++      for (u32 l = 0; l < ln.nLights; ++l) {
++        const auto& light = gs.lights[ln.lights[l]];
++        const float dx = light.pos.m[0] - pos[0], dy = light.pos.m[1] - pos[1], dz = light.pos.m[2] - pos[2];
++        const float dn = dx * nrm[0] + dy * nrm[1] + dz * nrm[2];
++        const float dist2 = dx * dx + dy * dy + dz * dz;
++        if (cc.diffFn == GX_DF_CLAMP && dist2 > 1e-20f && dn <= 0.f)
++          continue;
++        const float dist = std::sqrt(dist2);
++        const float inv = dist > 0.f ? 1.f / dist : 0.f;
++        float ndl = dn * inv, attn = 1.f;
++        if (cc.attnFn == GX_AF_SPOT) {
++          const float cosine = std::max(0.f, (dx * light.dir.m[0] + dy * light.dir.m[1] + dz * light.dir.m[2]) * inv);
++          const float cosAttn = light.cosAtt.m[0] + light.cosAtt.m[1] * cosine + light.cosAtt.m[2] * cosine * cosine;
++          const float distAttn = light.distAtt.m[0] + light.distAtt.m[1] * dist + light.distAtt.m[2] * dist2;
++          attn = distAttn != 0.f ? std::max(0.f, cosAttn / distAttn) : 0.f;
++        } else if (dist == 0.f) {
++          ndl = 1.f; // GX_AF_NONE: a light on the vertex shines along the normal
++        }
++        const float ad = attn * (cc.diffFn == GX_DF_NONE ? 1.f : cc.diffFn == GX_DF_SIGN ? ndl : std::max(0.f, ndl));
++        if (ad == 0.f)
++          continue;
++        for (int k = 0; k < 4; ++k)
++          sum[k] += vita_round(ad * light.color.m[k] * 255.f);
++      }
++      for (int k = 0; k < 4; ++k) {
++        const int lacc = std::clamp(sum[k], 0, 255);
++        c[k] = u8((ln.mat[k] * (lacc + (lacc >> 7))) >> 8);
++      }
++    }
++    if (havePrev && std::memcmp(c, prev, 4) == 0) {
++      b[i] = b[i - 1];
++      w[i] = w[i - 1];
++      continue;
++    }
++    if (!vita_line_colour(c, b[i], w[i], why))
++      return false; // this strip goes the other way; the group keeps the ones before
++    std::memcpy(prev, c, 4);
++    havePrev = true;
++  }
++  u16* idx = s_lineIdx + ln.ni;
++  for (u32 i = 0; i + 3 < n; i += 2, idx += 6) {
++    const u32 o = ln.nv + i;
++    idx[0] = u16(o + 1);
++    idx[1] = u16(o + 3);
++    idx[2] = u16(o + 2);
++    idx[3] = u16(o + 1);
++    idx[4] = u16(o + 2);
++    idx[5] = u16(o);
++  }
++  ln.ni = u32(idx - s_lineIdx);
++  ln.nv += n;
++  return true;
++}
++
++static void vita_line_flush() {
++  auto& ln = s_line;
++  if (g_gxState.fog.type != GX_FOG_NONE)
++    vita_fog_vertices(s_lineV, false, s_lineB, s_lineW, ln.nv);
++  GXVitaNativeQuadData one{};
++  one.numTextures = 1u;
++  const VitaN2dMesh mesh{s_lineV, s_lineIdx, ln.nv, ln.ni};
++  vita_native_quads(&one, 1, ln.test, s_lineB, s_lineW, 0, &mesh);
++  s_lineUs.fetch_add(u32(sceKernelGetProcessTimeWide() - ln.t0), std::memory_order_relaxed);
++}
++
+ // 04.05 NATIVE SMOKE. The game's toon smoke and dust (dPa_smokePcallBack) is a fan of six lit vertices
+ // per particle with three TEV stages and two textures: lerp(C0, lerp(C0, K0, ramp(lit colour)), sprite) * K1,
+ // alpha = lit alpha * sprite alpha. That is lerp(C0*K1, K0*K1, ramp * sprite): one short program, and the
+diff --git a/lib/gx/fifo.cpp b/lib/gx/fifo.cpp
+--- a/lib/gx/fifo.cpp
++++ b/lib/gx/fifo.cpp
+@@ -133,6 +133,11 @@
+ #endif
+ }
+ 
++// tww-vita 04.13: where the buffer's first byte is in the stream of the whole session, so a task knows
++// where its marker went whatever is compacted meanwhile. Changed only by who owns the renderer.
++uint64_t sStreamBase = 0;
++void run_overdue_tasks(uint64_t end);
++
+ // Processes [from, to) of the FIFO buffer; partial batches split the staging set.
+ uint32_t process_range(uint32_t from, uint32_t to, std::atomic<uint32_t>* progress) {
+   bool retried = false;
+@@ -152,6 +157,7 @@
+     if (progress) sWorkerStage.store(2);
+     retried = true;
+   }
++  run_overdue_tasks(sStreamBase + to);
+   return from;
+ }
+ 
+@@ -242,7 +248,13 @@
+ 
+ bool sPipelined = false;
+ std::mutex sTaskMutex;
+-std::deque<std::function<void()>> sTasks;
++struct Task {
++  std::function<void()> run;
++  uint64_t end = 0; // the stream position after its marker
++};
++std::deque<Task> sTasks;
++extern "C" unsigned aurora_vita_overdue_tasks;
++unsigned aurora_vita_overdue_tasks = 0;
+ std::atomic<uint32_t> sFramesSubmitted{0};
+ std::atomic<uint32_t> sFramesDone{0};
+ 
+@@ -387,7 +399,7 @@
+ void enqueue_task_fn(std::function<void()>* task) {
+   {
+     std::lock_guard lock{sTaskMutex};
+-    sTasks.push_back(std::move(*task));
++    sTasks.push_back({std::move(*task), sStreamBase + detail::sBufferSize + 3});
+   }
+   write_u8(GX_LOAD_AURORA);
+   write_u16(GX_LOAD_AURORA_RUN_TASK);
+@@ -402,7 +414,7 @@
+       Log.warn("GX task marker without a queued task");
+       return;
+     }
+-    task = std::move(sTasks.front());
++    task = std::move(sTasks.front().run);
+     sTasks.pop_front();
+   }
+ #ifdef __vita__
+@@ -412,6 +424,25 @@
+   task();
+ }
+ 
++// tww-vita 04.13: a draw whose vertex count was wrong makes the decoder drop the rest of the published
++// bytes, task markers included; their tasks stayed queued and from then on every marker ran the task of
++// an earlier one (the picture went to the shadow's target and the screen stayed black, Puppet Ganon).
++// Whatever is left from the bytes just processed runs now, in its order.
++namespace {
++void run_overdue_tasks(uint64_t end) {
++  for (;;) {
++    {
++      std::lock_guard lock{sTaskMutex};
++      if (sTasks.empty() || sTasks.front().end > end) return;
++    }
++    std::lock_guard gpuLock(aurora::renderer_gpu_mutex()); // as inside process()
++    if (aurora_vita_overdue_tasks++ < 16)
++      Log.warn("vita-overdue-task: a marker was lost; its task runs at the end of the batch");
++    run_next_task();
++  }
++}
++} // namespace
++
+ void frame_submitted() { sFramesSubmitted.fetch_add(1); }
+ void frame_completed() { sFramesDone.fetch_add(1); }
+ 
+@@ -478,6 +509,7 @@
+   const uint32_t tail = detail::sBufferSize - done;
+   if (tail) std::memmove(detail::sBufferData, detail::sBufferData + done, tail);
+   detail::sBufferSize = tail;
++  sStreamBase += done;
+   ++sVitaGen;
+   sDeferred = 0;
+   sPublished.store(0, std::memory_order_release);
+@@ -609,6 +641,7 @@
+     if (detail::sBufferSize == 0) return;
+     ++sDrainCalls;
+     process_range(sProcessed.load(std::memory_order_acquire), detail::sBufferSize, nullptr);
++    sStreamBase += detail::sBufferSize;
+     detail::sBufferSize = 0;
+     ++sVitaGen;
+     sDeferred = 0;
+@@ -673,6 +706,7 @@
+     sProcessed.store(0);
+   }
+   sDeferred = 0;
++  sStreamBase += detail::sBufferSize;
+   detail::sBufferSize = 0;
+   ++sVitaGen;
+ }

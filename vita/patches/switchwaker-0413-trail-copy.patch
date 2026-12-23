@@ -1,0 +1,99 @@
+diff --git a/game/src/d/actor/d_a_boomerang.cpp b/game/src/d/actor/d_a_boomerang.cpp
+--- a/game/src/d/actor/d_a_boomerang.cpp
++++ b/game/src/d/actor/d_a_boomerang.cpp
+@@ -98,8 +98,38 @@
+     }
+ }
+ 
++#ifdef __vita__
++// 04.13: with DRAW OVERLAP this packet is drawn while procWait already takes 5 from the count for the
++// next picture: 3 - 5 = -2 made a draw of 65532 vertices that left the screen black (Puppet Ganon).
++// _draw keeps the trail as it was.
++static cXyz l_paintTrail[4][12 * daBoomerang_blur_c::SEGMENTS_PER_STEP];
++static s32 l_paintSegments;
++static void boomerang_keep_trail(const daBoomerang_blur_c& blur) {
++    l_paintSegments = blur.numTrailSegments;
++    if (l_paintSegments > 12 * daBoomerang_blur_c::SEGMENTS_PER_STEP - 2) {
++        l_paintSegments = 12 * daBoomerang_blur_c::SEGMENTS_PER_STEP - 2;
++    }
++    const cXyz* trails[4] = {blur.trail0_vtxArr0, blur.trail0_vtxArr1, blur.trail1_vtxArr0, blur.trail1_vtxArr1};
++    for (int t = 0; t < 4; t++) {
++        for (s32 i = 0; i < l_paintSegments + 2; i++) {
++            l_paintTrail[t][i] = trails[t][i];
++        }
++    }
++}
++#endif
++
+ /* 800E101C-800E13A4       .text draw__18daBoomerang_blur_cFv */
+ void daBoomerang_blur_c::draw() {
++#ifdef __vita__
++    const s32 numTrailSegments = l_paintSegments;
++    if (numTrailSegments < 0) {
++        return;
++    }
++    const cXyz* trail0_vtxArr0 = l_paintTrail[0];
++    const cXyz* trail0_vtxArr1 = l_paintTrail[1];
++    const cXyz* trail1_vtxArr0 = l_paintTrail[2];
++    const cXyz* trail1_vtxArr1 = l_paintTrail[3];
++#endif
+ #include "assets/l_matDL__draw__18daBoomerang_blur_cFv.h"
+ 
+     ALIGN_DECL(32, static GXVtxDescList l_vtxDescList[]) = {
+@@ -299,6 +329,9 @@
+     }
+ 
+     if (mBlur.numTrailSegments > 0) {
++#ifdef __vita__
++        boomerang_keep_trail(mBlur);
++#endif
+         dComIfGd_entryZSortXluList(&mBlur, current.pos);
+     }
+ 
+diff --git a/game/src/d/actor/d_a_player_main.cpp b/game/src/d/actor/d_a_player_main.cpp
+--- a/game/src/d/actor/d_a_player_main.cpp
++++ b/game/src/d/actor/d_a_player_main.cpp
+@@ -2111,6 +2111,9 @@
+         drawShadow();
+     }
+     if (mSwBlur.field_0x014 > 0) {
++#ifdef __vita__
++        daPy_keepSwBlur(mSwBlur);
++#endif
+         dComIfGd_entryZSortXluList(&mSwBlur, mSwBlur.field_0x304[0]);
+     }
+     
+diff --git a/game/src/d/actor/d_a_player_particle.inc b/game/src/d/actor/d_a_player_particle.inc
+--- a/game/src/d/actor/d_a_player_particle.inc
++++ b/game/src/d/actor/d_a_player_particle.inc
+@@ -263,8 +263,30 @@
+     }
+ }
+ 
++#ifdef __vita__
++// 04.13: as the boomerang's trail (d_a_boomerang.cpp): drawn while the next picture's count and points
++// are being written, so daPy_lk_c::draw keeps the ones of this picture.
++static cXyz l_paintBlur[2][60];
++static int l_paintBlurSegments;
++void daPy_keepSwBlur(const daPy_swBlur_c& blur) {
++    l_paintBlurSegments = blur.field_0x014 > 58 ? 58 : blur.field_0x014;
++    for (int i = 0; i < l_paintBlurSegments + 2; i++) {
++        l_paintBlur[0][i] = blur.field_0x034[i];
++        l_paintBlur[1][i] = blur.field_0x304[i];
++    }
++}
++#endif
++
+ /* 80129A78-80129DD0       .text draw__13daPy_swBlur_cFv */
+ void daPy_swBlur_c::draw() {
++#ifdef __vita__
++    const int field_0x014 = l_paintBlurSegments;
++    const cXyz* field_0x034 = l_paintBlur[0];
++    const cXyz* field_0x304 = l_paintBlur[1];
++    if (field_0x014 < 0) {
++        return;
++    }
++#endif
+ #if VERSION > VERSION_JPN
+     j3dSys.reinitGX();
+     GXSetNumIndStages(0);
