@@ -40,23 +40,74 @@ bool g_ready;
 unsigned g_tests, g_rays, g_hiddenDraws, g_us;
 struct Name { s16 name; unsigned n; } g_names[16];
 
-bool clear_line(cXyz eye, cXyz to, fopAc_ac_c *actor)
+// 04.08: a line costs ~88 us (04.07 log: 100 lines, 9 ms a frame with 30 actors hidden). What stopped
+// each line is remembered, a triangle of the static scenery: while it is still in the way there is
+// nothing to ask. Real lines have a budget per frame, and an actor waits its turn with what it had.
+constexpr int kRaysPerFrame = 6;
+int g_raysLeft;
+
+struct Blocker {
+    cXyz a, b, c;
+    float side; // of the eye, when it was found
+};
+struct Blockers {
+    Blocker tri[10];
+    u16 known;
+} g_blockers[256];
+
+inline cXyz sub(const cXyz &a, const cXyz &b) { return cXyz(a.x - b.x, a.y - b.y, a.z - b.z); }
+inline cXyz cross(const cXyz &a, const cXyz &b) { return cXyz(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x); }
+inline float dot(const cXyz &a, const cXyz &b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+
+float side_of(const Blocker &t, const cXyz &p)
 {
-    ++g_rays;
-    dBgS_CamLinChk line;
-    line.Set(&eye, &to, actor);
-    return !dComIfG_Bgsp()->LineCrossNonMoveBG(&line);
+    return dot(cross(sub(t.b, t.a), sub(t.c, t.a)), sub(p, t.a));
 }
 
-// True when some point of the actor's box can be seen.
-bool seen(fopAc_ac_c *actor, Entry &e)
+// The segment from the eye to p crosses the triangle, from the same side as when it was found.
+bool still_blocks(const Blocker &t, const cXyz &p)
+{
+    const cXyz e1 = sub(t.b, t.a), e2 = sub(t.c, t.a), d = sub(p, g_eye);
+    const cXyz h = cross(d, e2);
+    const float det = dot(e1, h);
+    if (det > -1e-4f && det < 1e-4f)
+        return false;
+    const float inv = 1.f / det;
+    const cXyz o = sub(g_eye, t.a);
+    const float u = dot(o, h) * inv;
+    if (u < 0.f || u > 1.f)
+        return false;
+    const cXyz q = cross(o, e1);
+    const float v = dot(d, q) * inv, at = dot(e2, q) * inv;
+    return v >= 0.f && u + v <= 1.f && at > 0.f && at < 1.f && side_of(t, g_eye) * t.side > 0.f;
+}
+
+bool clear_line(cXyz to, fopAc_ac_c *actor, Blockers &memory, int i)
+{
+    ++g_rays;
+    --g_raysLeft;
+    cXyz eye = g_eye;
+    dBgS_CamLinChk line;
+    line.Set(&eye, &to, actor);
+    if (!dComIfG_Bgsp()->LineCrossNonMoveBG(&line))
+        return true;
+    Blocker &t = memory.tri[i];
+    dComIfG_Bgsp()->GetTriPnt(line, &t.a, &t.b, &t.c);
+    t.side = side_of(t, g_eye);
+    memory.known |= u16(1u << i);
+    return false;
+}
+
+// 1: some point of the actor's box can be seen. 0: none. -1: not known yet, no lines left this frame.
+int seen(fopAc_ac_c *actor, Entry &e, Blockers &memory)
 {
     cXyz lo, hi;
     tww_vita_actor_cull_box(actor, &lo, &hi);
     if (hi.x - lo.x > kBig || hi.y - lo.y > kBig || hi.z - lo.z > kBig)
-        return true;
+        return 1;
     const float mx = (lo.x + hi.x) * 0.5f, mz = (lo.z + hi.z) * 0.5f;
     MtxP m = fopAcM_GetMtx(actor);
+    bool unknown = false;
     for (int k = 0; k < 10; ++k) {
         const int i = (e.point + k) % 10;
         cXyz p = i == 8 ? cXyz(mx, hi.y, mz) : i == 9 ? cXyz(mx, lo.y + (hi.y - lo.y) * 0.6f, mz)
@@ -65,16 +116,23 @@ bool seen(fopAc_ac_c *actor, Entry &e)
         if (m != NULL)
             mDoMtx_multVec(m, &p, &w);
         if (k == 0) {
-            const float dx = w.x - g_eye.x, dy = w.y - g_eye.y, dz = w.z - g_eye.z;
-            if (dx * dx + dy * dy + dz * dz < kNear * kNear)
-                return true;
+            const cXyz d = sub(w, g_eye);
+            if (dot(d, d) < kNear * kNear)
+                return 1;
         }
-        if (clear_line(g_eye, w, actor)) {
+        if ((memory.known >> i & 1) && still_blocks(memory.tri[i], w))
+            continue;
+        memory.known &= u16(~(1u << i));
+        if (g_raysLeft <= 0) {
+            unknown = true;
+            continue;
+        }
+        if (clear_line(w, actor, memory, i)) {
             e.point = u8(i);
-            return true;
+            return 1;
         }
     }
-    return false;
+    return unknown ? -1 : 0;
 }
 } // namespace
 
@@ -95,27 +153,43 @@ extern "C" int tww_vita_actor_hidden(fopAc_ac_c *actor, int forced)
             g_jumpFrame = frame;
         g_eye = eye;
         g_frame = frame;
+        g_raysLeft = kRaysPerFrame;
+        // Another room or stage: its scenery is another.
+        static int s_room = -100;
+        const int room = dComIfGp_roomControl_getStayNo();
+        if (room != s_room || frame - g_jumpFrame == 0) {
+            s_room = room;
+            for (Blockers &b : g_blockers)
+                b.known = 0;
+        }
     }
     if (!g_ready || frame - g_jumpFrame < 3)
         return 0;
     const fpc_ProcID id = fopAcM_GetID(actor);
-    Entry &e = g_entries[(u32(id) * 2654435761u) >> 24];
+    const u32 slot = (u32(id) * 2654435761u) >> 24;
+    Entry &e = g_entries[slot];
+    Blockers &memory = g_blockers[slot];
     if (e.id != id) {
         std::memset(&e, 0, sizeof e);
         e.id = id;
         e.name = fopAcM_GetName(actor);
         e.point = 9;
         e.next = frame;
+        memory.known = 0;
     }
     if (s32(frame - e.next) >= 0) {
         const uint64_t t0 = sceKernelGetProcessTimeWide();
         ++g_tests;
-        if (seen(actor, e))
+        // A remembered triangle is asked for again now and then, one point at a time.
+        if (((frame + u32(id)) & 31) == 0)
+            memory.known &= u16(~(1u << ((frame >> 5) % 10)));
+        const int now = seen(actor, e, memory);
+        if (now > 0)
             e.failed = 0;
-        else if (e.failed < 2)
+        else if (now == 0 && e.failed < 2)
             ++e.failed;
-        // Hidden or about to be: again soon. Seen: every few frames, spread by the id.
-        e.next = frame + (e.failed ? 3 : 8 + (u32(id) & 3));
+        // Hidden, about to be or not known: again in the next frame. Seen: every few, spread by the id.
+        e.next = frame + (now > 0 ? 8 + (u32(id) & 3) : 1);
         g_us += unsigned(sceKernelGetProcessTimeWide() - t0);
     }
     if (e.failed < 2)

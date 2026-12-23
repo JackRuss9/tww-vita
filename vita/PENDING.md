@@ -1524,3 +1524,8 @@ Objetivo Initia, puntos 2 y 4: de ~42,5 a 33 ms por imagen.
 - Fotos: encargo del buzón (motivo 01: más de 2000 píxeles y proporción mayor de 0,25).
 - Por qué el alfa no llega a la copia en 04.06 (puede afectar a otros efectos que lean el alfa del EFB).
 - El perfil PGO no da más: el worker baja solo con menos trabajo.
+
+## Tras la 04.08
+
+- Fotos: hecho (04.07). Queda compilar el programa de la copia Z24X8 antes de la primera foto (2,6 s de parón, una vez).
+- Medir los tres puntos de Initia, Taura y el mar: DEFER SKINNED VERTICES ON/OFF donde esté el barco; `rays` y `us` de `vita-hidden-actors`.

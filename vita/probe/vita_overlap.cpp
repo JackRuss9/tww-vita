@@ -18,6 +18,7 @@
 #include "vita_overlap.h"
 #include "JSystem/J3DGraphAnimator/J3DModel.h"
 #include "JSystem/J3DGraphAnimator/J3DModelData.h"
+#include "JSystem/J3DGraphAnimator/J3DSkinDeform.h"
 #include "pc/game_hooks.h"
 
 namespace pc {
@@ -339,6 +340,42 @@ extern "C" void tww_vita_overlap_alone(int why)
     ++g_alone[why & 7];
 }
 
+// 04.08 DEFER SKINNED VERTICES (J3DModel::calc). Only the plain J3DSkinDeform: dBgWDeform's vertices
+// are also collision, read right after. 0: the model waits for the painter, as before.
+extern "C" {
+int tww_vita_defer_skinned = 1; // vita_menu.cpp
+}
+namespace {
+J3DModel* g_deferred[16];
+int g_deferredCount;
+unsigned g_deferredModels, g_deferredUs;
+void deform_deferred()
+{
+    if (g_deferredCount == 0)
+        return;
+    const unsigned start = now_us();
+    for (int i = 0; i < g_deferredCount; ++i)
+        g_deferred[i]->vitaDeform();
+    g_deferredModels += g_deferredCount;
+    g_deferredCount = 0;
+    g_deferredUs += now_us() - start;
+}
+}
+extern "C" int tww_vita_defer_skin(J3DModel* model, J3DSkinDeform* deform)
+{
+    static J3DSkinDeform plain;
+    if (!tww_vita_defer_skinned || sceKernelGetThreadId() != g_gameThread ||
+        *reinterpret_cast<void**>(deform) != *reinterpret_cast<void**>(&plain))
+        return 0;
+    for (int i = 0; i < g_deferredCount; ++i)
+        if (g_deferred[i] == model)
+            return 1;
+    if (g_deferredCount == 16)
+        return 0;
+    g_deferred[g_deferredCount++] = model;
+    return 1;
+}
+
 extern "C" void tww_vita_overlap_join(int cause)
 {
     if (!tww_vita_overlap_active || sceKernelGetThreadId() != g_gameThread)
@@ -354,6 +391,7 @@ extern "C" void tww_vita_overlap_join(int cause)
     take_back();
     tww_vita_pose_release();
     tww_vita_overlap_active = 0;
+    deform_deferred();
     const unsigned us = now_us() - start;
     ++g_joins[cause];
     g_joinUs[cause] += us;
@@ -424,6 +462,8 @@ extern "C" void tww_vita_overlap_report(int fd, void (*log)(int, const char*, ..
     g_phaseCount = 0;
     g_clocked = 0;
     g_poses = g_poseMatrices = g_poseUs = g_poseFull = 0;
+    log(fd, "vita-overlap-deferred enabled=%d models=%.2f us=%u\n", tww_vita_defer_skinned, double(g_deferredModels) / n, g_deferredUs / n);
+    g_deferredModels = g_deferredUs = 0;
     if (g_frames) {
         log(fd, "vita-overlap-joins(n/us) draw_pass=%u/%u late=%u/%u free=%u/%u heap=%u/%u shadow=%u/%u model=%u/%u gx=%u/%u\n",
             g_joins[0], g_joinUs[0] / n, g_joins[1], g_joinUs[1] / n, g_joins[2], g_joinUs[2] / n, g_joins[3], g_joinUs[3] / n,

@@ -61,6 +61,7 @@ extern "C" int aurora_vita_fast_state; // 04.01 aurora command_processor.cpp FAS
 extern "C" int tww_vita_samples; // 04.00 vita_samples.cpp WORKER SAMPLES
 extern "C" int tww_vita_sound_buffer; // 03.98 AI.cpp SOUND BUFFER
 extern "C" int aurora_vita_light_quads; // 03.98 aurora renderer.cpp LIGHT QUADS
+extern "C" int tww_vita_defer_skinned; // 04.08 vita_overlap.cpp
 extern "C" int tww_vita_hidden_actors; // 04.07 vita_hidden.cpp
 extern "C" int tww_vita_picto_photos; // 04.06 vita_photo.cpp
 extern "C" int aurora_vita_native_smoke, aurora_vita_native_depth_filter; // 04.05 aurora command_processor.cpp
@@ -337,6 +338,7 @@ const Item kItems[] = {
     {"cpu_profile", "CPU PROFILE (LOG)", &tww_vita_cpu_profile, kOnOff, 2, ON_OFF, 0},
     {"cut_grass_leaves2", "CUT GRASS LEAVES", &tww_vita_cut_grass_leaves, kLeafModes, 4, LEAVES, 3},
     {"demo_realtime", "CUTSCENES IN REAL TIME", &tww_vita_demo_realtime, kOnOff, 2, ON_OFF, 1},
+    {"defer_skinned", "DEFER SKINNED VERTICES", &tww_vita_defer_skinned, kOnOff, 2, ON_OFF, 1},
     {"draw_distance", "DRAW DISTANCE", &tww_vita_draw_distance, kDistances, 4, PERCENT, 100, -1, 35},
     {"draw_overlap", "DRAW OVERLAP", &tww_vita_draw_overlap, kOverlapModes, 3, OVERLAP, 2},
     {"early_staging", "EARLY DRAW BUFFER RETURN", &g_earlyStaging, kOnOff, 2, ON_OFF, 0},
