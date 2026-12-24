@@ -22787,10 +22787,10 @@ index 5f0bea4..4650080 100644
 +  *retired_kb = unsigned(stats.retired_texture_bytes / 1024);
 +}
 diff --git a/aurora-main/lib/gxm/runtime_shader.cpp b/aurora-main/lib/gxm/runtime_shader.cpp
-index 3591480..6990598 100644
+index 3591480..a7396f8 100644
 --- a/aurora-main/lib/gxm/runtime_shader.cpp
 +++ b/aurora-main/lib/gxm/runtime_shader.cpp
-@@ -1,35 +1,77 @@
+@@ -1,35 +1,79 @@
  #include "runtime_shader.hpp"
 +#include "../gfx/common.hpp"
  #include <aurora/fatal.hpp>
@@ -22830,6 +22830,8 @@ index 3591480..6990598 100644
 +#include <aurora/vita_host_alloc.hpp>
 +
 +extern "C" int tww_vita_core3; // vita_cores.cpp (02.26)
++extern "C" int aurora_vita_compile_two_cores;
++int aurora_vita_compile_two_cores = 1; // 04.27 vita_menu.cpp
 +extern "C" int aurora_vita_compiler_reserve;
 +int aurora_vita_compiler_reserve = 1; // 04.09 vita_menu.cpp SHADER COMPILER RESERVE
  
@@ -22869,7 +22871,7 @@ index 3591480..6990598 100644
  };
  
  struct Store {
-@@ -38,6 +80,15 @@ struct Store {
+@@ -38,6 +82,15 @@ struct Store {
    bool compiler = false;
    bool packLoaded = false;
    shader_pack::Entries pack;
@@ -22885,7 +22887,7 @@ index 3591480..6990598 100644
  };
  
  Store& store() {
-@@ -135,13 +186,74 @@ std::string pack_path() {
+@@ -135,13 +188,74 @@ std::string pack_path() {
    return std::string(Directory) + "/cache.pack";
  }
  
@@ -22960,7 +22962,7 @@ index 3591480..6990598 100644
    std::fprintf(stderr, "MH3 GXM shader cache pack: %lu programs (%lu bytes)\n", static_cast<unsigned long>(s.pack.size()), static_cast<unsigned long>(bytes.size()));
  }
  
-@@ -156,25 +268,369 @@ void append_pack(Key key, uint64_t source, const void* program, size_t size) {
+@@ -156,25 +270,369 @@ void append_pack(Key key, uint64_t source, const void* program, size_t size) {
    std::fclose(file);
  }
  
@@ -23333,7 +23335,7 @@ index 3591480..6990598 100644
    auto found = s.entries.find(key);
  
    if (found != s.entries.end()) {
-@@ -187,36 +643,75 @@ void remember(Store& s, Key key, std::string_view source, std::string_view origi
+@@ -187,36 +645,75 @@ void remember(Store& s, Key key, std::string_view source, std::string_view origi
    const size_t extra = source.size() + origin.size();
  
    if (extra > MaxResidentBytes - s.residentBytes)
@@ -23418,7 +23420,7 @@ index 3591480..6990598 100644
  
      if (fragment != s.entries.end()) {
        // The scalar entry shares source identity but has its own declared output.
-@@ -224,149 +719,1118 @@ const SceGxmProgram* runtime_shader_binary(uint64_t hash, RuntimeShaderStage sta
+@@ -224,149 +721,1140 @@ const SceGxmProgram* runtime_shader_binary(uint64_t hash, RuntimeShaderStage sta
        found = s.entries.find(key);
      }
    }
@@ -23963,7 +23965,12 @@ index 3591480..6990598 100644
 +
 +  size = compiledSize;
 +  candidate.reset(memalign(64, size));
-+
+ 
+-    write_file(binaryPath, candidate.get(), size);
+-    write_text(base.string() + ".version", cacheVersion);
+-    append_pack(key, sourceHash, candidate.get(), size);
+-  } else
+-    std::fprintf(stderr, "MH3 loaded cached GXM shader %s\n", id(hash, stage).c_str());
 +  if (!candidate)
 +    AURORA_THROW(std::bad_alloc());
 +
@@ -23971,12 +23978,7 @@ index 3591480..6990598 100644
 +
 +  if (!valid_program(candidate.get(), size, stage))
 +    AURORA_THROW(std::runtime_error("Runtime GXM compiler returned invalid GXP; Cg/origin saved for " + id(hash, stage)));
- 
--    write_file(binaryPath, candidate.get(), size);
--    write_text(base.string() + ".version", cacheVersion);
--    append_pack(key, sourceHash, candidate.get(), size);
--  } else
--    std::fprintf(stderr, "MH3 loaded cached GXM shader %s\n", id(hash, stage).c_str());
++
 +  (void)binaryPath;
 +}
 +
@@ -24213,8 +24215,8 @@ index 3591480..6990598 100644
 +    return s;
 +  changed = true;
 +  return s.replace(p, from.size(), to);
- }
- 
++}
++
 +// The lit channel without its lights: from the accumulator to the statement that
 +// writes the result, replaced by a constant result.
 +std::string no_lighting(const std::string& cg, bool& changed) {
@@ -24376,7 +24378,7 @@ index 3591480..6990598 100644
 +  }
 +  if (!stopped)
 +    ShaderLog.info("vita-shader-lab done");
-+}
+ }
 +} // namespace lab
 +
 +void* compile_thread(void*) {
@@ -24386,7 +24388,12 @@ index 3591480..6990598 100644
 +#endif
 +  // The third core, below the game, GX worker and audio threads; 02.26: the fourth one
 +  // when CapUnlocker opens it (CORE LAYOUT), so compiles no longer share a core with audio.
-+  if (tww_vita_core3 && sceKernelChangeThreadCpuAffinityMask(SCE_KERNEL_THREAD_ID_SELF, SCE_KERNEL_CPU_MASK_USER_0 << 3) >= 0)
++  // 04.27 SHADERS ON TWO CORES: and what the third one leaves idle, about a third of it. This thread has the
++  // lowest priority of both.
++  if (tww_vita_core3 && aurora_vita_compile_two_cores &&
++      sceKernelChangeThreadCpuAffinityMask(SCE_KERNEL_THREAD_ID_SELF, SCE_KERNEL_CPU_MASK_USER_2 | (SCE_KERNEL_CPU_MASK_USER_0 << 3)) >= 0)
++    ShaderLog.info("vita-shader-compile-thread core=2+3");
++  else if (tww_vita_core3 && sceKernelChangeThreadCpuAffinityMask(SCE_KERNEL_THREAD_ID_SELF, SCE_KERNEL_CPU_MASK_USER_0 << 3) >= 0)
 +    ShaderLog.info("vita-shader-compile-thread core=3");
 +  else
 +    sceKernelChangeThreadCpuAffinityMask(SCE_KERNEL_THREAD_ID_SELF, SCE_KERNEL_CPU_MASK_USER_2);
@@ -24404,8 +24411,21 @@ index 3591480..6990598 100644
 +
 +  for (;;) {
 +    store_changed().wait(lock, [] { return !jobs().empty(); });
-+    Job job = jobs().front();
-+    jobs().pop_front();
++    // 04.27: the quickest first (a GX vertex program takes 5-40 s, any other 1-2), so that what is missing
++    // on the screen comes back sooner; the ones nothing waits for keep going last.
++    size_t pick = 0, best = SIZE_MAX;
++    for (size_t i = 0; i < jobs().size(); ++i) {
++      const Job& j = jobs()[i];
++      const bool slow = j.key.second == RuntimeShaderStage::Vertex && !j.entry->cg && j.entry->origin.find("\"GX Shader") != std::string::npos;
++      const size_t cost = j.entry->source.size() + (slow ? size_t(1) << 24 : 0) + (j.deferrals ? size_t(1) << 25 : 0) +
++                          (j.entry->later ? size_t(1) << 26 : 0);
++      if (cost < best) {
++        best = cost;
++        pick = i;
++      }
++    }
++    Job job = jobs()[pick];
++    jobs().erase(jobs().begin() + std::ptrdiff_t(pick));
 +    if (job.entry->later) {
 +      job.entry->later = false;
 +      g_later.fetch_sub(1, std::memory_order_relaxed);
@@ -24594,7 +24614,7 @@ index 3591480..6990598 100644
 +bool runtime_shaders_broken() { return g_compilerBroken; }
 +
 +bool runtime_shaders_compiling() { return g_inFlight.load(std::memory_order_relaxed) > 0; }
-+
+ 
  void clear_runtime_shaders() noexcept {
    auto& s = store();
 +  std::lock_guard lock(store_mutex());
@@ -24612,6 +24632,10 @@ index 3591480..6990598 100644
 +#ifdef TWW_GXM_RUNTIME_SHADERS
 +extern "C" void aurora_vita_set_async_shaders(int enabled) { aurora::gxm::set_async_runtime_shaders(enabled != 0); }
 +extern "C" int aurora_vita_shaders_compiling() { return aurora::gxm::runtime_shaders_compiling() ? 1 : 0; }
++// 04.27: the ones something on the screen waits for.
++extern "C" int aurora_vita_shaders_waiting() {
++  return std::max(0, aurora::gxm::g_inFlight.load(std::memory_order_relaxed) - aurora::gxm::g_later.load(std::memory_order_relaxed));
++}
 +extern "C" int aurora_vita_shaders_later() { return aurora::gxm::g_later.load(std::memory_order_relaxed); } // 04.25
 +extern "C" void aurora_vita_set_shader_lab(int enabled) {
 +  aurora::gxm::g_shaderLab.store(enabled != 0, std::memory_order_relaxed);

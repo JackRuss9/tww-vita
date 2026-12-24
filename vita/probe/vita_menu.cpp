@@ -51,6 +51,7 @@ void aurora_vita_set_tex_alias(int enabled);      // mh3-aurora-vita-sky-gpu.pat
 void aurora_vita_set_auto_mips(int enabled);      // mh3-aurora-vita-auto-mips.patch
 void aurora_vita_set_fog(int mode);
 int aurora_vita_shaders_compiling();
+int aurora_vita_shaders_waiting(); // 04.27
 extern int tww_vita_fast_grass_enabled;
 extern "C" int aurora_vita_sky_late, aurora_vita_solid_first, aurora_vita_skip_empty_scenes, aurora_vita_skip_display_copy, aurora_vita_skip_final_depth; // 03.89 aurora common.cpp
 extern "C" int tww_vita_static_plants; // 03.87 d_grass.cpp STATIC PLANT BATCHES
@@ -104,6 +105,7 @@ extern "C" int aurora_vita_indirect_lod; // 04.21
 extern "C" int tww_vita_fast_anim; // 04.24
 extern "C" int aurora_vita_native_ropes; // 04.23
 extern "C" void aurora_vita_set_short_tev(int enabled); // 04.25
+extern "C" int aurora_vita_compile_two_cores; // 04.27
 extern "C" int tww_vita_fast_collision; // 04.23
 extern "C" int tww_vita_stencil_shadows;
 extern "C" int tww_vita_mist_one_pass; // 04.23
@@ -235,6 +237,7 @@ volatile int g_titleSparkle = 1; // live
 volatile int g_skipIntro = 0;    // read at start-up: 1 skips the legend and the prologue
 volatile int g_shaderTest = 0;   // read at start-up, diagnostic: 1 flat grey shading, 2 no alpha test, 3 no texture reads, 4 no fog, 5 fog without range adjust, 6 fog without position reads
 int g_shortShaders = 1; // 04.25
+volatile int g_shaderNotice = 1; // 04.27
 volatile int g_gpuTiming = 0;    // live diagnostic: GPU time of each scene (slow)
 volatile int g_renderThread = 1; // 02.54: GPU submission on its own thread (core 2); default since 02.55
 volatile int g_asyncOffscreen = 1; // 02.53: offscreen switches (low-res mist) without FIFO drains
@@ -487,7 +490,9 @@ const Item kItems[] = {
     {"shader_reserve", "SHADER COMPILER RESERVE", &aurora_vita_compiler_reserve, kOnOff, 2, ON_OFF, 1},
     {"shader_dictionary", "SHADER DICTIONARY (LOG)", (volatile int*)&aurora_vita_shader_dictionary, kOnOff, 2, ON_OFF, 0},
     {"shader_lab2", "SHADER LAB (NEXT START)", &g_shaderLab, kOnOff, 2, ON_OFF, 0},
+    {"shader_notice", "SHADER NOTICE", &g_shaderNotice, kOnOff, 2, ON_OFF, 1},
     {"shader_test", "SHADER TEST (NEXT START)", &g_shaderTest, kShaderTests, 7, SHADER_TEST, 0},
+    {"compile_two_cores", "SHADERS ON TWO CORES (NEXT START)", &aurora_vita_compile_two_cores, kOnOff, 2, ON_OFF, 1},
     {"shadow_clear_rect", "SHADOW CLEAR RECT", &tww_vita_shadow_clear_rect, kOnOff, 2, ON_OFF, 1},
     {"shadow_merge_front", "SHADOW MERGE FRONT", &tww_vita_shadow_merge_front, kOnOff, 2, ON_OFF, 1},
     {"shadow_scissor2", "SHADOW SCISSOR", &tww_vita_shadow_scissor, kScissorModes, 3, SCISSOR, 2},
@@ -638,11 +643,11 @@ const MenuList kExtraMenu{"GAME OPTIONS", kExtras, kExtraCount};
 // 04.23: ADVANCED SETTINGS shows what a player may want to change, and what is new. The rest are the port's own techniques,
 // settled long ago: they keep their default, whatever settings.txt says, unless ux0:data/tww/developer.txt exists.
 const char* const kShownKeys[] = {
-    "audio", "auto_mips", "cloud_lowres", "cmpr_clear", "core_layout", "cut_grass_leaves2",
+    "audio", "auto_mips", "cloud_lowres", "cmpr_clear", "compile_two_cores", "core_layout", "cut_grass_leaves2",
     "demo_realtime", "draw_distance", "draw_overlap", "event_realtime", "extra_staging", "fast_anim", "fast_collision",
     "fog", "copy_filter", "grass_density", "hidden_actors", "lowres_fire2", "lowres_mist",
     "lowres_mist_blur", "mist_one_pass", "model_recorder2", "native_ropes", "picto_photos", "real_shadows",
-    "save_state", "shadow_half_rate", "short_shaders", "skip_intro", "skip_videos", "sky_nowait", "sound_buffer",
+    "save_state", "shader_notice", "shadow_half_rate", "short_shaders", "skip_intro", "skip_videos", "sky_nowait", "sound_buffer",
     "stencil_shadows", "study_tour", "title_sparkle", "worker_samples",
 };
 bool g_developer;
@@ -990,6 +995,28 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
                 c.text(x + 8, y + 5, message);
             } else
                 g_message = nullptr;
+        }
+        // 04.27: some objects are missing while their shaders compile, the first time in each place. The last count
+        // stays for a second, so that it does not flicker between one program and the next.
+        if (g_shaderNotice) {
+            static int shown = 0;
+            static uint32_t since = 0;
+            const uint32_t now = uint32_t(sceKernelGetProcessTimeWide() / 1000);
+            if (const int waiting = aurora_vita_shaders_waiting()) {
+                shown = waiting;
+                since = now;
+            } else if (now - since > 1000u)
+                shown = 0;
+            if (shown) {
+                Canvas c{static_cast<volatile uint32_t*>(address), stride, width, height, 0};
+                char line[40];
+                std::snprintf(line, sizeof line, "COMPILING SHADERS: %d", shown);
+                const int tw = int(std::strlen(line)) * kCellW + 8;
+                c.color = 0xff181818;
+                c.rect(8, int(height) - 26, tw, 18);
+                c.color = 0xffffffff;
+                c.text(12, int(height) - 24, line);
+            }
         }
         // Under Aurora's FPS counter: the render size in use (with AUTO, its current step).
         if (g_showFps) {

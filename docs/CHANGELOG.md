@@ -4,9 +4,13 @@ Versions are builds tested on a console; the commits have the details of each. D
 
 ## 04 (December): bosses, castle, cutscenes
 
+- **04.27** SHADER NOTICE: the shaders left to compile, in the lower left corner while something on the screen waits for them. The
+  quick ones go first, and SHADERS ON TWO CORES lets the compiler use what the third core leaves idle. In a first run of 49
+  minutes, 63 of the 287 programs (vertex programs of the characters) took three quarters of the 24 minutes of compiling. Not
+  tried on a console yet.
 - **04.26** Fixed: on a card without compiled shaders the port closed at start-up, because the shader compiler took its memory
   before the game had its own. A message says so if the shader compiler is missing or the disc is another one. LiveArea pictures
-  of our own for the public build. Not tried on a console yet.
+  of our own for the public build. Measured: it starts, and 287 programs compiled without a failure.
 - **04.25** SHORT SHADERS: the programs of the scenery and the characters without the arithmetic that changes nothing. Until the
   console has compiled each short one, which it does behind everything else, the one from before draws. Ropes with a texture and
   Kalle Demos' tentacles leave as groups, each vertex lit once.

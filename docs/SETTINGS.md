@@ -171,6 +171,8 @@ very useful thing to put in a bug report.
 | PICTO BOX PHOTOS | ON | Real photos in the Picto Box, recognised by the people who ask for them. |
 | REAL SHADOWS | FULL | Shadows with the shape of the character: FULL, LIMIT 2 (two at most) or OFF (round shadows only). |
 | SAVE STATE (UP+R / DOWN+L) | ON | Enables the two save-state shortcuts. |
+| SHADER NOTICE | ON | Counts the shaders left to compile in the lower left corner, while something on the screen waits for them. |
+| SHADERS ON TWO CORES (NEXT START) | ON | The shader compiler also uses what the third core leaves idle. |
 | SHADOW SHAPES EVERY 2ND FRAME | ON | The shape of a shadow is redrawn every other frame. |
 | SHORT SHADERS (NEXT START) | ON | Pixel programs without redundant arithmetic. The first time, each one is compiled in the background while the one from before draws. |
 | SKIP INTRO (NEXT START) | OFF | Skips the logos and the opening story. |
