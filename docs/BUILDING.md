@@ -60,7 +60,7 @@ changes in `work/` and applies the patches again; do that after pulling a new ve
 
 ## Optional parts
 
-- **LiveArea pictures.** They are not in the repository. Without them the bubble has the default icon. To make them
+- **LiveArea pictures.** They are not in the repository. Without them the build uses `vita/livearea-default`, drawn for this port. To make them
   from your own artwork:
 
   ```sh

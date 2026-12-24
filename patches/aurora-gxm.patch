@@ -22787,11 +22787,12 @@ index 5f0bea4..4650080 100644
 +  *retired_kb = unsigned(stats.retired_texture_bytes / 1024);
 +}
 diff --git a/aurora-main/lib/gxm/runtime_shader.cpp b/aurora-main/lib/gxm/runtime_shader.cpp
-index 3591480..33d9c74 100644
+index 3591480..6990598 100644
 --- a/aurora-main/lib/gxm/runtime_shader.cpp
 +++ b/aurora-main/lib/gxm/runtime_shader.cpp
-@@ -1,35 +1,76 @@
+@@ -1,35 +1,77 @@
  #include "runtime_shader.hpp"
++#include "../gfx/common.hpp"
  #include <aurora/fatal.hpp>
  #include "shader_cache_pack.hpp"
 +#ifdef __vita__
@@ -22868,7 +22869,7 @@ index 3591480..33d9c74 100644
  };
  
  struct Store {
-@@ -38,6 +79,15 @@ struct Store {
+@@ -38,6 +80,15 @@ struct Store {
    bool compiler = false;
    bool packLoaded = false;
    shader_pack::Entries pack;
@@ -22884,7 +22885,7 @@ index 3591480..33d9c74 100644
  };
  
  Store& store() {
-@@ -135,13 +185,74 @@ std::string pack_path() {
+@@ -135,13 +186,74 @@ std::string pack_path() {
    return std::string(Directory) + "/cache.pack";
  }
  
@@ -22959,7 +22960,7 @@ index 3591480..33d9c74 100644
    std::fprintf(stderr, "MH3 GXM shader cache pack: %lu programs (%lu bytes)\n", static_cast<unsigned long>(s.pack.size()), static_cast<unsigned long>(bytes.size()));
  }
  
-@@ -156,25 +267,364 @@ void append_pack(Key key, uint64_t source, const void* program, size_t size) {
+@@ -156,25 +268,369 @@ void append_pack(Key key, uint64_t source, const void* program, size_t size) {
    std::fclose(file);
  }
  
@@ -23236,11 +23237,16 @@ index 3591480..33d9c74 100644
 +  g_compilerBlock = -1;
 +  ShaderLog.info("vita-shader-compiler-released heap_kb={}", bytes / 1024);
 +}
-+// Largest of 80, 72, 64, 56 or 48 MB that the system still has.
++// The largest of these that the system still has.
 +void* compiler_space_create() {
 +  static void* created;
 +  if (created)
 +    return created; // a compiler restart (02.26) keeps the block
++  // 04.26: not before the game has its memory. On a card without shaders the first compile is one of
++  // Aurora's own programs, before MEM1 and ARAM exist: the block took 80 MB and ARAM found no room, so a
++  // new installation closed at start-up. Until then the compiler uses the newlib heap, still empty.
++  if (gfx::current_frame() < 60)
++    return nullptr;
 +  SceKernelFreeMemorySizeInfo info{};
 +  info.size = sizeof(info);
 +  sceKernelGetFreeMemorySize(&info);
@@ -23248,7 +23254,7 @@ index 3591480..33d9c74 100644
 +  // (48 + 4 did not fit) and the compiler had only its capped share of the game heap: every
 +  // large vertex program stopped there with "fatal internal error" (a7c5abb40565c643_v at the
 +  // 47 MB cap). A 40 MB block plus that share gives it ~85 MB.
-+  static constexpr unsigned kMb[] = {80, 72, 64, 60, 58, 56, 48, 44, 40, 36, 32, 30, 28, 26, 24, 20, 16}; // 04.03: 32 + 12 missed by 1 MB;
++  static constexpr unsigned kMb[] = {48, 44, 40, 36, 32, 30, 28, 26, 24, 20, 16}; // 04.03: 32 + 12 missed by 1 MB;
 +  for (unsigned mb : kMb) {
 +    // 02.33: leave at least 4 MB of user memory (02.32's 60 MB block left 2 MB, and the
 +    // compiler module could not even load: "Missing runtime shader compiler"); 8 MB for the
@@ -23327,7 +23333,7 @@ index 3591480..33d9c74 100644
    auto found = s.entries.find(key);
  
    if (found != s.entries.end()) {
-@@ -187,36 +637,75 @@ void remember(Store& s, Key key, std::string_view source, std::string_view origi
+@@ -187,36 +643,75 @@ void remember(Store& s, Key key, std::string_view source, std::string_view origi
    const size_t extra = source.size() + origin.size();
  
    if (extra > MaxResidentBytes - s.residentBytes)
@@ -23412,7 +23418,7 @@ index 3591480..33d9c74 100644
  
      if (fragment != s.entries.end()) {
        // The scalar entry shares source identity but has its own declared output.
-@@ -224,149 +713,1117 @@ const SceGxmProgram* runtime_shader_binary(uint64_t hash, RuntimeShaderStage sta
+@@ -224,149 +719,1118 @@ const SceGxmProgram* runtime_shader_binary(uint64_t hash, RuntimeShaderStage sta
        found = s.entries.find(key);
      }
    }
@@ -23744,6 +23750,7 @@ index 3591480..33d9c74 100644
 +  // 02.34: no per-program files on the way (cache.pack and glsl.index hold the result);
 +  // the Cg and its origin are written only when a compile fails, for diagnosis.
 +  start_compiler(store());
++  compiler_space_create(); // 04.26: the first compiles may come before there is a block
 +
 +  if (cg.size() > MaxProgramBytes)
 +    AURORA_THROW(std::runtime_error("Runtime Cg source exceeds 1 MiB"));

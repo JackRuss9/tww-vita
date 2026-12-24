@@ -43,7 +43,8 @@ You need a Vita with [HENkaku or h-encore](https://vita.hacks.guide/) and VitaSh
 
    If there are several `.ciso` files in that folder, the port opens the one called `tww.ciso`.
 
-The first visit to each place stutters while its shaders are compiled. They are kept, so it happens once.
+The first visit to each place stutters, and some objects appear late, while its shaders are compiled. They are kept, so it
+happens once.
 
 ## Controls
 
@@ -94,4 +95,4 @@ itself, attach the newest `ux0:data/psp2core-*.psp2dmp` as well.
 - [vitaShaRK](https://github.com/Rinnegatamante/vitaShaRK), [SceShaccCgExt](https://github.com/bythos14/SceShaccCgExt),
   [taiHEN](https://github.com/yifanlu/taiHEN) and [VitaSDK](https://vitasdk.org).
 
-The patches follow the licences of the projects they change. This is a fan project with no relation to Nintendo.
+This repository is under the [GPL-3.0](LICENSE), as the renderer it builds on; the parts of other projects keep their own licences. This is a fan project with no relation to Nintendo.

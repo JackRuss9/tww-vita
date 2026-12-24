@@ -61,7 +61,7 @@ target_include_directories(switchwaker_assets PUBLIC
   "${TWW_SWITCHWAKER_ASSETS}/include"
   "${TWW_AURORA_DIR}/include")
 
-set(TWW_VITA_GAME_VERSION 04.25)
+set(TWW_VITA_GAME_VERSION 04.26)
 set(sw_game "${TWW_SWITCHWAKER_DIR}/game")
 set(sw_native "${TWW_SWITCHWAKER_DIR}/native")
 set(aurora_os "${TWW_AURORA_DIR}/lib/dolphin/os")
@@ -357,6 +357,9 @@ if(TWW_GXM_BUILD_DIR)
   # LiveArea artwork is not kept in git: build it with vita/tools/make_livearea.py
   # into vita/livearea (or point TWW_VITA_LIVEAREA_DIR elsewhere).
   set(TWW_VITA_LIVEAREA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../livearea" CACHE PATH "LiveArea images (icon0/bg/startup/template)")
+  if(NOT EXISTS "${TWW_VITA_LIVEAREA_DIR}/icon0.png")
+    set(TWW_VITA_LIVEAREA_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../livearea-default") # 04.26: drawn for this port
+  endif()
   set(livearea_files)
   if(EXISTS "${TWW_VITA_LIVEAREA_DIR}/icon0.png")
     list(APPEND livearea_files FILE "${TWW_VITA_LIVEAREA_DIR}/icon0.png" sce_sys/icon0.png)
@@ -382,6 +385,8 @@ if(TWW_GXM_BUILD_DIR)
   tww_package_vpk(switchwaker-vita "${TWW_VITA_GAME_VERSION}" "The Wind Waker" UNSAFE
     ${livearea_files} ${shader_bank_files}
     FILE "${TWW_SWITCHWAKER_DIR}/LICENSE" switchwaker-LICENSE.txt
+    FILE "${TWW_SWITCHWAKER_DIR}/THIRD_PARTY.md" THIRD_PARTY.md
+    FILE "${TWW_SWITCHWAKER_DIR}/native/dsp_hle/LICENSE" dolphin-dsp-LICENSE.txt
     FILE "${TWW_GXM_AURORA_DIR}/LICENSE" aurora-LICENSE.txt
     FILE "${TWW_GXM_AURORA_DIR}/../LICENSE" mh3-wii-LICENSE.txt)
 endif()

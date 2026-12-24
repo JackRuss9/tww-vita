@@ -311,6 +311,30 @@ extern "C" void tww_vita_cores_setup();
 extern "C" bool tww_vita_audio_muted();
 extern "C" bool tww_vita_skip_intro();
 
+// 04.26: why the chosen file cannot be played, or null: its first block is always the disc's header.
+static const char *disc_problem()
+{
+    unsigned char magic[4] = {}, header[8] = {};
+    const SceUID file = sceIoOpen(DiscPath, SCE_O_RDONLY, 0);
+    if (file < 0)
+        return nullptr; // the usual path reports it
+    const bool read = sceIoRead(file, magic, sizeof magic) == int(sizeof magic) && sceIoLseek(file, 0x8000, SCE_SEEK_SET) == 0x8000 &&
+                      sceIoRead(file, header, sizeof header) == int(sizeof header);
+    sceIoClose(file);
+    if (!read || std::memcmp(magic, "CISO", 4) != 0)
+        return "THE FILE IS NOT A CISO IMAGE";
+    if (std::memcmp(header, "GZLE01", 6) != 0 || header[7] != 0)
+        return "THIS IS ANOTHER DISC";
+    return nullptr;
+}
+
+static bool file_exists(const char *path)
+{
+    SceIoStat stat;
+    std::memset(&stat, 0, sizeof stat);
+    return sceIoGetstat(path, &stat) >= 0;
+}
+
 // 04.22: any *.ciso (vita_disc_choice.hpp). Without one to open, the reason on the screen until a button is pressed.
 static void find_disc()
 {
@@ -330,6 +354,22 @@ static void find_disc()
     probe_log(game_log, "vita-disc ciso_files=%d chosen=%s\n", choice.count, name ? name : "-");
     if (name) {
         std::snprintf(DiscPath, sizeof DiscPath, "%s/%s", DataDir, name);
+        if (!file_exists("ur0:data/libshacccg.suprx") && !file_exists("ur0:data/external/libshacccg.suprx")) {
+            probe_log(game_log, "vita-no-shader-compiler\n");
+            tww_vita_log_flush();
+            const char *compiler[] = {"LIBSHACCCG.SUPRX IS MISSING", "", "INSTALL IT WITH SHARKBR33D.", "IT GOES IN UR0:DATA/", "",
+                                      "PRESS ANY BUTTON TO CLOSE"};
+            tww_vita_notice(compiler, 6);
+            pc_exit(PC_EXIT_USAGE);
+        }
+        if (const char *problem = disc_problem()) {
+            probe_log(game_log, "vita-disc-problem %s\n", problem);
+            tww_vita_log_flush();
+            const char *wrong[] = {problem, "", "THE PORT NEEDS THE USA DISC REVISION 0 (GZLE01)", "CONVERTED TO CISO", "",
+                                   "PRESS ANY BUTTON TO CLOSE"};
+            tww_vita_notice(wrong, 6);
+            pc_exit(PC_EXIT_DISC);
+        }
         return;
     }
     tww_vita_log_flush();
