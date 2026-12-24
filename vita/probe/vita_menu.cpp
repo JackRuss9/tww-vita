@@ -6,6 +6,8 @@
 // into each finished frame, so it costs the game and GPU nothing.
 
 #include <dolphin/gx/GXAurora.h>
+#include "pc/pc_controls.h"
+#include "pc/pc_qol.h"
 #include <cstdlib>
 #include <psp2/ctrl.h>
 #include <psp2/display.h>
@@ -99,6 +101,7 @@ extern "C" volatile int tww_vita_video_skip; // f_pc_manager.cpp
 extern "C" int tww_vita_video_playing();
 extern "C" int aurora_vita_cmpr_clear; // 04.19
 extern "C" int aurora_vita_indirect_lod; // 04.21
+extern "C" int tww_vita_fast_anim; // 04.24
 extern "C" int aurora_vita_native_ropes; // 04.23
 extern "C" int tww_vita_fast_collision; // 04.23
 extern "C" int tww_vita_stencil_shadows;
@@ -212,6 +215,7 @@ volatile int tww_vita_cheat_ammo = 0;          // magic, arrows and bombs refill
 volatile int tww_vita_cheat_clock_speed = 1;   // 1, 10 or 60 times the game's clock
 volatile int tww_vita_cheat_teleport = 0;      // destination (d_kankyo.cpp kVitaTeleports); action
 volatile int tww_vita_cheat_teleport_serial = 0;
+volatile int tww_vita_cheat_gallery = 0;        // 04.24: the 134 figurines
 volatile int tww_vita_cheat_final_bosses = 0;   // 04.07: event 2D01, for Puppet Ganon and Ganondorf
 volatile int tww_vita_cheat_inventory = 0;      // 03.24: every item and upgrade, once when turned on
 }
@@ -306,7 +310,7 @@ struct AutoRes {
     uint64_t blockedUntil = 0;
 } g_auto;
 
-enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS, WINDFALL_GXM, WEATHER, HOUR, FLOAT_IND, SPEED, PLACE, PROFILE, MEGABYTES, SCISSOR, OVERLAP, LEAVES, MILLISECONDS, SUBMENU, CLOTHES };
+enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS, WINDFALL_GXM, WEATHER, HOUR, FLOAT_IND, SPEED, PLACE, PROFILE, MEGABYTES, SCISSOR, OVERLAP, LEAVES, MILLISECONDS, SUBMENU, CLOTHES, SENSE, SAIL };
 struct Item {
     const char* key;
     const char* label;
@@ -380,6 +384,7 @@ const Item kItems[] = {
     {"copy_filter", "EFB COPY FILTER", &g_copyFilter, kOnOff, 2, ON_OFF, 0},
     {"event_realtime", "EVENTS IN REAL TIME", &tww_vita_event_realtime, kOnOff, 2, ON_OFF, 1},
     {"extra_staging", "EXTRA DRAW BUFFER", &g_extraStaging, kOnOff, 2, ON_OFF, 0},
+    {"fast_anim", "FAST ANIMATIONS", &tww_vita_fast_anim, kOnOff, 2, ON_OFF, 1},
     {"fast_arrays", "FAST ARRAYS", &g_fastArrays, kOnOff, 2, ON_OFF, 1},
     {"fast_collision", "FAST COLLISION", &tww_vita_fast_collision, kOnOff, 2, ON_OFF, 1},
     {"float_tev", "FAST COLOUR MIXING (NEXT START)", &g_floatTev, kOnOff, 2, ON_OFF, 1, -1, -1, 0},
@@ -523,10 +528,61 @@ constexpr int kCount = int(sizeof kItems / sizeof kItems[0]);
 constexpr int kBasicCount = 3; // SHOW FPS, RESOLUTION, SCREEN: the ones a player may want
 volatile int g_submenu = 0;
 const int kNone[] = {0};
+// 04.24: options of SwitchWaker itself (pc_controls.h, pc_qol.h), all off by default as there: the original game.
+volatile int g_aimGyro, g_gyroSense = 100, g_aimStick, g_aimInvert, g_cameraInvertX, g_cameraInvertY;
+volatile int g_qol[PC_QOLS], g_cameraShake, g_heatHaze;
+const int kSenses[] = {100, 150, 200, 300, 50};
+const int kSails[] = {0, PC_QOL_SAIL_WIND, PC_QOL_SAIL_SWIFT, PC_QOL_SAIL_BRISK};
+const Item kControls[] = {
+    {"aim_gyro", "AIM WITH GYROSCOPE", &g_aimGyro, kOnOff, 2, ON_OFF, 0},
+    {"aim_right_stick", "AIM WITH RIGHT STICK", &g_aimStick, kOnOff, 2, ON_OFF, 0},
+    {"gyro_sense", "GYROSCOPE SENSITIVITY", &g_gyroSense, kSenses, 5, SENSE, 100},
+    {"camera_invert_x", "INVERT CAMERA LEFT/RIGHT", &g_cameraInvertX, kOnOff, 2, ON_OFF, 0},
+    {"camera_invert_y", "INVERT CAMERA UP/DOWN", &g_cameraInvertY, kOnOff, 2, ON_OFF, 0},
+    {"aim_invert_y", "INVERT STICK AIM UP/DOWN", &g_aimInvert, kOnOff, 2, ON_OFF, 0},
+};
+const Item kExtras[] = {
+    {"camera_shake", "CAMERA SHAKE", &g_cameraShake, kOnOff, 2, ON_OFF, 0},
+    {"qol_fast_ballad", "FAST BALLAD OF GALES", &g_qol[PC_QOL_FAST_BALLAD], kOnOff, 2, ON_OFF, 0},
+    {"qol_fast_blocks", "FAST BLOCK PUSHING", &g_qol[PC_QOL_FAST_BLOCKS], kOnOff, 2, ON_OFF, 0},
+    {"qol_fast_climb", "FAST CLIMBING AND CRAWLING", &g_qol[PC_QOL_FAST_CLIMB], kOnOff, 2, ON_OFF, 0},
+    {"qol_fast_grapple", "FAST GRAPPLING HOOK", &g_qol[PC_QOL_FAST_GRAPPLE], kOnOff, 2, ON_OFF, 0},
+    {"qol_fast_roll", "FAST ROLL", &g_qol[PC_QOL_FAST_ROLL], kOnOff, 2, ON_OFF, 0},
+    {"qol_fix_bugs", "FIX BUGS OF THE ORIGINAL", &g_qol[PC_QOL_FIX_BUGS], kOnOff, 2, ON_OFF, 0},
+    {"qol_free_boat", "FREE BOAT (NO STORY LIMITS)", &g_qol[PC_QOL_FREE_BOAT], kOnOff, 2, ON_OFF, 0},
+    {"qol_reveal_chart", "FULL SEA CHART", &g_qol[PC_QOL_REVEAL_CHART], kOnOff, 2, ON_OFF, 0},
+    {"heat_haze", "HEAT HAZE", &g_heatHaze, kOnOff, 2, ON_OFF, 0},
+    {"qol_instant_text", "INSTANT TEXT (HOLD CIRCLE)", &g_qol[PC_QOL_INSTANT_TEXT], kOnOff, 2, ON_OFF, 0},
+    {"qol_skip_intro", "NEW GAME WITHOUT THE LEGEND", &g_qol[PC_QOL_SKIP_INTRO], kOnOff, 2, ON_OFF, 0},
+    {"qol_no_song_replay", "NO SONG REPLAYS", &g_qol[PC_QOL_NO_SONG_REPLAY], kOnOff, 2, ON_OFF, 0},
+    {"qol_sail", "SAIL", &g_qol[PC_QOL_SAIL], kSails, 4, SAIL, 0},
+    {"qol_tingle_chests", "TINGLE CHESTS WITH ANY BOMB", &g_qol[PC_QOL_TINGLE_CHESTS], kOnOff, 2, ON_OFF, 0},
+    {"qol_swing_turn", "TURN WHILE SWINGING", &g_qol[PC_QOL_SWING_TURN], kOnOff, 2, ON_OFF, 0},
+};
+constexpr int kControlCount = int(sizeof kControls / sizeof kControls[0]);
+constexpr int kExtraCount = int(sizeof kExtras / sizeof kExtras[0]);
+void apply_switchwaker()
+{
+    pc_aim_gyro_set(g_aimGyro);
+    pc_aim_gyro_sens_set(float(g_gyroSense) / 100.0f);
+    pc_aim_right_stick_set(g_aimStick);
+    pc_aim_invert_y_set(g_aimInvert);
+    pc_camera_invert_x_set(g_cameraInvertX);
+    pc_camera_invert_y_set(g_cameraInvertY);
+    pc_camera_shake_set(g_cameraShake);
+    pc_heat_haze_set(g_heatHaze);
+    static const char* const kSailValues[] = {"0", "swift", "brisk", "wind"};
+    for (int i = 0; i < PC_QOLS; ++i) {
+        const int value = g_qol[i];
+        pc_qol_set(pc_qol_key(PcQol(i)), i == PC_QOL_SAIL ? kSailValues[value & 3] : value ? "1" : "0");
+    }
+}
 const Item kMainItems[] = {
     kItems[0],
     kItems[1],
     kItems[2],
+    {"@controls", "CONTROLS", &g_submenu, kNone, 1, SUBMENU, 0},
+    {"@extras", "GAME OPTIONS", &g_submenu, kNone, 1, SUBMENU, 0},
     {"", "ADVANCED SETTINGS", &g_submenu, kNone, 1, SUBMENU, 0},
 };
 
@@ -555,6 +611,7 @@ const Item kCheats[] = {
     {"weather", "WEATHER", &tww_vita_cheat_weather, kWeathers, 7, WEATHER, 0},
     {"all_songs", "ALL WIND WAKER SONGS", &tww_vita_cheat_songs, kOnOff, 2, ON_OFF, 0},
     {"inventory", "FULL INVENTORY (ALL UPGRADES)", &tww_vita_cheat_inventory, kOnOff, 2, ON_OFF, 0},
+    {"gallery", "NINTENDO GALLERY COMPLETE", &tww_vita_cheat_gallery, kOnOff, 2, ON_OFF, 0},
     {"final_bosses", "PUPPET GANON AND GANONDORF FLAG", &tww_vita_cheat_final_bosses, kOnOff, 2, ON_OFF, 0},
     {"teleport", "TELEPORT (CROSS/SQUARE: GO)", &tww_vita_cheat_teleport, kPlaces, kPlaceCount, PLACE, 0},
 };
@@ -572,12 +629,14 @@ struct MenuList {
     const Item* items;
     int count;
 };
-const MenuList kSettingsMenu{"SETTINGS", kMainItems, kBasicCount + 1};
+const MenuList kSettingsMenu{"SETTINGS", kMainItems, kBasicCount + 3};
+const MenuList kControlMenu{"CONTROLS", kControls, kControlCount};
+const MenuList kExtraMenu{"GAME OPTIONS", kExtras, kExtraCount};
 // 04.23: ADVANCED SETTINGS shows what a player may want to change, and what is new. The rest are the port's own techniques,
 // settled long ago: they keep their default, whatever settings.txt says, unless ux0:data/tww/developer.txt exists.
 const char* const kShownKeys[] = {
     "audio", "auto_mips", "cloud_lowres", "cmpr_clear", "core_layout", "cut_grass_leaves2",
-    "demo_realtime", "draw_distance", "draw_overlap", "event_realtime", "extra_staging", "fast_collision",
+    "demo_realtime", "draw_distance", "draw_overlap", "event_realtime", "extra_staging", "fast_anim", "fast_collision",
     "fog", "copy_filter", "grass_density", "hidden_actors", "lowres_fire2", "lowres_mist",
     "lowres_mist_blur", "mist_one_pass", "model_recorder2", "native_ropes", "picto_photos", "real_shadows",
     "save_state", "shadow_half_rate", "skip_intro", "skip_videos", "sky_nowait", "sound_buffer",
@@ -636,6 +695,9 @@ void save()
             break;
         length += n;
     }
+    for (const MenuList* list : {&kControlMenu, &kExtraMenu})
+        for (int i = 0; i < list->count && length < int(sizeof text) - 64; ++i)
+            length += std::snprintf(text + length, sizeof text - length, "%s=%d\n", list->items[i].key, *list->items[i].value);
     sceIoWrite(file, text, static_cast<SceSize>(length));
     sceIoClose(file);
 }
@@ -692,6 +754,11 @@ void step(const Item& it, int dir)
             ++tww_vita_cheat_time_serial;
         if (it.value != &tww_vita_cheat_teleport)
             save_cheats();
+        return;
+    }
+    if (g_menu == &kControlMenu || g_menu == &kExtraMenu) {
+        apply_switchwaker();
+        save();
         return;
     }
     if (it.value == &g_showFps)
@@ -1030,6 +1097,11 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
             else
                 std::snprintf(v, sizeof v, "%02d:00", *it.value);
         }
+        else if (it.shown == SENSE)
+            std::snprintf(v, sizeof v, "%d%%", *it.value);
+        else if (it.shown == SAIL)
+            std::snprintf(v, sizeof v, "%s", *it.value == PC_QOL_SAIL_WIND ? "WIND BEHIND" : *it.value == PC_QOL_SAIL_SWIFT ? "SWIFT"
+                                             : *it.value == PC_QOL_SAIL_BRISK ? "BRISK" : "ORIGINAL");
         else if (it.shown == GX_MODE)
             std::snprintf(v, sizeof v, "%s", *it.value == 2 ? "FULL" : *it.value ? "ON" : "OFF");
         else if (*it.value == 0)
@@ -1039,16 +1111,20 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
         c.color = *it.value != it.def ? 0xff66ff66 : 0xff999999;  // green: changed from the default
         c.text(x0 + pad + valueCol, y, v);
     }
-    char info[48];
+    char info[64];
     if (&menu == &kAdvancedMenu)
         std::snprintf(info, sizeof info, "LEAVE THESE ALONE TO PLAY. GREEN: CHANGED");
+    else if (&menu == &kControlMenu)
+        std::snprintf(info, sizeof info, "AIMING: BOW, HOOKS, BOOMERANG, TELESCOPE, PHOTOS");
+    else if (&menu == &kExtraMenu)
+        std::snprintf(info, sizeof info, "ALL OFF: THE ORIGINAL GAME");
     else if (&menu == &kAdvancedCheatMenu)
         std::snprintf(info, sizeof info, "THESE CAN SPOIL A SAVED GAME");
     else
         std::snprintf(info, sizeof info, "RENDER %uX%u", aurora_vita_efb_width(), aurora_vita_efb_height());
     c.color = 0xffb3b3b3;
     c.text(x0 + pad, y0 + pad + (shown + 2) * kLineH, info);
-    c.text(x0 + pad, y0 + pad + (shown + 3) * kLineH + kLineH / 2, (&menu == &kAdvancedMenu || &menu == &kAdvancedCheatMenu) ? "CROSS/RIGHT: CHANGE  LEFT: BACK  CIRCLE: RETURN"
+    c.text(x0 + pad, y0 + pad + (shown + 3) * kLineH + kLineH / 2, (&menu == &kAdvancedMenu || &menu == &kAdvancedCheatMenu || &menu == &kControlMenu || &menu == &kExtraMenu) ? "CROSS/RIGHT: CHANGE  LEFT: BACK  CIRCLE: RETURN"
                                                                               : "CROSS/RIGHT: CHANGE  LEFT: BACK  CIRCLE: CLOSE");
     c.text(x0 + pad, y0 + pad + (shown + 4) * kLineH + kLineH / 2, "L/R: PAGE UP/DOWN");
 }
@@ -1066,6 +1142,9 @@ extern "C" void tww_vita_settings_load()
     for (const Item& it : kItems)
         *it.value = it.def;
     list_advanced();
+    for (const MenuList* list : {&kControlMenu, &kExtraMenu})
+        for (int i = 0; i < list->count; ++i)
+            *list->items[i].value = list->items[i].def;
 
     const SceUID file = sceIoOpen(kFile, SCE_O_RDONLY, 0);
     if (file >= 0) {
@@ -1102,9 +1181,21 @@ extern "C" void tww_vita_settings_load()
                             *it.value = value;
                 }
             }
+            for (const MenuList* list : {&kControlMenu, &kExtraMenu})
+                for (int i = 0; i < list->count; ++i) {
+                    const Item& it = list->items[i];
+                    const size_t n = std::strlen(it.key);
+                    int value = 0;
+                    if (std::strncmp(line, it.key, n) || line[n] != '=' || std::sscanf(line + n + 1, "%d", &value) != 1)
+                        continue;
+                    for (int k = 0; k < it.count; ++k)
+                        if (it.choices[k] == value)
+                            *it.value = value;
+                }
             line = next;
         }
     }
+    apply_switchwaker();
     g_studyTour = 0;
     save();
     load_cheats();
@@ -1344,11 +1435,17 @@ extern "C" bool tww_vita_menu_pad(uint32_t buttons)
         }
         return false;
     }
+    if ((pressed & SCE_CTRL_CIRCLE) && (g_menu == &kControlMenu || g_menu == &kExtraMenu)) { // 04.24
+        g_top = 0;
+        g_selected = kBasicCount + (g_menu == &kExtraMenu ? 1 : 0);
+        g_menu = &kSettingsMenu;
+        return true;
+    }
     if ((pressed & SCE_CTRL_CIRCLE) && g_menu == &kAdvancedMenu) { // 04.10: back to the short list
         g_advancedSelected = g_selected;
         g_advancedTop = g_top;
         g_top = 0;
-        g_selected = kBasicCount;
+        g_selected = kBasicCount + 2;
         g_menu = &kSettingsMenu;
         return true;
     }
@@ -1419,6 +1516,10 @@ extern "C" bool tww_vita_menu_pad(uint32_t buttons)
             if (g_menu == &kCheatMenu) {
                 g_menu = &kAdvancedCheatMenu;
                 g_selected = g_advancedCheatSelected;
+                return true;
+            }
+            if (row.key[0] == '@') {
+                g_menu = row.key[1] == 'c' ? &kControlMenu : &kExtraMenu;
                 return true;
             }
             g_menu = &kAdvancedMenu;

@@ -32,9 +32,48 @@ at once. Rows marked **NEXT START** take effect when the game starts again.
 | SHOW FPS | ON, OFF | OFF | Frame rate and render size on the screen. |
 | RESOLUTION | 37, 50, 62, 75, 87, 100%, AUTO | 100% | Render size; 100% is the Vita's 960x544. AUTO lowers it when the GPU falls behind. |
 | SCREEN (NEXT START) | 16:9, 4:3 | 16:9 | 16:9 widens the camera and moves the HUD to the edges. |
+| CONTROLS | | | Aiming with the gyroscope or the right stick, inverted axes (below). |
+| GAME OPTIONS | | | SwitchWaker's quality-of-life options (below). |
 | ADVANCED SETTINGS | | | Picture, sound and the newest techniques (below). |
 
 They are kept in `ux0:data/tww/settings.txt`. Delete the file to go back to the defaults.
+
+### Controls
+
+The aiming options work in every first-person view: bow, hookshot, grappling hook, boomerang, telescope, Picto Box and looking around.
+
+| Setting | Values | Default | |
+|---|---|---|---|
+| AIM WITH GYROSCOPE | ON, OFF | OFF | Turning the console turns the view, on top of the stick. |
+| AIM WITH RIGHT STICK | ON, OFF | OFF | The right stick aims too. In the telescope and the Picto Box its up and down stay as the zoom. |
+| GYROSCOPE SENSITIVITY | 50 to 300% | 100% | At 100% the view turns as much as the console. |
+| INVERT CAMERA LEFT/RIGHT, UP/DOWN | ON, OFF | OFF | The right stick when it moves the camera. |
+| INVERT STICK AIM UP/DOWN | ON, OFF | OFF | On: stick up looks up. The gyroscope is not affected. |
+
+### Game options
+
+They come from SwitchWaker, which took most of them from [BetterWW](https://github.com/WideBoner/betterww) and
+[wwrando](https://github.com/LagoLunatic/wwrando). All off is the original game. They change at once and none writes to the saved game,
+except that the sail sets the wind as the Wind's Requiem does.
+
+| Setting | What it does |
+|---|---|
+| CAMERA SHAKE | Quakes, hits and explosions shake the camera, as on the GameCube. |
+| FAST BALLAD OF GALES | The warp starts without waiting for the boat to rise. |
+| FAST BLOCK PUSHING | Blocks move in 12 frames instead of 20. |
+| FAST CLIMBING AND CRAWLING | Also ladders, vines, ledges and the camera of conversations. |
+| FAST GRAPPLING HOOK | Faster throw and grip. |
+| FAST ROLL | |
+| FIX BUGS OF THE ORIGINAL | Morths falling for ever, the Stalfos that cannot be killed after a Light Arrow and others. |
+| FREE BOAT (NO STORY LIMITS) | The whole sea from the start. Places can be reached before the story expects it. |
+| FULL SEA CHART | The chart shows every sector. |
+| HEAT HAZE | The air wobbles over lava and fire, as on the GameCube. Costs GPU. |
+| INSTANT TEXT (HOLD CIRCLE) | Text appears whole; holding Circle skips it. |
+| NEW GAME WITHOUT THE LEGEND | |
+| NO SONG REPLAYS | Link does not conduct the song again after you play it. |
+| SAIL | ORIGINAL, WIND BEHIND (the wind follows the boat), SWIFT (and twice the speed, as in the HD version) or BRISK (and brakes harder). |
+| TINGLE CHESTS WITH ANY BOMB | No Tingle Tuner needed. |
+| TURN WHILE SWINGING | The left stick turns Link on a rope. |
 
 ## Cheats
 
@@ -117,6 +156,7 @@ very useful thing to put in a bug report.
 | EFB COPY FILTER | OFF | The GameCube's vertical filter on full-screen copies (6.9 instead of 2.7 ms of GPU). |
 | EVENTS IN REAL TIME | ON | A cutscene that owes a whole frame runs its logic once more without drawing it, so the picture stays with the sound. |
 | EXTRA DRAW BUFFER | OFF | A fourth draw buffer. Off: no gain. |
+| FAST ANIMATIONS | ON | The skin of a character multiplies each joint once, and turns of 0 degrees are left out. |
 | FAST COLLISION | ON | Questions to the collision world look only at the objects in it, and triangles out of reach are left out before any arithmetic. |
 | FOG (NEXT START) | FAST | Fog precision: FULL, FAST or OFF. |
 | GRASS DENSITY | 100% | Percentage of grass drawn. 100% is the original. |

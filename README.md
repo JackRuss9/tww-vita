@@ -57,6 +57,8 @@ The first visit to each place stutters while its shaders are compiled. They are 
 | Start | Start | pause |
 | D-pad | D-pad | as on the GameCube |
 
+Aiming with the gyroscope is an option in [Settings > CONTROLS](docs/SETTINGS.md#controls), off by default.
+
 | Hold and press | |
 |---|---|
 | **D-pad right + Square** | [Settings](docs/SETTINGS.md#settings) |

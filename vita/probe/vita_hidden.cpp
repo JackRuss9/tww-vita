@@ -220,6 +220,8 @@ extern "C" volatile int tww_vita_cheat_clothes;
 extern "C" int aurora_vita_cmpr_clear; // 04.19
 extern "C" int tww_vita_sky_nowait; // 04.20
 extern "C" int aurora_vita_indirect_lod; // 04.21
+extern "C" int tww_vita_fast_anim, pc_aim_gyro(void); // 04.24
+extern "C" unsigned tww_vita_envelope_stats[2];
 extern "C" int aurora_vita_native_ropes; // 04.23
 extern "C" void GXVitaNativeRopeStats(unsigned* out2);
 extern "C" const char* GXVitaGxTevText();
@@ -275,6 +277,9 @@ extern "C" void tww_vita_hidden_log(unsigned frames)
     pc::writef(2, "vita-0423 stencil_shadows=%d ready=%d drawn=%u mist_one_pass=%d fast_collision=%d\n", tww_vita_stencil_shadows, aurora_vita_stencil_ready, tww_vita_stencil_shadow_count,
                tww_vita_mist_one_pass, tww_vita_fast_collision);
     tww_vita_stencil_shadow_count = 0;
+    pc::writef(2, "vita-0424 fast_anim=%d envelope_weights=%u products=%u aim_gyro=%d\n", tww_vita_fast_anim, tww_vita_envelope_stats[0],
+               tww_vita_envelope_stats[1], pc_aim_gyro());
+    tww_vita_envelope_stats[0] = tww_vita_envelope_stats[1] = 0;
     {
         unsigned ropes[2];
         GXVitaNativeRopeStats(ropes);

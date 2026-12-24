@@ -61,7 +61,7 @@ target_include_directories(switchwaker_assets PUBLIC
   "${TWW_SWITCHWAKER_ASSETS}/include"
   "${TWW_AURORA_DIR}/include")
 
-set(TWW_VITA_GAME_VERSION 04.23)
+set(TWW_VITA_GAME_VERSION 04.24)
 set(sw_game "${TWW_SWITCHWAKER_DIR}/game")
 set(sw_native "${TWW_SWITCHWAKER_DIR}/native")
 set(aurora_os "${TWW_AURORA_DIR}/lib/dolphin/os")
@@ -188,7 +188,10 @@ if(TWW_BUILD_GAME_OBJECTS)
     "${sw_native}/src/pc/game_hooks/pc_m_do_lib.cpp"
     "${sw_native}/src/pc/features/pc_aspect.cpp"
     "${sw_native}/src/pc/features/pc_controls.cpp"
-    "${sw_native}/src/pc/features/pc_qol.cpp")
+    "${sw_native}/src/pc/features/pc_figurines.cpp"
+    "${sw_native}/src/pc/features/pc_gyro.cpp"
+    "${sw_native}/src/pc/features/pc_qol.cpp"
+    vita_gyro.cpp)
   target_include_directories(tww_vita_sdk PRIVATE "${sw_native}/src/pc")
   set_source_files_properties(vita_prof.cpp PROPERTIES COMPILE_OPTIONS -fno-instrument-functions)
   target_link_libraries(tww_vita_sdk PRIVATE tww_game_headers tww_vita_dsp_hle PUBLIC pthread)

@@ -202,8 +202,6 @@ extern "C" [[noreturn]] void pc_panic(const char *file, int line)
 extern "C" void pc_pad_feed() {}
 extern "C" void pc_pad_read_done() {}
 extern "C" int pc_camera_override(float *, float *) { return 0; }
-extern "C" void pc_aim_gyro_reset() {}
-extern "C" int pc_aim_gyro_turn(int, float *, float *) { return 0; }
 
 // Render at the stock resolution and pace, with one paint per game step.
 extern "C" int pc_frame_split() { return 0; }

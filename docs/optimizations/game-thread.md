@@ -28,6 +28,15 @@ The density is always the original.
 farther than a circle can reach is left out before its square root and divisions; for rays, the test against each box of
 the tree looks for a separating direction instead of cutting the line with six planes. The answers are the same.
 
+## Skeletons
+
+Samples of 04.23 put 5.5-6 ms of a group of Moblins or Darknuts in the animation of their skeletons, out of 8-11. FAST ANIMATIONS (04.24):
+
+- A skin has many weights and each multiplied its joint's matrix by the joint's inverse again. The product is made once per joint.
+- Enemies turn each joint three times by the angles of a reaction to a blow, nearly always 0. A turn of 0 is left out, and the others
+  mix two columns instead of multiplying matrices.
+- Products and copies of matrices use NEON.
+
 ## Waits that protected nothing
 
 Emptying a heap waits until the painter and the GX worker have finished with the models in it. Link empties one at every change of

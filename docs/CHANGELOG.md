@@ -4,11 +4,15 @@ Versions are builds tested on a console; the commits have the details of each. D
 
 ## 04 (December): bosses, castle, cutscenes
 
+- **04.24** Aiming with the gyroscope, and SwitchWaker's own options in the menu: CONTROLS and GAME OPTIONS. NINTENDO GALLERY COMPLETE cheat.
+  FAST ANIMATIONS: over half of an enemy's time was its skeleton. Kalle Demos' tentacles share their colour set-ups. Not tried on a
+  console yet.
 - **04.23** Ganondorf's fight. STENCIL SHADOWS: the volume of each real shadow runs no program and is not cleared; four of them close to
   the camera took ~20 ms of GPU. MIST IN ONE PASS: the mist was drawn twice. FAST COLLISION: every ray and wall check went over 256
   places and all the triangles near; for enemies and everything that walks. NATIVE ROPES: ropes, chains and Kalle Demos' tentacles.
   The water of the last scene (2456 particles) shares its colour set-ups. ADVANCED SETTINGS shows about 35 rows instead of 170; the
-  others need `developer.txt`. Not tried on a console yet.
+  others need `developer.txt`. Measured: the first phase of Ganondorf from 20 to 22 fps, the second from 20 to 24. Colour set-ups were
+  not what the water of the last scene costs.
 - **04.22** The disc can have any name: the only `.ciso` in `ux0:data/tww/` or, with several, `tww.ciso`. If there is none to open,
   a message says so instead of closing. A start without a disc no longer changes the core layout of the next one.
 - **04.21** Sea foam: the detail level of displaced textures comes from the coordinates before the displacement, as on the

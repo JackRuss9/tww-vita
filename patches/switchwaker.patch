@@ -1524,7 +1524,7 @@ index 6d4b5fbb..b07721b8 100644
      GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
  
 diff --git a/game/src/JSystem/J3DGraphAnimator/J3DModel.cpp b/game/src/JSystem/J3DGraphAnimator/J3DModel.cpp
-index c6754b5c..9c4e9228 100644
+index c6754b5c..423801ae 100644
 --- a/game/src/JSystem/J3DGraphAnimator/J3DModel.cpp
 +++ b/game/src/JSystem/J3DGraphAnimator/J3DModel.cpp
 @@ -68,6 +68,10 @@ void J3DModel::initialize() {
@@ -1549,7 +1549,64 @@ index c6754b5c..9c4e9228 100644
  
      if (mpScaleFlagArr == NULL)
          return J3DErrType_OutOfMemory;
-@@ -678,8 +686,30 @@ void J3DModel::update() {
+@@ -507,7 +515,56 @@ void J3DModel::calcAnmMtx() {
+ static f32 J3DUnit01[] = {0.0f, 1.0f};
+ 
+ /* 802EE67C-802EE874       .text calcWeightEnvelopeMtx__8J3DModelFv */
++#if defined(__vita__)
++#include <arm_neon.h>
++extern "C" int tww_vita_fast_anim; // m_Do_mtx.cpp, FAST ANIMATIONS
++extern "C" unsigned tww_vita_envelope_stats[2];
++unsigned tww_vita_envelope_stats[2]; // weights, products made
++#endif
+ void J3DModel::calcWeightEnvelopeMtx() {
++#if defined(__vita__)
++    // 04.24: each weight multiplied its joint's matrix by the joint's inverse again, and a joint is in many of a skin's
++    // weights. The product is made once per joint.
++    if (tww_vita_fast_anim && mModelData->getJointNum() <= 96) {
++        J3DJointTree& tree = mModelData->getJointTree();
++        const int count = tree.getWEvlpMtxNum();
++        if (count == 0)
++            return;
++        const u16* index = tree.getWEvlpMixMtxIndex();
++        const f32* mix = tree.getWEvlpMixWeight();
++        Mtx product[96] __attribute__((aligned(16)));
++        u32 made[3] = {0, 0, 0};
++        unsigned weights = 0, products = 0;
++        for (int e = 0; e < count; e++) {
++            float32x4_t r0 = vdupq_n_f32(0.0f), r1 = r0, r2 = r0;
++            u8 scale = 1;
++            int n = tree.getWEvlpMixMtxNum(e);
++            do {
++                const u32 joint = *index++;
++                const f32 weight = *mix++;
++                if (joint >= 96)
++                    break;
++                if (!(made[joint >> 5] & (1u << (joint & 31)))) {
++                    made[joint >> 5] |= 1u << (joint & 31);
++                    MTXConcat(mpNodeMtx[joint], tree.getInvJointMtx(joint), product[joint]);
++                    products++;
++                }
++                r0 = vmlaq_n_f32(r0, vld1q_f32(product[joint][0]), weight);
++                r1 = vmlaq_n_f32(r1, vld1q_f32(product[joint][1]), weight);
++                r2 = vmlaq_n_f32(r2, vld1q_f32(product[joint][2]), weight);
++                scale &= mpScaleFlagArr[joint];
++                weights++;
++            } while (--n > 0);
++            vst1q_f32(mpWeightEnvMtx[e][0], r0);
++            vst1q_f32(mpWeightEnvMtx[e][1], r1);
++            vst1q_f32(mpWeightEnvMtx[e][2], r2);
++            mpEvlpScaleFlagArr[e] = scale;
++        }
++        tww_vita_envelope_stats[0] += weights;
++        tww_vita_envelope_stats[1] += products;
++        return;
++    }
++#endif
+     __REGISTER MtxP weightAnmMtx;
+     __REGISTER Mtx* worldMtx;
+     __REGISTER Mtx* invMtx;
+@@ -678,8 +735,30 @@ void J3DModel::update() {
      entry();
  }
  
@@ -1580,7 +1637,7 @@ index c6754b5c..9c4e9228 100644
      j3dSys.setModel(this);
  
      if (checkFlag(J3DMdlFlag_SkinPosCpu)) {
-@@ -694,6 +724,9 @@ void J3DModel::calc() {
+@@ -694,6 +773,9 @@ void J3DModel::calc() {
          j3dSys.offFlag(J3DSysFlag_SkinNrmCpu);
      }
  
@@ -1590,7 +1647,7 @@ index c6754b5c..9c4e9228 100644
      mVertexBuffer.frameInit();
  
      if (mpVisibilityManager != NULL)
-@@ -711,7 +744,11 @@ void J3DModel::calc() {
+@@ -711,7 +793,11 @@ void J3DModel::calc() {
      calcAnmMtx();
      calcWeightEnvelopeMtx();
  
@@ -2601,6 +2658,30 @@ index cfff0f36..1d9cdd96 100644
      do_freeAll();
  }
  
+diff --git a/game/src/JSystem/JMath/JMath.cpp b/game/src/JSystem/JMath/JMath.cpp
+index 6d62bbc9..55dd6afc 100644
+--- a/game/src/JSystem/JMath/JMath.cpp
++++ b/game/src/JSystem/JMath/JMath.cpp
+@@ -72,10 +72,19 @@ void JMAQuatLerp(Quaternion* a, Quaternion* b, f32 t, Quaternion* out) {
+         temp.w = b->w;  
+     }
+ 
++#ifdef __vita__
++    // 04.24: in single precision, as the original's paired singles.
++    const f32 rest = 1.0f - t;
++    out->x = rest * a->x + t * temp.x;
++    out->y = rest * a->y + t * temp.y;
++    out->z = rest * a->z + t * temp.z;
++    out->w = rest * a->w + t * temp.w;
++#else
+     out->x = (1.0 - t) * a->x + (f64)t * temp.x;
+     out->y = (1.0 - t) * a->y + (f64)t * temp.y;
+     out->z = (1.0 - t) * a->z + (f64)t * temp.z;
+     out->w = (1.0 - t) * a->w + (f64)t * temp.w;
++#endif
+ }
+ 
+ /* 803012D8-80301350       .text JMAHermiteInterpolation__Ffffffff */
 diff --git a/game/src/JSystem/JParticle/JPADraw.cpp b/game/src/JSystem/JParticle/JPADraw.cpp
 index e614439d..80a446bc 100644
 --- a/game/src/JSystem/JParticle/JPADraw.cpp
@@ -7468,7 +7549,7 @@ index 9aa9740c..b86bca89 100644
  void dGrass_packet_c::calc() {
      dGrass_anm_c* anm = getAnm();
 diff --git a/game/src/d/d_kankyo.cpp b/game/src/d/d_kankyo.cpp
-index 3ee8f701..8fde3261 100644
+index 3ee8f701..d43fe0f6 100644
 --- a/game/src/d/d_kankyo.cpp
 +++ b/game/src/d/d_kankyo.cpp
 @@ -5,6 +5,8 @@
@@ -7498,7 +7579,7 @@ index 3ee8f701..8fde3261 100644
      int bg_index = -1;
      u8 timer = i_tevstr->mInitTimer;
      bool is_full = false;
-@@ -2168,8 +2174,223 @@ BOOL phantomship_wether() {
+@@ -2168,8 +2174,235 @@ BOOL phantomship_wether() {
      return rt;
  }
  
@@ -7548,6 +7629,10 @@ index 3ee8f701..8fde3261 100644
 +};
 +
 +// Returns true when the cheat decides the weather (the game's own weather is skipped).
++// 04.24: every figurine of the Nintendo Gallery (pc_figurines.h; only for a member of it), once each time it is turned on.
++#include "pc/pc_figurines.h"
++extern "C" volatile int tww_vita_cheat_gallery;
++extern "C" void tww_vita_menu_message(const char* text); // vita_menu.cpp
 +extern "C" void tww_vita_state_frame(); // 04.10 vita_state.cpp
 +static bool vita_cheats() {
 +    tww_vita_state_frame();
@@ -7564,6 +7649,14 @@ index 3ee8f701..8fde3261 100644
 +
 +    // Through execItemGet, as a chest would: each item sets its slot, flags and upgrades in order
 +    // (sword -> Master Sword at full power, bow -> fire/ice -> light arrows, bags, wallet, magic).
++    static bool s_galleryGiven = false;
++    if (!tww_vita_cheat_gallery) {
++        s_galleryGiven = false;
++    } else if (!s_galleryGiven && dComIfGp_getPlayer(0) != NULL && !dComIfGp_event_runCheck()) {
++        s_galleryGiven = true;
++        if (pc_figurines_complete() == PC_FIGURINES_NOT_MEMBER)
++            tww_vita_menu_message("NOT A MEMBER OF THE NINTENDO GALLERY YET");
++    }
 +    static bool s_inventoryGiven = false;
 +    if (!tww_vita_cheat_inventory) {
 +        s_inventoryGiven = false;
@@ -7722,7 +7815,7 @@ index 3ee8f701..8fde3261 100644
      static f32 S_time_table[] = {120.0f, 150.0f, 90.0f, 120.0f, 120.0f, 150.0f, 150.0f, 120.0f};
      static u8 S_wether_table[] = {0, 1, 3, 2, 0, 1, 3, 2};
  
-@@ -3263,18 +3484,18 @@ void GxFogSet_Sub(GXColor* pFogColor) {
+@@ -3263,18 +3496,18 @@ void GxFogSet_Sub(GXColor* pFogColor) {
  /* 80196AE4-80196B28       .text GxFog_set__Fv */
  void GxFog_set() {
      GXColor fogColor;
@@ -7747,7 +7840,7 @@ index 3ee8f701..8fde3261 100644
      GxFogSet_Sub(&fogColor);
  }
  
-@@ -3465,7 +3686,7 @@ int dKy_get_schbit_timer() {
+@@ -3465,7 +3698,7 @@ int dKy_get_schbit_timer() {
  
  /* 80197018-80197144       .text dKy_get_seacolor__FP8_GXColorP8_GXColor */
  void dKy_get_seacolor(GXColor* amb, GXColor* dif) {
@@ -7756,7 +7849,7 @@ index 3ee8f701..8fde3261 100644
  #if VERSION == VERSION_DEMO
      amb->r = envLight.mBG1_C0.r;
      amb->g = envLight.mBG1_C0.g;
-@@ -3474,9 +3695,9 @@ void dKy_get_seacolor(GXColor* amb, GXColor* dif) {
+@@ -3474,9 +3707,9 @@ void dKy_get_seacolor(GXColor* amb, GXColor* dif) {
      dif->g = envLight.mBG1_K0.g;
      dif->b = envLight.mBG1_K0.b;
  #else
@@ -7769,7 +7862,7 @@ index 3ee8f701..8fde3261 100644
      if (ambr < 0x00)
          ambr = 0x00;
      if (ambg < 0x00)
-@@ -3493,9 +3714,9 @@ void dKy_get_seacolor(GXColor* amb, GXColor* dif) {
+@@ -3493,9 +3726,9 @@ void dKy_get_seacolor(GXColor* amb, GXColor* dif) {
      amb->g = ambg;
      amb->b = ambb;
  
@@ -10166,6 +10259,72 @@ index 3ee0f44c..18f24f31 100644
      for (i = 0, room = mRoom; i < (s32)ARRAY_SIZE(mRoom); i++, room++) {
          dKy_tevstr_c *tevStr = dComIfGp_roomControl_getTevStr(i);
          GFSetTevColorS10(GX_TEVREG0, tevStr->mColorC0);
+diff --git a/game/src/dolphin/mtx/mtx.c b/game/src/dolphin/mtx/mtx.c
+index efc6f0c5..3221600d 100644
+--- a/game/src/dolphin/mtx/mtx.c
++++ b/game/src/dolphin/mtx/mtx.c
+@@ -45,6 +45,16 @@ void PSMTXIdentity(register Mtx m) {
+ }
+ #endif
+ 
++#ifdef __vita__
++#include <arm_neon.h>
++// 04.24: the same products and sums, four at a time. Every joint of every character goes through these two.
++void C_MTXCopy(const Mtx src, Mtx dst) {
++    const float32x4_t a = vld1q_f32(src[0]), b = vld1q_f32(src[1]), c = vld1q_f32(src[2]);
++    vst1q_f32(dst[0], a);
++    vst1q_f32(dst[1], b);
++    vst1q_f32(dst[2], c);
++}
++#else
+ void C_MTXCopy(const Mtx src, Mtx dst) {
+     ASSERTMSGLINE(250, src, "MTXCopy():  NULL MtxPtr 'src' ");
+     ASSERTMSGLINE(251, dst, "MTXCopy():  NULL MtxPtr 'dst' ");
+@@ -63,6 +73,7 @@ void C_MTXCopy(const Mtx src, Mtx dst) {
+         dst[2][3] = src[2][3];
+     }
+ }
++#endif
+ 
+ #ifdef __MWERKS__
+ asm void PSMTXCopy(const register Mtx src, register Mtx dst) {
+@@ -81,6 +92,28 @@ asm void PSMTXCopy(const register Mtx src, register Mtx dst) {
+ }
+ #endif
+ 
++#ifdef __vita__
++void C_MTXConcat(const Mtx a, const Mtx b, Mtx ab) {
++    const float32x4_t b0 = vld1q_f32(b[0]), b1 = vld1q_f32(b[1]), b2 = vld1q_f32(b[2]);
++    const float32x4_t a0 = vld1q_f32(a[0]), a1 = vld1q_f32(a[1]), a2 = vld1q_f32(a[2]);
++    const float32x4_t last = vsetq_lane_f32(1.0f, vdupq_n_f32(0.0f), 3);
++    float32x4_t r0 = vmulq_lane_f32(b0, vget_low_f32(a0), 0);
++    float32x4_t r1 = vmulq_lane_f32(b0, vget_low_f32(a1), 0);
++    float32x4_t r2 = vmulq_lane_f32(b0, vget_low_f32(a2), 0);
++    r0 = vmlaq_lane_f32(r0, b1, vget_low_f32(a0), 1);
++    r1 = vmlaq_lane_f32(r1, b1, vget_low_f32(a1), 1);
++    r2 = vmlaq_lane_f32(r2, b1, vget_low_f32(a2), 1);
++    r0 = vmlaq_lane_f32(r0, b2, vget_high_f32(a0), 0);
++    r1 = vmlaq_lane_f32(r1, b2, vget_high_f32(a1), 0);
++    r2 = vmlaq_lane_f32(r2, b2, vget_high_f32(a2), 0);
++    r0 = vmlaq_lane_f32(r0, last, vget_high_f32(a0), 1);
++    r1 = vmlaq_lane_f32(r1, last, vget_high_f32(a1), 1);
++    r2 = vmlaq_lane_f32(r2, last, vget_high_f32(a2), 1);
++    vst1q_f32(ab[0], r0);
++    vst1q_f32(ab[1], r1);
++    vst1q_f32(ab[2], r2);
++}
++#else
+ void C_MTXConcat(const Mtx a, const Mtx b, Mtx ab) {
+     Mtx mTmp;
+     MtxP m;
+@@ -114,6 +147,7 @@ void C_MTXConcat(const Mtx a, const Mtx b, Mtx ab) {
+         C_MTXCopy(mTmp, ab);
+     }
+ }
++#endif
+ 
+ #ifdef __MWERKS__
+ asm void PSMTXConcat(const register Mtx a, const register Mtx b, register Mtx ab) {
 diff --git a/game/src/f_op/f_op_actor.cpp b/game/src/f_op/f_op_actor.cpp
 index 14699c50..3c33fd24 100644
 --- a/game/src/f_op/f_op_actor.cpp
@@ -10303,10 +10462,10 @@ index f71ea561..4968c431 100644
      i_iconPic->draw(param_3, param_4 - 1 + g_msgHIO.field_0x6a, param_5, param_5, false, false, false);
  
 diff --git a/game/src/f_pc/f_pc_manager.cpp b/game/src/f_pc/f_pc_manager.cpp
-index 8bad81c5..60f688b8 100644
+index 8bad81c5..afee9c6b 100644
 --- a/game/src/f_pc/f_pc_manager.cpp
 +++ b/game/src/f_pc/f_pc_manager.cpp
-@@ -41,8 +41,187 @@
+@@ -41,8 +41,189 @@
  #endif
  #include "assets/font_data.h"
  
@@ -10320,10 +10479,12 @@ index 8bad81c5..60f688b8 100644
 +// 04.00 WORKER SAMPLES (vita_samples.cpp) for this thread: a process's name (0x1000 in its draw
 +// call), or 0x2000 + the stage of the frame.
 +extern "C" volatile unsigned tww_vita_game_zone;
++extern "C" volatile unsigned tww_vita_game_part; // c_bg_s.cpp
 +struct VitaGameZone {
 +    unsigned prev;
-+    explicit VitaGameZone(unsigned zone) : prev(tww_vita_game_zone) { tww_vita_game_zone = zone; }
-+    ~VitaGameZone() { tww_vita_game_zone = prev; }
++    // 04.24: no part of the last process stays (another thread asking the collision could leave one).
++    explicit VitaGameZone(unsigned zone) : prev(tww_vita_game_zone) { tww_vita_game_zone = zone; tww_vita_game_part = 0; }
++    ~VitaGameZone() { tww_vita_game_zone = prev; tww_vita_game_part = 0; }
 +};
 +
 +// 03.93 DRAW OVERLAP (vita_overlap.h, vita_overlap.cpp): the painter beside the actors.
@@ -10494,7 +10655,7 @@ index 8bad81c5..60f688b8 100644
      return fpcDw_Execute((base_process_class*)i_proc);
  }
  
-@@ -53,6 +232,13 @@ BOOL fpcM_DrawIterater(fpcM_DrawIteraterFunc i_drawIterFunc) {
+@@ -53,6 +234,13 @@ BOOL fpcM_DrawIterater(fpcM_DrawIteraterFunc i_drawIterFunc) {
  
  /* 8003E370-8003E390       .text fpcM_Execute__FPv */
  BOOL fpcM_Execute(void* i_proc) {
@@ -10508,7 +10669,7 @@ index 8bad81c5..60f688b8 100644
      return fpcEx_Execute((base_process_class*)i_proc);
  }
  
-@@ -267,9 +453,77 @@ int checkDvdCondition() {
+@@ -267,9 +455,77 @@ int checkDvdCondition() {
      return l_dvdError;
  }
  
@@ -10586,7 +10747,7 @@ index 8bad81c5..60f688b8 100644
  
  #if VERSION == VERSION_DEMO
      cAPIGph_Painter();
-@@ -279,7 +533,14 @@ void fpcM_Management(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack
+@@ -279,7 +535,14 @@ void fpcM_Management(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack
          return;
  
  #if VERSION > VERSION_DEMO
@@ -10601,7 +10762,7 @@ index 8bad81c5..60f688b8 100644
  #endif
      fpcDt_Handler();
      if (!fpcPi_Handler())
-@@ -291,7 +552,23 @@ void fpcM_Management(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack
+@@ -291,7 +554,23 @@ void fpcM_Management(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack
      if (callBack1 != NULL)
          callBack1();
  
@@ -10625,7 +10786,7 @@ index 8bad81c5..60f688b8 100644
  #if TARGET_PC
      // COS_FPS60_TEST (game_hooks.h, docs/FPS60_PLAN.md step A): paint A is presented here, after
      // the logic, which ran while Aurora's GX worker translated it (presented right after the paint,
-@@ -305,9 +582,17 @@ void fpcM_Management(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack
+@@ -305,9 +584,17 @@ void fpcM_Management(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack
      pc_fps60_models_draw_begin();
  #endif
      fpcDw_Handler((fpcDw_HandlerFuncFunc)fpcM_DrawIterater, (fpcDw_HandlerFunc)fpcM_Draw);
@@ -11541,7 +11702,7 @@ index b1938b22..c63ffc30 100644
  }
 +#endif
 diff --git a/game/src/m_Do/m_Do_mtx.cpp b/game/src/m_Do/m_Do_mtx.cpp
-index ec84c911..68941a40 100644
+index ec84c911..3c0b57ba 100644
 --- a/game/src/m_Do/m_Do_mtx.cpp
 +++ b/game/src/m_Do/m_Do_mtx.cpp
 @@ -10,11 +10,16 @@
@@ -11561,7 +11722,71 @@ index ec84c911..68941a40 100644
  
  mDoMtx_stack_c mDoMtx_stack;
  
-@@ -298,6 +303,11 @@ void mDoMtx_MtxToRot(const Mtx m, csXyz* o_rot) {
+@@ -84,6 +89,24 @@ void mDoMtx_ZXYrotM(Mtx mtx, s16 x, s16 y, s16 z) {
+     }
+ }
+ 
++#ifdef __vita__
++// 04.24 FAST ANIMATIONS (vita_menu.cpp). A turn about an axis only mixes two columns, and none is needed for an
++// angle of 0, which is what most joints of an enemy ask for, three times each.
++extern "C" int tww_vita_fast_anim;
++int tww_vita_fast_anim = 1;
++template <int I, int J>
++static inline void vita_rotate_columns(Mtx mtx, s16 angle, f32 sine) {
++    if (angle == 0)
++        return;
++    const f32 cosine = JMASCos(angle);
++    for (int r = 0; r < 3; r++) {
++        const f32 a = mtx[r][I], b = mtx[r][J];
++        mtx[r][I] = a * cosine + b * sine;
++        mtx[r][J] = b * cosine - a * sine;
++    }
++}
++#endif
++
+ /* 8000CD28-8000CD88       .text mDoMtx_XrotS__FPA4_fs */
+ void mDoMtx_XrotS(Mtx mtx, s16 x) {
+     f32 l_cos = JMASCos(x);
+@@ -107,6 +130,12 @@ void mDoMtx_XrotS(Mtx mtx, s16 x) {
+ 
+ /* 8000CD88-8000CDC8       .text mDoMtx_XrotM__FPA4_fs */
+ void mDoMtx_XrotM(Mtx mtx, s16 x) {
++#ifdef __vita__
++    if (tww_vita_fast_anim) {
++        vita_rotate_columns<1, 2>(mtx, x, JMASSin(x));
++        return;
++    }
++#endif
+     Mtx tmp;
+     mDoMtx_XrotS(tmp, x);
+     mDoMtx_concat(mtx, tmp, mtx);
+@@ -135,6 +164,12 @@ void mDoMtx_YrotS(Mtx mtx, s16 y) {
+ 
+ /* 8000CE28-8000CE68       .text mDoMtx_YrotM__FPA4_fs */
+ void mDoMtx_YrotM(Mtx mtx, s16 y) {
++#ifdef __vita__
++    if (tww_vita_fast_anim) {
++        vita_rotate_columns<0, 2>(mtx, y, -JMASSin(y));
++        return;
++    }
++#endif
+     Mtx tmp;
+     mDoMtx_YrotS(tmp, y);
+     mDoMtx_concat(mtx, tmp, mtx);
+@@ -163,6 +198,12 @@ void mDoMtx_ZrotS(Mtx mtx, s16 z) {
+ 
+ /* 8000CEC8-8000CF08       .text mDoMtx_ZrotM__FPA4_fs */
+ void mDoMtx_ZrotM(Mtx mtx, s16 z) {
++#ifdef __vita__
++    if (tww_vita_fast_anim) {
++        vita_rotate_columns<0, 1>(mtx, z, JMASSin(z));
++        return;
++    }
++#endif
+     Mtx tmp;
+     mDoMtx_ZrotS(tmp, z);
+     mDoMtx_concat(mtx, tmp, mtx);
+@@ -298,6 +339,11 @@ void mDoMtx_MtxToRot(const Mtx m, csXyz* o_rot) {
  
  /* 8000D74C-8000D7CC       .text push__14mDoMtx_stack_cFv */
  bool mDoMtx_stack_c::push() {
@@ -11573,7 +11798,7 @@ index ec84c911..68941a40 100644
      if (next >= end) {
          JUT_ASSERT(723, next < end)
          return false;
-@@ -309,6 +319,11 @@ bool mDoMtx_stack_c::push() {
+@@ -309,6 +355,11 @@ bool mDoMtx_stack_c::push() {
  
  /* 8000D7CC-8000D850       .text pop__14mDoMtx_stack_cFv */
  bool mDoMtx_stack_c::pop() {
