@@ -1,5 +1,6 @@
 #include <psp2/kernel/threadmgr.h>
 #include "gpu.h"
+#include "vita_disc_choice.hpp"
 #include "vita_dvd_platform.h"
 #include "pc_internal.h"
 #include "pc/pc_qol.h"
@@ -9,6 +10,7 @@
 
 #include <aurora/dvd.h>
 #include <dolphin/os.h>
+#include <psp2/io/dirent.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
@@ -37,7 +39,7 @@ extern "C" int tww_vita_gxm_init(SceUID log, int argc, char **argv);
 
 namespace {
 constexpr char DataDir[] = "ux0:data/tww";
-constexpr char DiscPath[] = "ux0:data/tww/WindWaker.ciso";
+char DiscPath[320] = ""; // find_disc()
 SceUID game_log = -1;
 
 
@@ -253,6 +255,9 @@ void probe_log(SceUID log, const char *format, ...)
     va_end(arguments);
 }
 
+extern "C" void tww_vita_cores_cancel(); // vita_cores.cpp
+extern "C" void tww_vita_notice(const char* const* lines, int count); // vita_menu.cpp
+
 namespace pc {
 Config gConfig;
 
@@ -273,7 +278,11 @@ void discMessage(const char *format, ...)
     probe_log(game_log, "\n");
 }
 
-[[noreturn]] void exitDisc() { pc_exit(PC_EXIT_DISC); }
+[[noreturn]] void exitDisc()
+{
+    tww_vita_cores_cancel(); // not the core layout's fault
+    pc_exit(PC_EXIT_DISC);
+}
 }
 
 extern "C" void tww_vita_watchdog_note(const char *milestone);
@@ -302,8 +311,38 @@ extern "C" void tww_vita_cores_setup();
 extern "C" bool tww_vita_audio_muted();
 extern "C" bool tww_vita_skip_intro();
 
+// 04.22: any *.ciso (vita_disc_choice.hpp). Without one to open, the reason on the screen until a button is pressed.
+static void find_disc()
+{
+    tww_disc::Choice choice;
+    const SceUID dir = sceIoDopen(DataDir);
+    if (dir >= 0) {
+        SceIoDirent entry;
+        std::memset(&entry, 0, sizeof entry);
+        while (sceIoDread(dir, &entry) > 0) {
+            if (!SCE_S_ISDIR(entry.d_stat.st_mode))
+                choice.add(entry.d_name);
+            std::memset(&entry, 0, sizeof entry);
+        }
+        sceIoDclose(dir);
+    }
+    const char *name = choice.name();
+    probe_log(game_log, "vita-disc ciso_files=%d chosen=%s\n", choice.count, name ? name : "-");
+    if (name) {
+        std::snprintf(DiscPath, sizeof DiscPath, "%s/%s", DataDir, name);
+        return;
+    }
+    tww_vita_log_flush();
+    const char *none[] = {"NO DISC FOUND", "", "COPY YOUR GAME, AS A .CISO FILE, TO", "UX0:DATA/TWW/", "", "PRESS ANY BUTTON TO CLOSE"};
+    const char *many[] = {"MORE THAN ONE .CISO FILE IN UX0:DATA/TWW/", "", "LEAVE ONLY ONE, OR NAME THE ONE TO PLAY", "TWW.CISO", "",
+                          "PRESS ANY BUTTON TO CLOSE"};
+    tww_vita_notice(choice.count ? many : none, 6);
+    pc_exit(PC_EXIT_DISC);
+}
+
 extern "C" void pc_harness_init(int, char **)
 {
+    find_disc(); // before the core layout notes this start as pending
     // Settings first: COS_ASPECT must be set before the game reads it.
     tww_vita_settings_load();
     tww_vita_cores_setup();  // before any helper thread starts

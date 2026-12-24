@@ -34,12 +34,14 @@ You need a Vita with [HENkaku or h-encore](https://vita.hacks.guide/) and VitaSh
    ```
 
 3. **The game.** Install the VPK with VitaShell.
-4. **The disc.** Convert your disc image to **CISO** and copy it as `ux0:data/tww/WindWaker.ciso`. With
+4. **The disc.** Convert your disc image to **CISO** and copy it to `ux0:data/tww/`, with any name. With
    [Wiimms ISO Tools](https://wit.wiimm.de/):
 
    ```sh
-   wit copy --ciso your-disc.iso WindWaker.ciso
+   wit copy --ciso your-disc.iso tww.ciso
    ```
+
+   If there are several `.ciso` files in that folder, the port opens the one called `tww.ciso`.
 
 The first visit to each place stutters while its shaders are compiled. They are kept, so it happens once.
 
@@ -68,7 +70,7 @@ Everything is in `ux0:data/tww/`:
 
 | File | |
 |---|---|
-| `WindWaker.ciso` | your disc |
+| `*.ciso` | your disc. With several, `tww.ciso` |
 | `gczelda.card` | the game's own saves; `gczelda.bak` is the previous copy |
 | `state.bin` | the save state; `state.bak` is the one before |
 | `settings.txt`, `cheats.txt` | the menus. Delete them for the defaults |

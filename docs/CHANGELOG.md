@@ -4,6 +4,8 @@ Versions are builds tested on a console; the commits have the details of each. D
 
 ## 04 (December): bosses, castle, cutscenes
 
+- **04.22** The disc can have any name: the only `.ciso` in `ux0:data/tww/` or, with several, `tww.ciso`. If there is none to open,
+  a message says so instead of closing. A start without a disc no longer changes the core layout of the next one.
 - **04.21** Sea foam: the detail level of displaced textures comes from the coordinates before the displacement, as on the
   GameCube (INDIRECT DETAIL LEVEL). The last rows of the picture, under the telescope's frame, are black. The ship's wake in one
   draw (SHIP WAKE IN ONE DRAW). Fixed: a block of rain or mist could reach the worker cut in two, and a frame lost draws (seen in

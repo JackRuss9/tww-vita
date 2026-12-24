@@ -108,6 +108,14 @@ extern "C" void tww_vita_cores_setup()
                fallback ? " (fallback: the last MH3 start did not reach the game)" : "");
 }
 
+// 04.22: a start that ends for another reason (the disc cannot be opened) does not count as a failed one.
+extern "C" void tww_vita_cores_cancel()
+{
+    if (g_pending)
+        sceIoRemove(kPending);
+    g_pending = false;
+}
+
 // Every presented frame; 120 frames (the DSP boot hang came before the first one)
 // make the start count as good. 01.95-01.97 waited 600, and a start closed before
 // that (a quick look at the title screen) made the next one fall back to CLASSIC.

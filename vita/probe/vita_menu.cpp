@@ -8,8 +8,10 @@
 #include <dolphin/gx/GXAurora.h>
 #include <cstdlib>
 #include <psp2/ctrl.h>
+#include <psp2/display.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/kernel/sysmem.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -798,6 +800,43 @@ struct Canvas {
     }
 };
 
+} // namespace
+
+// 04.22: a message on a plain screen, before the graphics start; returns when a button is pressed and released.
+extern "C" void tww_vita_notice(const char* const* lines, int count)
+{
+    constexpr unsigned W = 960, H = 544, Size = 2u << 20;
+    const SceUID block = sceKernelAllocMemBlock("tww_notice", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, Size, nullptr);
+    void* base = nullptr;
+    if (block < 0 || sceKernelGetMemBlockBase(block, &base) < 0)
+        return;
+    Canvas c{static_cast<volatile uint32_t*>(base), W, W, H, 0xff201008};
+    c.rect(0, 0, W, H);
+    c.color = 0xffffffff;
+    for (int i = 0; i < count; ++i)
+        c.text((int(W) - int(std::strlen(lines[i])) * kCellW) / 2, int(H) / 2 - count * 14 + i * 28, lines[i]);
+    SceDisplayFrameBuf frame{};
+    frame.size = sizeof frame;
+    frame.base = base;
+    frame.pitch = W;
+    frame.pixelformat = SCE_DISPLAY_PIXELFORMAT_A8B8G8R8;
+    frame.width = W;
+    frame.height = H;
+    sceDisplaySetFrameBuf(&frame, SCE_DISPLAY_SETBUF_NEXTFRAME);
+    for (bool released = false, pressed = false;;) {
+        sceDisplayWaitVblankStart();
+        SceCtrlData pad{};
+        sceCtrlPeekBufferPositive(0, &pad, 1);
+        if (pad.buttons == 0) {
+            if (pressed)
+                break;
+            released = true;
+        } else if (released)
+            pressed = true;
+    }
+}
+
+namespace {
 // Display callback thread (core 3): reads the menu state, writes nothing back.
 // 04.10: a line at the bottom of the screen for two seconds (vita_state.cpp).
 volatile bool g_skipPrompt = false; // 04.17
