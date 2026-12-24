@@ -1,0 +1,49 @@
+# Changelog
+
+Versions are builds tested on a console; the commits have the details of each. Dates are of 2026.
+
+## 04 (December): bosses, castle, cutscenes
+
+- **04.16** Particles cut to the visible part of their texture. Sorted flames reach the worker in blocks. SHOW FPS off by default.
+- **04.15** Drawing on another core in cutscenes too. Cutscenes keep time with the sound. Flames sorted by texture, faster mist and
+  ripples.
+- **04.14** Puppet Ganon's reflection drawn once per part.
+- **04.13** Fixed: black screen in the Puppet Ganon fight, from the boomerang's trail. Hair and strings drawn in groups.
+- **04.12** Hair and strings as native strips.
+- **04.11** Native fire. Fixed: crash on entering Puppet Ganon's room.
+- **04.10** Save states. Short settings menu. Companions no longer appear in the Jalhalla and Molgera fights.
+- **04.09** Mist at low resolution under the motion blur. Memory reserve for the shader compiler; fixes invisible enemies in Molgera's
+  room.
+- **04.07-04.08** Actors behind scenery are not drawn. Picto Box subjects are recognised.
+- **04.06** Picto Box photos. New compiler profile.
+- **04.05** Native smoke and depth filter.
+- **04.04** Fixed: invisible Stalfos in the Wind Temple.
+- **04.00-04.03** Sampling profiler; audio leaves the painter's core; more memory for the compiler.
+
+## 03 (December): leaving GX
+
+- **03.93-03.98** DRAW OVERLAP: the game computes a frame while another core draws the previous one. Sound without cuts. LIGHT QUADS.
+- **03.87-03.92** Sky after the ground, fewer passes and copies, static plant batches. New compiler profile.
+- **03.80-03.86** Ten matrices a draw for plants, faster lists, pipelines and registers, models on two cores, sleeping threads.
+- **03.73-03.78** Native matrices and state lists.
+- **03.55-03.72** Shadows cut to their footprint, fog per vertex, faster vertex lighting.
+- **03.38-03.51** Immediate quads, fog, lighting and several combiner stages in native quads. Asynchronous log.
+- **03.11-03.36** Native HUD, materials, particles and weather.
+- **03.00-03.08** Teleport, study tour, half-size clouds, stars and lava in one draw.
+
+## 02 (late November, December): every place reachable
+
+- **02.92-02.99** Cheats menu, GPU counters, new compiler profile.
+- **02.69-02.91** Prepared models and materials, tracked texture writes, particles joined.
+- **02.36-02.68** Half-precision shaders, cheaper fog and alpha tests, cutscenes by the clock. Fixed: warp jars and Picto Box.
+- **02.00-02.35** Room geometry kept in GPU memory, prepared materials, longer sessions.
+
+## 01 (November): first steps
+
+- **01.60-01.99** Sound, 16:9, background shader compilation, button icons, the GX worker's own core, first compiler profile.
+- **01.42-01.59** Clocks, settings menu, resolution, GX on a second core, grass in one draw per room.
+- **01.36-01.41** First quest, saves, minimap.
+- **01.15-01.35** Start-up, disc, first frame, title and file select.
+
+Before that the repository held a different port, over the Super Mario Sunshine PC port, up to finishing Outset Island on PC. It is
+still in the history, up to commit `9c38a48`.

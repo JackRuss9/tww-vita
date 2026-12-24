@@ -41,7 +41,7 @@ foreach(input IN ITEMS
   "${TWW_AURORA_DIR}/include/dolphin/dvd.h"
   "${TWW_SWITCHWAKER_ASSETS}/include/assets/cos_assets.h")
   if(NOT EXISTS "${input}")
-    message(FATAL_ERROR "Missing ${input}. Set the source and stub paths described in vita/README.md.")
+    message(FATAL_ERROR "Missing ${input}. Set the source and stub paths described in docs/BUILDING.md.")
   endif()
 endforeach()
 file(STRINGS "${TWW_SWITCHWAKER_ASSETS}/include/assets/cos_assets.h" tww_usa_assets

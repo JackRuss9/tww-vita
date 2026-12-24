@@ -1,11 +1,15 @@
-# downloaded by build.sh / build-pc.sh
-/tww
-/sms-port
-/deps
-# builds and test runs
+# sources and builds (scripts/)
+/work/
 /build*/
-/run-pc/
-/tww-pc.log
-
-# LiveArea artwork (built locally with vita/tools/make_livearea.py)
-vita/livearea/
+__pycache__/
+# LiveArea artwork, made locally with vita/tools/make_livearea.py
+/vita/livearea/
+# never in git: anything from the disc or the console
+*.ciso
+*.iso
+*.rvz
+*.vpk
+*.psp2dmp
+cache.pack
+glsl.index
+tww.log
