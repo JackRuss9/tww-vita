@@ -70,7 +70,7 @@ changes in `work/` and applies the patches again; do that after pulling a new ve
 
 - **Shader bank.** The console compiles each shader the first time it is needed and keeps it in
   `ux0:data/tww/shaders`. `GAME_ARGS=-DTWW_VITA_SHADER_BANK_DIR=<directory>` packs the `cache.pack` and `glsl.index` of
-  your own console into your build. Do not distribute it.
+  your own console into your build. The released builds bring one: GPU programs written by the port, with no data of the game.
 
 - **Profile.** `GAME_ARGS=-DTWW_VITA_PGO=generate` builds the training version: it writes
   `ux0:data/tww/pgo.stream`, to be read with `arm-vita-eabi-gcov-tool merge-stream`. `vita/tools/merge_pgo.py` joins an

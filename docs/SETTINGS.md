@@ -205,7 +205,7 @@ called `developer.txt` in `ux0:data/tww/`. Without it, they are neither shown no
 | AUTO SLOW-SCENE DIAG (LOG) | OFF | Turns GPU TIMING on by itself in very slow scenes. |
 | BACKGROUND SHADERS | ON | New shaders compile on another thread; the object appears when they are ready. |
 | BULK VERTICES (SEA) | ON | Large vertex runs (the sea) are written in one go. |
-| BUNDLED SHADER BANK (NEXT START) | ON | Uses a shader bank packed in the VPK, if the build has one. The public build has none. |
+| BUNDLED SHADER BANK (NEXT START) | ON | A card without compiled shaders starts from the ones packed in the VPK. The released builds bring them. |
 | CARRY CLEARED DEPTH | ON | A depth buffer known to be clear is cleared, not loaded, when the pass goes on. |
 | CLEAR DEPTH FIRST | ON | Depth clears are joined to the start of the pass. |
 | CLOUD COMPOSITE FIT | ON | LOW-RES CLOUDS are mixed only over the rectangle they cover. |

@@ -43,8 +43,9 @@ You need a Vita with [HENkaku or h-encore](https://vita.hacks.guide/) and VitaSh
 
    If there are several `.ciso` files in that folder, the port opens the one called `tww.ciso`.
 
-The first visit to each place stutters, and some objects appear late, while its shaders are compiled: a small text in the
-lower left corner counts the ones left. They are kept, so it happens once.
+The released build brings most shaders compiled. The ones that are missing compile while you play: until then some objects
+appear late, and a small text in the lower left corner counts the ones left. They are kept, so it happens once. A build of your
+own brings none, and its first hour has many.
 
 ## Controls
 
