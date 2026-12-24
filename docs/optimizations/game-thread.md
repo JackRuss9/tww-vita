@@ -23,6 +23,18 @@ The density is always the original.
   Link, enemies, large objects or anything within 500 units, nor in cutscenes.
 - Collision passes of actors at rest leave early.
 
+## Waits that protected nothing
+
+Emptying a heap waits until the painter and the GX worker have finished with the models in it. Link empties one at every change of
+animation, and those only hold animation tracks, which no draw reads. While Hyrule Castle gets its colour back he did it in every
+picture, 15 ms each time. The Great Deku Tree is skinned by the CPU, and waited 15 ms for the painter not to draw
+vertices being written; the engine already kept two copies of them, so the painter now draws the other one (both 04.17).
+
+## Molgera's sand
+
+The arena is a grid of 4225 vertices that moves every frame, with 8192 collision planes: 15-25 ms. The arithmetic is the same, without a
+matrix and several calls per vertex, and the lists of ground triangles, always equal, are made once (04.17, not measured).
+
 ## Compiler
 
 GCC with a **profile** recorded on the console over Outset, the sea in all weathers, dungeons, bosses and towns

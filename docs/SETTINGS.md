@@ -3,6 +3,7 @@
 - [Opening the menus](#opening-the-menus)
 - [Settings](#settings)
 - [Cheats](#cheats)
+- [Skipping cutscenes](#skipping-cutscenes)
 - [Save states](#save-states)
 - [Advanced settings](#advanced-settings)
 
@@ -39,24 +40,41 @@ They are kept in `ux0:data/tww/settings.txt`. Delete the file to go back to the 
 
 | Cheat | |
 |---|---|
-| ALL WIND WAKER SONGS | The baton and its six songs. |
-| WEATHER | Sun, clouds, light rain, rain, storm or thunder; GAME leaves it to the game. |
-| TIME OF DAY | Jumps to the chosen hour. |
-| STOP THE CLOCK | The hour does not change. |
-| FAVOURABLE WIND | The wind blows from behind while you sail. |
 | CLOCK SPEED | Time passes 1, 10 or 60 times as fast. |
+| FAVOURABLE WIND | The wind blows from behind while you sail. |
 | INFINITE HEALTH | |
 | INFINITE MAGIC AND AMMO | |
+| LINK CLOTHES | HERO: the green tunic. BLUE: the clothes of the start of the game. GAME: the ones the story says. Only the look changes; it is not saved in your game. |
+| STOP THE CLOCK | The hour does not change. |
+| TIME OF DAY | Jumps to the chosen hour. |
+| WEATHER | Sun, clouds, light rain, rain, storm or thunder; GAME leaves it to the game. |
+| ADVANCED CHEATS | The ones below. |
+
+**ADVANCED CHEATS** can spoil a saved game:
+
+| Cheat | |
+|---|---|
+| ALL WIND WAKER SONGS | The baton and its six songs. |
 | FULL INVENTORY (ALL UPGRADES) | Every item and upgrade. |
 | PUPPET GANON AND GANONDORF FLAG | The story flag of the final fights. Needed to teleport to them; it also changes other scenes to how they are late in the story. |
 | TELEPORT | Choose a place with left and right and press Cross or Square: towns, dungeons, bosses. |
 
 They are kept in `ux0:data/tww/cheats.txt`.
 
-- Cheats write to your game. **Save on another file before trying them.**
+- The advanced ones write to your game. **Save on another file before trying them.**
 - With the complete Triforce, Hyrule Castle is as it is late in the story: no enemies in the hall and flames
   in the throne room. Without FULL INVENTORY you meet the castle of the first visit.
 - Teleporting skips what the story does on the way, so characters or doors may be missing.
+
+## Skipping cutscenes
+
+Press **START** during a cutscene. A box asks: **Cross** skips it, **Circle** goes back to it. The scene does not stop
+meanwhile, and the box closes by itself after eight seconds.
+
+Nothing is jumped over: the game runs the cutscene as fast as it can on a black screen, so the items, the story and
+the place you end up in are the ones it leaves. A long one takes some seconds. It stops at a change of area; if another cutscene
+follows there, press START again. It works in the ones driven by a script (the large ones), not in short events such as
+opening a chest. It can be turned off in ADVANCED SETTINGS, SKIP VIDEOS WITH START.
 
 ## Save states
 
@@ -129,6 +147,8 @@ very useful thing to put in a bug report.
 | FAST MIST | ON | Mist sprites travel in blocks and those with zero alpha are left out. |
 | FAST PIPELINE LOOKUP | ON | Finds the pipeline of a draw from the state that changed. |
 | FAST REGISTERS | ON | Direct decoding of the GX register writes that matter. |
+| FAST SAND (MOLGERA) | ON | The arena's moving sand and its collision, calculated without a call and a matrix per vertex. |
+| FAST SMOKE | ON | Lights and fog of the smoke puffs are prepared once per group. |
 | FAST STRIPS | ON | Consecutive strips are joined. |
 | FAST TEXCOORDS (NEXT START) | PIXEL | A cheaper way to compute texture coordinates in shaders: OFF, PIXEL or VERTEX. |
 | FAST VERTEX LIGHTING | ON | Faster lighting of vertices sent one by one. |
@@ -146,6 +166,7 @@ very useful thing to put in a bug report.
 | GPU TIMING (SLOW, LOG) | OFF | Times each GPU pass by itself. Lowers the frame rate. |
 | GRASS DENSITY | 100% | Percentage of grass drawn. 100% is the original. |
 | GRASS PALETTE | ON | Grass uses ten matrices a draw, so that ten times fewer draws are needed. |
+| GROUP PARTICLES | ON | Particles with the same or moving textures reach the worker together, not one by one. |
 | GX BATCH | 16 KB | Bytes gathered before waking the GX worker. |
 | GX QUEUE | 1 frame | Frames the game may be ahead of the GX worker. |
 | GX THREAD (NEXT START) | FULL | Translates GX on its own core: OFF, ON or FULL (the end of the frame too). |
@@ -156,6 +177,7 @@ very useful thing to put in a bug report.
 | LAVA BUBBLES IN ONE DRAW | ON | Dragon Roost Cavern: 224 bubbles in one draw. |
 | LIGHT QUADS | ON | A smaller shader for native quads that need no alpha test. |
 | LINE GROUPS | ON | The strips of one object (Moblin manes, strings) share state, lights and vertices. |
+| LINK ANIMATIONS WITHOUT WAITING | ON | Changing Link's animation does not wait for the GX worker. |
 | LINK NATIVE | ON | Link's materials through the native path. |
 | LIST CENSUS (LOG) | OFF | Counts repeated display lists. |
 | LOW-RES CLOUDS | ON | Sky cloud sprites at half size. |
@@ -191,6 +213,7 @@ very useful thing to put in a bug report.
 | NATIVE TRANSLUCENT SHAPES | ON | Translucent room shapes through the native path. |
 | NATIVE VERTEX LIGHTING | ON | Lighting of native quads. |
 | NATIVE WEATHER (RAIN/SNOW) | ON | Rain, snow, ash and dust as native quads. |
+| ONE LOGIC PASS IN CUTSCENES | ON | Cutscenes that follow the clock by themselves do not repeat the logic to keep up. |
 | PAIR FRAMEBUFFER COPIES | OFF | Joins two framebuffer copies of the same picture. Off: rarely applies. |
 | PARAM BUFFER (NEXT START) | 16 MB | Size of the GPU's parameter buffer. |
 | PICTO BOX PHOTOS | ON | Real photos in the Picto Box, recognised by the people who ask for them. |
@@ -219,6 +242,7 @@ very useful thing to put in a bug report.
 | SHADOW SHAPES EVERY 2ND FRAME | ON | The shape of a shadow is redrawn every other frame. |
 | SHADOWS IN OWN TARGET | ON | Shadow shapes are drawn in their own small target instead of the frame. |
 | SHARE TEXTURE READS | ON | A shader that samples a texture twice at one place reads it once. |
+| SKINNED MODELS WITHOUT WAITING | ON | Models skinned by the CPU are calculated beside the painter, which draws the other half of a double buffer. |
 | SKIP DISPLAY COPY | ON | Avoids the copy to the GameCube display buffer. |
 | SKIP EMPTY SCENES | ON | GPU passes with nothing in them are not submitted. |
 | SKIP FINAL DEPTH STORE | ON | Depth nobody reads is not written to memory. |
@@ -228,6 +252,7 @@ very useful thing to put in a bug report.
 | SKIP OFF-SCREEN SHAPES | ON | Model shapes outside the view are not sent. |
 | SKIP REPEATED GX STATE | ON | Register writes with the value already set are dropped. |
 | SKIP UNUSED COPIES | ON | Framebuffer copies nobody samples are not made. |
+| SKIP VIDEOS WITH START | ON | START in a cutscene offers to skip it. |
 | SKY AFTER GROUND | ON | The sky is drawn after the solid world, only where it shows. |
 | SKY CLOUDS ALPHA SKIP | ON | Cloud sprites with zero alpha are left out. |
 | SLEEPING THREADS | ON | Idle game threads sleep instead of polling. |

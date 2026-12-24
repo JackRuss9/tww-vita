@@ -39,6 +39,11 @@ A particle whose colour combiner reduces to *black + (white - black) x texture* 
 - **Sorted flames.** Each flame is at its own frame of the texture animation, so nearly every one was a draw. Light
   that is only added gives the same sum in any order: they are drawn texture by texture (372 → 114 draws a frame).
 
+A block of particles was cut whenever something other than a colour came between two of them. In the boss fights, 1200 blocks a frame had
+1.6 quads each and took 12-19 of the worker's 40 ms. Two things cut them: each particle loaded its texture again even
+if it was the same, and moving textures loaded a matrix each. Since 04.17 the first is left out and the second goes into
+the corners' coordinates.
+
 ## Immediate quads, lines and hair
 
 What the game draws vertex by vertex is examined when the draw ends: four vertices with a simple material become a native

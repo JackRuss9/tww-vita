@@ -57,10 +57,10 @@ index 00000000..6fbdafa0
 +#endif
 +#endif
 diff --git a/game/include/JSystem/J3DGraphAnimator/J3DModel.h b/game/include/JSystem/J3DGraphAnimator/J3DModel.h
-index d58a982d..3bf0c774 100644
+index d58a982d..b41670d4 100644
 --- a/game/include/JSystem/J3DGraphAnimator/J3DModel.h
 +++ b/game/include/JSystem/J3DGraphAnimator/J3DModel.h
-@@ -193,12 +193,39 @@ private:
+@@ -193,12 +193,40 @@ private:
      /* 0x0CC */ J3DVertexBuffer mVertexBuffer;
      /* 0x104 */ J3DVisibilityManager * mpVisibilityManager;
  
@@ -77,6 +77,7 @@ index d58a982d..3bf0c774 100644
 +    }
 +    MtxP getPaintAnmMtx(int idx) { return mpPaintNodeMtx[idx]; }
 +    MtxP getPaintWeightAnmMtx(int idx) { return mpPaintWeightMtx[idx]; }
++    bool vitaHasSkinDeform() const { return mpSkinDeform != NULL; } // 04.17
 +    void setPaintMtx(Mtx* node, Mtx* weight) {
 +        mpPaintNodeMtx = node;
 +        mpPaintWeightMtx = weight;
@@ -123,6 +124,36 @@ index 676f47b3..bc7bc3b3 100644
  
  void J3DFifoLoadNrmMtxImm(Mtx, u32);
  void J3DFifoLoadNrmMtxImm3x3(Mtx33, u32);
+diff --git a/game/include/JSystem/J3DGraphBase/J3DVertex.h b/game/include/JSystem/J3DGraphBase/J3DVertex.h
+index ada8c21f..5118a8a8 100644
+--- a/game/include/JSystem/J3DGraphBase/J3DVertex.h
++++ b/game/include/JSystem/J3DGraphBase/J3DVertex.h
+@@ -148,6 +148,25 @@ private:
+     /* 0x2C */ void* mCurrentVtxPos;
+     /* 0x30 */ void* mCurrentVtxNrm;
+     /* 0x34 */ GXColor* mCurrentVtxCol;
++#ifdef __vita__
++public:
++    // 04.17 SKINNED MODELS WITHOUT WAITING (J3DModel::calc): the arrays the painter draws while the game thread
++    // makes the next ones in the other half of the double buffer.
++    void vitaPaint(bool on) {
++        mPaintVtx[0] = mCurrentVtxPos;
++        mPaintVtx[1] = mCurrentVtxNrm;
++        mPaintVtx[2] = mCurrentVtxCol;
++        mPainting = on;
++    }
++    bool vitaTwoBuffers(bool pos, bool nrm) const {
++        return (!pos || (mTransformedVtxPosArray[0] != NULL && mTransformedVtxPosArray[1] != NULL)) &&
++               (!nrm || (mTransformedVtxNrmArray[0] != NULL && mTransformedVtxNrmArray[1] != NULL));
++    }
++
++private:
++    void* mPaintVtx[3];
++    bool mPainting = false;
++#endif
+ };  // Size: 0x38
+ 
+ struct VertexNormal {
 diff --git a/game/include/JSystem/JKernel/JKRExpHeap.h b/game/include/JSystem/JKernel/JKRExpHeap.h
 index 4a3cd235..51e23ca0 100644
 --- a/game/include/JSystem/JKernel/JKRExpHeap.h
@@ -188,6 +219,34 @@ index fe228fd5..73f26632 100644
  #endif
  
  private:
+diff --git a/game/include/d/actor/d_a_player_main.h b/game/include/d/actor/d_a_player_main.h
+index 938f3b5e..04602a91 100644
+--- a/game/include/d/actor/d_a_player_main.h
++++ b/game/include/d/actor/d_a_player_main.h
+@@ -984,6 +984,9 @@ public:
+     BOOL jointCB0(int);
+     BOOL jointCB1();
+     JKRHeap* setAnimeHeap(JKRSolidHeap*);
++#ifdef __vita__
++    void vitaClothes(); // 04.17 cheat LINK'S CLOTHES
++#endif
+     JKRHeap* setItemHeap();
+     void setBlurPosResource(u16);
+     J3DAnmTransform* getItemAnimeResource(u16);
+diff --git a/game/include/d/d_bg_w_hf.h b/game/include/d/d_bg_w_hf.h
+index 14aecf3e..8a843a96 100644
+--- a/game/include/d/d_bg_w_hf.h
++++ b/game/include/d/d_bg_w_hf.h
+@@ -33,6 +33,9 @@ public:
+     /* 0xC8 */ BE(u16)* mC8;
+     /* 0xCC */ int m_gridx;
+     /* 0xD0 */ int m_gridz;
++#ifdef __vita__
++    bool mVitaClassified = false; // 04.17 d_bg_w_hf.cpp
++#endif
+ };  // Size: 0xD4
+ 
+ #endif /* D_BG_W_HF_H */
 diff --git a/game/include/d/d_demo.h b/game/include/d/d_demo.h
 index 022138eb..77daef05 100644
 --- a/game/include/d/d_demo.h
@@ -1409,7 +1468,7 @@ index 6d4b5fbb..b07721b8 100644
      GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
  
 diff --git a/game/src/JSystem/J3DGraphAnimator/J3DModel.cpp b/game/src/JSystem/J3DGraphAnimator/J3DModel.cpp
-index c6754b5c..a583fd56 100644
+index c6754b5c..9c4e9228 100644
 --- a/game/src/JSystem/J3DGraphAnimator/J3DModel.cpp
 +++ b/game/src/JSystem/J3DGraphAnimator/J3DModel.cpp
 @@ -68,6 +68,10 @@ void J3DModel::initialize() {
@@ -1434,12 +1493,14 @@ index c6754b5c..a583fd56 100644
  
      if (mpScaleFlagArr == NULL)
          return J3DErrType_OutOfMemory;
-@@ -678,8 +686,23 @@ void J3DModel::update() {
+@@ -678,8 +686,30 @@ void J3DModel::update() {
      entry();
  }
  
 +#if defined(__vita__)
 +extern "C" int tww_vita_defer_skin(J3DModel* model, J3DSkinDeform* deform); // vita_overlap.cpp
++extern "C" int tww_vita_pose_ready(), tww_vita_skin_nowait;
++int tww_vita_skin_nowait = 1; // vita_menu.cpp
 +#endif
  /* 802EE8C0-802EEA2C       .text calc__8J3DModelFv */
  void J3DModel::calc() {
@@ -1450,7 +1511,12 @@ index c6754b5c..a583fd56 100644
 +    // painter: it draws the old ones, and nobody else reads them. It waited ~10 ms wherever the boat is.
 +    const bool deferred = __builtin_expect(tww_vita_overlap_active, 0) && mpDeformData == NULL && mpSkinDeform != NULL &&
 +        !getModelData()->checkFlag(J3DMdlDataFlag_ConcatView) && tww_vita_defer_skin(this, mpSkinDeform);
-+    if (__builtin_expect(tww_vita_overlap_active, 0) && !deferred &&
++    // 04.17 SKINNED MODELS WITHOUT WAITING: the painter has its own copy of the joints (04.03) and now of the vertex
++    // array pointers, and the CPU skinning writes the other half of a double buffer. The Great Deku Tree
++    // (its skin is also its collision, so it can not be made later) waited 15 ms a frame.
++    const bool apart = tww_vita_skin_nowait && mpDeformData == NULL && tww_vita_pose_ready() &&
++        (mpSkinDeform == NULL || mVertexBuffer.vitaTwoBuffers(checkFlag(J3DMdlFlag_SkinPosCpu), checkFlag(J3DMdlFlag_SkinNrmCpu)));
++    if (__builtin_expect(tww_vita_overlap_active, 0) && !deferred && !apart &&
 +        (mpDeformData != NULL || mpSkinDeform != NULL || checkFlag(J3DMdlFlag_SkinPosCpu | J3DMdlFlag_SkinNrmCpu) ||
 +         getModelData()->checkFlag(J3DMdlDataFlag_ConcatView)))
 +        tww_vita_overlap_join(TWW_JOIN_MODEL);
@@ -1458,7 +1524,7 @@ index c6754b5c..a583fd56 100644
      j3dSys.setModel(this);
  
      if (checkFlag(J3DMdlFlag_SkinPosCpu)) {
-@@ -694,6 +717,9 @@ void J3DModel::calc() {
+@@ -694,6 +724,9 @@ void J3DModel::calc() {
          j3dSys.offFlag(J3DSysFlag_SkinNrmCpu);
      }
  
@@ -1468,7 +1534,7 @@ index c6754b5c..a583fd56 100644
      mVertexBuffer.frameInit();
  
      if (mpVisibilityManager != NULL)
-@@ -711,7 +737,11 @@ void J3DModel::calc() {
+@@ -711,7 +744,11 @@ void J3DModel::calc() {
      calcAnmMtx();
      calcWeightEnvelopeMtx();
  
@@ -2091,6 +2157,35 @@ index 943e53b1..b619af0a 100644
  Mtx J3DSys::mCurrentMtx;
  Vec J3DSys::mCurrentS;
  Vec J3DSys::mParentS;
+diff --git a/game/src/JSystem/J3DGraphBase/J3DVertex.cpp b/game/src/JSystem/J3DGraphBase/J3DVertex.cpp
+index accf2876..9163edb9 100644
+--- a/game/src/JSystem/J3DGraphBase/J3DVertex.cpp
++++ b/game/src/JSystem/J3DGraphBase/J3DVertex.cpp
+@@ -10,6 +10,9 @@
+ #include "JSystem/J3DGraphAnimator/J3DJointTree.h"
+ #include "JSystem/JKernel/JKRHeap.h"
+ #include "global.h"
++#ifdef __vita__
++#include "vita_overlap.h"
++#endif
+ 
+ /* 802D9D24-802D9D9C       .text __ct__13J3DVertexDataFv */
+ J3DVertexData::J3DVertexData() {
+@@ -113,6 +116,14 @@ J3DVertexBuffer::~J3DVertexBuffer() {
+ 
+ /* 802D9ECC-802D9EF0       .text setArray__15J3DVertexBufferCFv */
+ void J3DVertexBuffer::setArray() const {
++#ifdef __vita__
++    if (mPainting && tww_vita_on_painter()) {
++        j3dSys.setVtxPos(mPaintVtx[0]);
++        j3dSys.setVtxNrm(mPaintVtx[1]);
++        j3dSys.setVtxCol((GXColor*)mPaintVtx[2]);
++        return;
++    }
++#endif
+     j3dSys.setVtxPos(mCurrentVtxPos);
+     j3dSys.setVtxNrm(mCurrentVtxNrm);
+     j3dSys.setVtxCol(mCurrentVtxCol);
 diff --git a/game/src/JSystem/JAudio/JAIAnimation.cpp b/game/src/JSystem/JAudio/JAIAnimation.cpp
 index 3922d41e..441acd23 100644
 --- a/game/src/JSystem/JAudio/JAIAnimation.cpp
@@ -2451,10 +2546,10 @@ index cfff0f36..1d9cdd96 100644
  }
  
 diff --git a/game/src/JSystem/JParticle/JPADraw.cpp b/game/src/JSystem/JParticle/JPADraw.cpp
-index e614439d..d2de2ed9 100644
+index e614439d..80a446bc 100644
 --- a/game/src/JSystem/JParticle/JPADraw.cpp
 +++ b/game/src/JSystem/JParticle/JPADraw.cpp
-@@ -812,6 +812,65 @@ void JPADraw::setChildClipBoard() {
+@@ -812,6 +812,85 @@ void JPADraw::setChildClipBoard() {
      }
  }
  
@@ -2466,7 +2561,27 @@ index e614439d..d2de2ed9 100644
 +extern "C" int tww_vita_particle_sort;
 +extern "C" unsigned tww_vita_particle_sort_stats[4]; // emitters, particles, texture changes before, after
 +int tww_vita_particle_sort = 1;
-+int tww_vita_sorted_tex = -2; // the texture loaded in the sorted loop; -2: outside it
++int tww_vita_sorted_tex = -2; // the texture loaded in the particles' loop; -2: outside it
++// 04.17 GROUP PARTICLES (vita_menu.cpp): while an emitter's particles are drawn, a texture that is loaded already
++// is not loaded again, and moving textures come with their coordinates done (JPADrawVisitor.cpp). Nothing
++// is then left between two particles but their colours, and they reach the GX worker as one block.
++extern "C" int tww_vita_particle_groups;
++int tww_vita_particle_groups = 1;
++int tww_vita_baked_mtx = -1; // -1 the matrix is loaded; 0 baked, the identity not loaded yet; 1 loaded
++extern "C" unsigned tww_vita_particle_group_stats[2]; // textures not loaded again, matrices baked
++unsigned tww_vita_particle_group_stats[2];
++struct VitaParticleGroup {
++    VitaParticleGroup() {
++        if (tww_vita_particle_groups) {
++            tww_vita_sorted_tex = -1;
++            tww_vita_baked_mtx = 0;
++        }
++    }
++    ~VitaParticleGroup() {
++        tww_vita_sorted_tex = -2;
++        tww_vita_baked_mtx = -1;
++    }
++};
 +unsigned tww_vita_particle_sort_stats[4];
 +static JPABaseParticle* s_vitaSorted[1024];
 +static int vita_sort_particles(const JPADrawContext& dc, JSUList<JPABaseParticle>* list) {
@@ -2520,13 +2635,15 @@ index e614439d..d2de2ed9 100644
  /* 8026B938-8026BC2C       .text drawParticle__7JPADrawFv */
  void JPADraw::drawParticle() {
      field_0xc2 &= ~0x02;
-@@ -836,6 +895,15 @@ void JPADraw::drawParticle() {
+@@ -836,6 +915,17 @@ void JPADraw::drawParticle() {
          mpExecEmtrPVis[i]->exec(&dc);
  
      JSUList<JPABaseParticle> * activeParticles = dc.pbe->getParticleList();
 +#ifdef __vita__
++    VitaParticleGroup vitaGroup;
 +    if (const int sorted = vita_sort_particles(dc, activeParticles)) {
-+        tww_vita_sorted_tex = s_vitaSorted[0]->mpCallBack2 == NULL ? -1 : -2;
++        if (s_vitaSorted[0]->mpCallBack2 == NULL)
++            tww_vita_sorted_tex = -1;
 +        for (int k = 0; k < sorted; k++)
 +            for (s32 i = 0; i < execPtclVisNum; i++)
 +                mpExecPtclVis[i]->exec(&dc, s_vitaSorted[k]);
@@ -2536,8 +2653,18 @@ index e614439d..d2de2ed9 100644
      if (dc.pbsp->getListOrder() == 0) {
          for (JSULink<JPABaseParticle> * link = activeParticles->getFirst(); link != NULL; link = link->getNext()) {
              JPABaseParticle * ptcl = (JPABaseParticle*)link->getObject();
+@@ -936,6 +1026,9 @@ void JPADraw::zDrawParticle() {
+         mpExecEmtrPVis[i]->exec(&dc);
+ 
+     JSUList<JPABaseParticle> * activeParticles = dc.pbe->getParticleList();
++#ifdef __vita__
++    VitaParticleGroup vitaGroup;
++#endif
+     if (dc.pbsp->getListOrder() == 0) {
+         for (JSULink<JPABaseParticle> * link = activeParticles->getFirst(); link != NULL; link = link->getNext()) {
+             JPABaseParticle * ptcl = (JPABaseParticle*)link->getObject();
 diff --git a/game/src/JSystem/JParticle/JPADrawVisitor.cpp b/game/src/JSystem/JParticle/JPADrawVisitor.cpp
-index 0e513c17..c343ba1e 100644
+index 0e513c17..9ac3f411 100644
 --- a/game/src/JSystem/JParticle/JPADrawVisitor.cpp
 +++ b/game/src/JSystem/JParticle/JPADrawVisitor.cpp
 @@ -15,6 +15,34 @@
@@ -2575,13 +2702,44 @@ index 0e513c17..c343ba1e 100644
  #include "dolphin/mtx/mtx.h"
  #include "dolphin/mtx/mtxvec.h"
  #include "JSystem/JUtility/JUTAssert.h"
-@@ -280,9 +308,21 @@ void JPADrawExecSetTexMtx::exec(const JPADrawContext* pDC, JPABaseParticle* ptcl
-     GXLoadTexMtxImm(mtx, GX_TEXMTX0, GX_MTX2x4);
+@@ -248,6 +276,10 @@ void JPADrawExecRegisterPrmAEnv::exec(const JPADrawContext* pDC, JPABaseParticle
+     GXSetTevColor(GX_TEVREG1, env);
  }
  
 +#ifdef __vita__
-+extern int tww_vita_sorted_tex;
++extern int tww_vita_sorted_tex, tww_vita_baked_mtx; // JPADraw.cpp
++extern "C" unsigned tww_vita_particle_group_stats[2];
 +#endif
+ /* 80260858-80260B68       .text exec__20JPADrawExecSetTexMtxFPC14JPADrawContextP15JPABaseParticle */
+ void JPADrawExecSetTexMtx::exec(const JPADrawContext* pDC, JPABaseParticle* ptcl) {
+     int tick = ptcl->getAge();
+@@ -277,12 +309,43 @@ void JPADrawExecSetTexMtx::exec(const JPADrawContext* pDC, JPABaseParticle* ptcl
+     mtx[2][2] = 1.0f;
+     mtx[2][3] = 0.0f;
+ 
++#ifdef __vita__
++    // 04.17 GROUP PARTICLES: a matrix per particle cut the particles' blocks one by one on the GX worker. The
++    // corners' texture coordinates are taken through it here and the matrix stays the identity.
++    if (tww_vita_baked_mtx >= 0 && pDC->petx == NULL) {
++        if (tww_vita_baked_mtx == 0) {
++            Mtx identity;
++            MTXIdentity(identity);
++            GXLoadTexMtxImm(identity, GX_TEXMTX0, GX_MTX2x4);
++            tww_vita_baked_mtx = 1;
++        }
++        const f32 tx = pDC->pbsp->getTilingX(), ty = pDC->pbsp->getTilingY();
++        const f32 corner[4][2] = {{0.0f, 0.0f}, {tx, 0.0f}, {tx, ty}, {0.0f, ty}};
++        for (int k = 0; k < 4; k++) {
++            JPADrawContext::pcb->mTexCoordPt[k].x = mtx[0][0] * corner[k][0] + mtx[0][1] * corner[k][1] + mtx[0][3];
++            JPADrawContext::pcb->mTexCoordPt[k].y = mtx[1][0] * corner[k][0] + mtx[1][1] * corner[k][1] + mtx[1][3];
++        }
++        tww_vita_particle_group_stats[1]++;
++        return;
++    }
++#endif
+     GXLoadTexMtxImm(mtx, GX_TEXMTX0, GX_MTX2x4);
+ }
+ 
  /* 80260B68-80260BAC       .text exec__22JPADrawExecLoadTextureFPC14JPADrawContextP15JPABaseParticle */
  void JPADrawExecLoadTexture::exec(const JPADrawContext* pDC, JPABaseParticle* ptcl) {
      JPADrawParams* params = ptcl->getDrawParamPPtr();
@@ -2589,15 +2747,17 @@ index 0e513c17..c343ba1e 100644
 +    // 04.16: in a sorted emitter (JPADraw.cpp) the texture is loaded once per group, so that the group's
 +    // particles reach the GX worker as one block.
 +    if (tww_vita_sorted_tex != -2) {
-+        if (tww_vita_sorted_tex == params->mTexIdx)
++        if (tww_vita_sorted_tex == params->mTexIdx) {
++            tww_vita_particle_group_stats[0]++;
 +            return;
++        }
 +        tww_vita_sorted_tex = params->mTexIdx;
 +    }
 +#endif
      pDC->mpTextureResource->load(params->mTexIdx, GX_TEXMAP0);
  }
  
-@@ -304,6 +344,16 @@ void JPADrawExecBillBoard::exec(const JPADrawContext* pDC, JPABaseParticle* ptcl
+@@ -304,6 +367,16 @@ void JPADrawExecBillBoard::exec(const JPADrawContext* pDC, JPABaseParticle* ptcl
      ptcl->getGlobalPosition(pt);
      MTXMultVec(JPADrawContext::pcb->mDrawMtxPtr, &pt, &pt);
  
@@ -2614,7 +2774,7 @@ index 0e513c17..c343ba1e 100644
      GXBegin(GX_QUADS, GX_VTXFMT0, 4);
      GXPosition3f32(-scaleX + pt.x, +scaleY + pt.y, pt.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
-@@ -314,6 +364,9 @@ void JPADrawExecBillBoard::exec(const JPADrawContext* pDC, JPABaseParticle* ptcl
+@@ -314,6 +387,9 @@ void JPADrawExecBillBoard::exec(const JPADrawContext* pDC, JPABaseParticle* ptcl
      GXPosition3f32(-scaleX + pt.x, -y0 + pt.y, pt.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
      GXEnd();
@@ -2624,7 +2784,7 @@ index 0e513c17..c343ba1e 100644
  }
  
  /* 80260D24-80260F2C       .text exec__23JPADrawExecRotBillBoardFPC14JPADrawContextP15JPABaseParticle */
-@@ -340,6 +393,16 @@ void JPADrawExecRotBillBoard::exec(const JPADrawContext* pDC, JPABaseParticle* p
+@@ -340,6 +416,16 @@ void JPADrawExecRotBillBoard::exec(const JPADrawContext* pDC, JPABaseParticle* p
      ptcl->getGlobalPosition(pos);
      MTXMultVec(JPADrawContext::pcb->mDrawMtxPtr, &pos, &pos);
  
@@ -2641,7 +2801,7 @@ index 0e513c17..c343ba1e 100644
      GXBegin(GX_QUADS, GX_VTXFMT0, 4);
      GXPosition3f32(pt[0].x + pos.x, pt[0].y + pos.y, pos.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
-@@ -350,6 +413,9 @@ void JPADrawExecRotBillBoard::exec(const JPADrawContext* pDC, JPABaseParticle* p
+@@ -350,6 +436,9 @@ void JPADrawExecRotBillBoard::exec(const JPADrawContext* pDC, JPABaseParticle* p
      GXPosition3f32(pt[3].x + pos.x, pt[3].y + pos.y, pos.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
      GXEnd();
@@ -2651,7 +2811,7 @@ index 0e513c17..c343ba1e 100644
  }
  
  /* 80260F2C-8026110C       .text exec__21JPADrawExecYBillBoardFPC14JPADrawContextP15JPABaseParticle */
-@@ -377,6 +443,16 @@ void JPADrawExecYBillBoard::exec(const JPADrawContext* pDC, JPABaseParticle* ptc
+@@ -377,6 +466,16 @@ void JPADrawExecYBillBoard::exec(const JPADrawContext* pDC, JPABaseParticle* ptc
      ptcl->getGlobalPosition(pos);
      MTXMultVecSR(JPADrawContext::pcb->mDrawMtxPtr, &pos, &pos);
  
@@ -2668,7 +2828,7 @@ index 0e513c17..c343ba1e 100644
      GXBegin(GX_QUADS, GX_VTXFMT0, 4);
      GXPosition3f32(pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
-@@ -387,6 +463,9 @@ void JPADrawExecYBillBoard::exec(const JPADrawContext* pDC, JPABaseParticle* ptc
+@@ -387,6 +486,9 @@ void JPADrawExecYBillBoard::exec(const JPADrawContext* pDC, JPABaseParticle* ptc
      GXPosition3f32(pt[3].x + pos.x, pt[3].y + pos.y, pt[3].z + pos.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
      GXEnd();
@@ -2678,7 +2838,7 @@ index 0e513c17..c343ba1e 100644
  }
  
  /* 8026110C-8026134C       .text exec__24JPADrawExecRotYBillBoardFPC14JPADrawContextP15JPABaseParticle */
-@@ -414,6 +493,16 @@ void JPADrawExecRotYBillBoard::exec(const JPADrawContext* pDC, JPABaseParticle*
+@@ -414,6 +516,16 @@ void JPADrawExecRotYBillBoard::exec(const JPADrawContext* pDC, JPABaseParticle*
      ptcl->getGlobalPosition(pos);
      MTXMultVecSR(JPADrawContext::pcb->mDrawMtxPtr, &pos, &pos);
  
@@ -2695,7 +2855,7 @@ index 0e513c17..c343ba1e 100644
      GXBegin(GX_QUADS, GX_VTXFMT0, 4);
      GXPosition3f32(pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
-@@ -424,6 +513,9 @@ void JPADrawExecRotYBillBoard::exec(const JPADrawContext* pDC, JPABaseParticle*
+@@ -424,6 +536,9 @@ void JPADrawExecRotYBillBoard::exec(const JPADrawContext* pDC, JPABaseParticle*
      GXPosition3f32(pt[3].x + pos.x, pt[3].y + pos.y, pt[3].z + pos.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
      GXEnd();
@@ -2705,7 +2865,7 @@ index 0e513c17..c343ba1e 100644
  }
  
  /* 8026134C-80261368       .text dirTypeVel__FP15JPABaseParticleP14JPABaseEmitterRQ29JGeometry8TVec3<f> */
-@@ -623,6 +715,16 @@ void JPADrawExecDirectional::exec(const JPADrawContext* pDC, JPABaseParticle* pt
+@@ -623,6 +738,16 @@ void JPADrawExecDirectional::exec(const JPADrawContext* pDC, JPABaseParticle* pt
      JGeometry::TVec3<f32> pos;
      ptcl->getGlobalPosition(pos);
  
@@ -2722,7 +2882,7 @@ index 0e513c17..c343ba1e 100644
      GXBegin(GX_QUADS, GX_VTXFMT0, 4);
      GXPosition3f32(pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
-@@ -633,6 +735,9 @@ void JPADrawExecDirectional::exec(const JPADrawContext* pDC, JPABaseParticle* pt
+@@ -633,6 +758,9 @@ void JPADrawExecDirectional::exec(const JPADrawContext* pDC, JPABaseParticle* pt
      GXPosition3f32(pt[3].x + pos.x, pt[3].y + pos.y, pt[3].z + pos.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
      GXEnd();
@@ -2732,7 +2892,7 @@ index 0e513c17..c343ba1e 100644
  }
  
  /* 80261AD0-80261F60       .text exec__25JPADrawExecRotDirectionalFPC14JPADrawContextP15JPABaseParticle */
-@@ -691,6 +796,16 @@ void JPADrawExecRotDirectional::exec(const JPADrawContext* pDC, JPABaseParticle*
+@@ -691,6 +819,16 @@ void JPADrawExecRotDirectional::exec(const JPADrawContext* pDC, JPABaseParticle*
      JGeometry::TVec3<f32> pos;
      ptcl->getGlobalPosition(pos);
  
@@ -2749,7 +2909,7 @@ index 0e513c17..c343ba1e 100644
      GXBegin(GX_QUADS, GX_VTXFMT0, 4);
      GXPosition3f32(pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
-@@ -701,6 +816,9 @@ void JPADrawExecRotDirectional::exec(const JPADrawContext* pDC, JPABaseParticle*
+@@ -701,6 +839,9 @@ void JPADrawExecRotDirectional::exec(const JPADrawContext* pDC, JPABaseParticle*
      GXPosition3f32(pt[3].x + pos.x, pt[3].y + pos.y, pt[3].z + pos.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
      GXEnd();
@@ -2759,7 +2919,7 @@ index 0e513c17..c343ba1e 100644
  }
  
  /* 80261F60-802624D4       .text exec__27JPADrawExecDirectionalCrossFPC14JPADrawContextP15JPABaseParticle */
-@@ -758,6 +876,20 @@ void JPADrawExecDirectionalCross::exec(const JPADrawContext* pDC, JPABaseParticl
+@@ -758,6 +899,20 @@ void JPADrawExecDirectionalCross::exec(const JPADrawContext* pDC, JPABaseParticl
      JGeometry::TVec3<f32> pos;
      ptcl->getGlobalPosition(pos);
  
@@ -2780,7 +2940,7 @@ index 0e513c17..c343ba1e 100644
      GXBegin(GX_QUADS, GX_VTXFMT0, 8);
      GXPosition3f32(pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
-@@ -776,6 +908,9 @@ void JPADrawExecDirectionalCross::exec(const JPADrawContext* pDC, JPABaseParticl
+@@ -776,6 +931,9 @@ void JPADrawExecDirectionalCross::exec(const JPADrawContext* pDC, JPABaseParticl
      GXPosition3f32(pt[7].x + pos.x, pt[7].y + pos.y, pt[7].z + pos.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
      GXEnd();
@@ -2790,7 +2950,7 @@ index 0e513c17..c343ba1e 100644
  }
  
  /* 802624D4-80262A98       .text exec__30JPADrawExecRotDirectionalCrossFPC14JPADrawContextP15JPABaseParticle */
-@@ -841,6 +976,20 @@ void JPADrawExecRotDirectionalCross::exec(const JPADrawContext* pDC, JPABasePart
+@@ -841,6 +999,20 @@ void JPADrawExecRotDirectionalCross::exec(const JPADrawContext* pDC, JPABasePart
      JGeometry::TVec3<f32> pos;
      ptcl->getGlobalPosition(pos);
  
@@ -2811,7 +2971,7 @@ index 0e513c17..c343ba1e 100644
      GXBegin(GX_QUADS, GX_VTXFMT0, 8);
      GXPosition3f32(pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
-@@ -859,6 +1008,9 @@ void JPADrawExecRotDirectionalCross::exec(const JPADrawContext* pDC, JPABasePart
+@@ -859,6 +1031,9 @@ void JPADrawExecRotDirectionalCross::exec(const JPADrawContext* pDC, JPABasePart
      GXPosition3f32(pt[7].x + pos.x, pt[7].y + pos.y, pt[7].z + pos.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
      GXEnd();
@@ -2821,7 +2981,7 @@ index 0e513c17..c343ba1e 100644
  }
  
  /* 80262A98-80262DC0       .text exec__23JPADrawExecDirBillBoardFPC14JPADrawContextP15JPABaseParticle */
-@@ -905,6 +1057,16 @@ void JPADrawExecDirBillBoard::exec(const JPADrawContext* pDC, JPABaseParticle* p
+@@ -905,6 +1080,16 @@ void JPADrawExecDirBillBoard::exec(const JPADrawContext* pDC, JPABaseParticle* p
      ptcl->getGlobalPosition(pos);
      MTXMultVec(JPADrawContext::pcb->mDrawMtxPtr, &pos, &pos);
  
@@ -2838,7 +2998,7 @@ index 0e513c17..c343ba1e 100644
      GXBegin(GX_QUADS, GX_VTXFMT0, 4);
      GXPosition3f32(p0.x + pos.x, p0.y + pos.y, pos.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
-@@ -915,6 +1077,9 @@ void JPADrawExecDirBillBoard::exec(const JPADrawContext* pDC, JPABaseParticle* p
+@@ -915,6 +1100,9 @@ void JPADrawExecDirBillBoard::exec(const JPADrawContext* pDC, JPABaseParticle* p
      GXPosition3f32(p3.x + pos.x, p3.y + pos.y, pos.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
      GXEnd();
@@ -2848,7 +3008,7 @@ index 0e513c17..c343ba1e 100644
  }
  
  /* 80262DC0-80262FBC       .text exec__19JPADrawExecRotationFPC14JPADrawContextP15JPABaseParticle */
-@@ -941,6 +1106,16 @@ void JPADrawExecRotation::exec(const JPADrawContext* pDC, JPABaseParticle* ptcl)
+@@ -941,6 +1129,16 @@ void JPADrawExecRotation::exec(const JPADrawContext* pDC, JPABaseParticle* ptcl)
      JGeometry::TVec3<f32> pos;
      ptcl->getGlobalPosition(pos);
  
@@ -2865,7 +3025,7 @@ index 0e513c17..c343ba1e 100644
      GXBegin(GX_QUADS, GX_VTXFMT0, 4);
      GXPosition3f32(pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
-@@ -951,6 +1126,9 @@ void JPADrawExecRotation::exec(const JPADrawContext* pDC, JPABaseParticle* ptcl)
+@@ -951,6 +1149,9 @@ void JPADrawExecRotation::exec(const JPADrawContext* pDC, JPABaseParticle* ptcl)
      GXPosition3f32(pt[3].x + pos.x, pt[3].y + pos.y, pt[3].z + pos.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
      GXEnd();
@@ -2875,7 +3035,7 @@ index 0e513c17..c343ba1e 100644
  }
  
  /* 80262FBC-802632EC       .text exec__24JPADrawExecRotationCrossFPC14JPADrawContextP15JPABaseParticle */
-@@ -986,6 +1164,20 @@ void JPADrawExecRotationCross::exec(const JPADrawContext* pDC, JPABaseParticle*
+@@ -986,6 +1187,20 @@ void JPADrawExecRotationCross::exec(const JPADrawContext* pDC, JPABaseParticle*
      JGeometry::TVec3<f32> pos;
      ptcl->getGlobalPosition(pos);
  
@@ -2896,7 +3056,7 @@ index 0e513c17..c343ba1e 100644
      GXBegin(GX_QUADS, GX_VTXFMT0, 8);
      GXPosition3f32(pt[0].x + pos.x, pt[0].y + pos.y, pt[0].z + pos.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[0].x, JPADrawContext::pcb->mTexCoordPt[0].y);
-@@ -1004,6 +1196,9 @@ void JPADrawExecRotationCross::exec(const JPADrawContext* pDC, JPABaseParticle*
+@@ -1004,6 +1219,9 @@ void JPADrawExecRotationCross::exec(const JPADrawContext* pDC, JPABaseParticle*
      GXPosition3f32(pt[7].x + pos.x, pt[7].y + pos.y, pt[7].z + pos.z);
      GXTexCoord2f32(JPADrawContext::pcb->mTexCoordPt[3].x, JPADrawContext::pcb->mTexCoordPt[3].y);
      GXEnd();
@@ -3653,6 +3813,79 @@ index bf873e55..aefaffc8 100644
      if (l_HIO.m05 == 0) {
          morf->play(&actor->eyePos, 0, 0);
      }
+diff --git a/game/src/d/actor/d_a_bwdg.cpp b/game/src/d/actor/d_a_bwdg.cpp
+index 7cf05097..83391d8e 100644
+--- a/game/src/d/actor/d_a_bwdg.cpp
++++ b/game/src/d/actor/d_a_bwdg.cpp
+@@ -99,6 +99,10 @@ static void base_xz_set(bwdg_class* i_this) {
+     }
+ }
+ 
++#ifdef __vita__
++extern "C" int tww_vita_fast_sand;
++int tww_vita_fast_sand = 1; // vita_menu.cpp FAST SAND (MOLGERA)
++#endif
+ /* 00000308-000006F8       .text wave_cont__FP10bwdg_classUc */
+ static void wave_cont(bwdg_class* i_this, u8 r4) {
+     cXyz* posVtx = i_this->mBwdgPacket.getPos();
+@@ -121,6 +125,57 @@ static void wave_cont(bwdg_class* i_this, u8 r4) {
+         f27 = boss->m17E0;
+     }
+     
++#ifdef __vita__
++    // 04.17 FAST SAND: the arena's 4225 vertices, the same arithmetic without a call and a matrix per vertex.
++    if (tww_vita_fast_sand) {
++        const f32 cx = sp30.x, cz = sp30.z;
++        const s16 phase = i_this->m002B8;
++        f32* height = i_this->m002C0;
++        for (int i = 0; i < 0x1081; i++) {
++            const f32 dx = posVtx[i].x - cx, dz = posVtx[i].z - cz;
++            const f32 dist = __builtin_sqrtf(dx * dx + dz * dz);
++            f32 near_ = 3000.0f - dist;
++            if (near_ < 0.0f)
++                near_ = 0.0f;
++            const f32 f4 = near_ * 0.01f;
++            f32 f3 = 10.0f + near_ * 0.00667f;
++            if (f3 > 30.0f)
++                f3 = 30.0f;
++            const f32 target = f28 * (f4 * f4) + f3 * cM_ssin(phase + (s32)(dist * 200.0f));
++            f32 now = height[i];
++            if (now != target) {
++                const f32 most = f29 * ((0.3f * f3) + f31);
++                f32 step = f30 * (target - now);
++                if (step > most)
++                    step = most;
++                else if (step < -most)
++                    step = -most;
++                now += step;
++                height[i] = now;
++            }
++            posVtx[i].y = now + f27;
++        }
++        cXyz axis(0.0f, 0.0f, 1.0f), dir;
++        cMtx_XrotS(*calc_mtx, -0x4A38);
++        MtxPosition(&axis, &dir);
++        cXyz* nrm = i_this->mBwdgPacket.getNrm();
++        s16 lastAngle = 0;
++        f32 ny = dir.y, nz = dir.z; // of angle 0
++        for (int i = 0; i < 0x1040; i++) {
++            const s16 angle = cM_atan2s(posVtx[i].y - f27, 400.0f);
++            if (angle != lastAngle) {
++                const f32 s = cM_ssin(angle), c = cM_scos(angle);
++                ny = c * dir.y - s * dir.z;
++                nz = s * dir.y + c * dir.z;
++                lastAngle = angle;
++            }
++            nrm[i].x = dir.x;
++            nrm[i].y = ny;
++            nrm[i].z = nz;
++        }
++        return;
++    }
++#endif
+     for (int i = 0; i < 0x1081; posVtx++, i++) {
+         cXyz sp24;
+         sp24.x = posVtx->x - sp30.x;
 diff --git a/game/src/d/actor/d_a_gnd.cpp b/game/src/d/actor/d_a_gnd.cpp
 index e3e2584d..ab743765 100644
 --- a/game/src/d/actor/d_a_gnd.cpp
@@ -4302,10 +4535,45 @@ index 653b45bd..5ee32c87 100644
              J3DAnmTransform* r26 = (J3DAnmTransform*)J3DAnmLoaderDataBase::load(anm_heap_under->m_buffer);
              mDoExt_setCurrentHeap(oldHeap);
 diff --git a/game/src/d/actor/d_a_player_main.cpp b/game/src/d/actor/d_a_player_main.cpp
-index 07bb2497..7e2f4633 100644
+index 07bb2497..c6fae748 100644
 --- a/game/src/d/actor/d_a_player_main.cpp
 +++ b/game/src/d/actor/d_a_player_main.cpp
-@@ -671,7 +671,33 @@ void daPy_lk_c::setTextureAnimeResource(J3DAnmTexPattern* btp, int r31) {
+@@ -574,8 +574,33 @@ static mDoExt_onCupOffAupPacket l_onCupOffAupPacket1;
+ static mDoExt_onCupOffAupPacket l_onCupOffAupPacket2;
+ 
+ /* 801041B4-801041EC       .text setAnimeHeap__9daPy_lk_cFP12JKRSolidHeap */
++#ifdef __vita__
++#include "vita_overlap.h"
++extern "C" volatile int tww_vita_cheat_clothes; // vita_menu.cpp: 0 the story's, 1 hero, 2 blue
++#endif
++#ifdef __vita__
++// 04.17 LINK ANIMATIONS WITHOUT WAITING (vita_menu.cpp). JKRHeap::freeAll waits until the painter and the GX
++// worker have finished with the heap's models and textures. Link's animation heaps only hold the animation
++// objects (bck, btp, btk, bas), which are read while the game computes and never by a draw command: the wait
++// (15 ms a frame when Hyrule Castle gets its colour back) protected nothing.
++extern "C" int tww_vita_heap_skip_gx_sync, tww_vita_link_anm_nowait;
++extern "C" unsigned tww_vita_link_anm_frees;
++int tww_vita_link_anm_nowait = 1;
++unsigned tww_vita_link_anm_frees;
++static void vita_free_anime_heap(JKRHeap* heap) {
++    const int before = tww_vita_heap_skip_gx_sync;
++    if (tww_vita_link_anm_nowait) {
++        tww_vita_heap_skip_gx_sync = 1;
++        tww_vita_link_anm_frees++;
++    }
++    heap->freeAll();
++    tww_vita_heap_skip_gx_sync = before;
++}
++#else
++static inline void vita_free_anime_heap(JKRHeap* heap) { heap->freeAll(); }
++#endif
+ JKRHeap* daPy_lk_c::setAnimeHeap(JKRSolidHeap* animeHeap) {
+-    animeHeap->freeAll();
++    vita_free_anime_heap(animeHeap);
+     return mDoExt_setCurrentHeap(animeHeap);
+ }
+ 
+@@ -671,7 +696,33 @@ void daPy_lk_c::setTextureAnimeResource(J3DAnmTexPattern* btp, int r31) {
  J3DAnmTexPattern* daPy_lk_c::loadTextureAnimeResource(u32 btpIdx, BOOL isDemo) {
      J3DAnmTexPattern* btp;
      if (isDemo) {
@@ -4325,10 +4593,10 @@ index 07bb2497..7e2f4633 100644
 +        memcpy(m_tex_anm_heap.m_buffer, vitaAnm, 0x1000);
 +        // 03.09: the second Puppet Ganon crash was the btk's object allocation failing in the
 +        // trimmed anime heap (NULL written in J3DAnmKeyLoader_v15::load); check room first.
-+        m_tex_anm_heap.mpAnimeHeap->freeAll();
++        vita_free_anime_heap(m_tex_anm_heap.mpAnimeHeap);
 +        if (m_tex_anm_heap.mpAnimeHeap->getFreeSize() < (s32)sizeof(J3DAnmTexPattern) ||
 +            JKRHeap::alloc(sizeof(J3DAnmTexPattern), 4, m_tex_anm_heap.mpAnimeHeap) == NULL ||
-+            (m_tex_anm_heap.mpAnimeHeap->freeAll(), false)) {
++            (vita_free_anime_heap(m_tex_anm_heap.mpAnimeHeap), false)) {
 +            OSReport("vita-player-demo-btp-heap id=%u free=%u need=%u\n", (unsigned)btpIdx,
 +                     (unsigned)m_tex_anm_heap.mpAnimeHeap->getFreeSize(), (unsigned)sizeof(J3DAnmTexPattern));
 +            return NULL;
@@ -4339,7 +4607,7 @@ index 07bb2497..7e2f4633 100644
      } else {
          JKRReadIdxResource(m_tex_anm_heap.m_buffer, 0x1000, btpIdx, dComIfGp_getAnmArchive());
      }
-@@ -931,12 +957,22 @@ void daPy_lk_c::setDemoTextureAnime(u16 btpIdx, u16 btkIdx, int r30, u16 r31) {
+@@ -931,12 +982,22 @@ void daPy_lk_c::setDemoTextureAnime(u16 btpIdx, u16 btkIdx, int r30, u16 r31) {
      if (m_tex_anm_heap.field_0x4 != btpIdx || m_tex_anm_heap.field_0x6 != r31) {
          m_tex_anm_heap.field_0x4 = btpIdx;
          m_tex_anm_heap.field_0x6 = r31;
@@ -4362,7 +4630,7 @@ index 07bb2497..7e2f4633 100644
      }
  }
  
-@@ -985,7 +1021,26 @@ void daPy_lk_c::setTextureScrollResource(J3DAnmTextureSRTKey* btk, int r31) {
+@@ -985,7 +1046,26 @@ void daPy_lk_c::setTextureScrollResource(J3DAnmTextureSRTKey* btk, int r31) {
  J3DAnmTextureSRTKey* daPy_lk_c::loadTextureScrollResource(u32 btkIdx, BOOL isDemo) {
      J3DAnmTextureSRTKey* btk;
      if (isDemo) {
@@ -4375,10 +4643,10 @@ index 07bb2497..7e2f4633 100644
 +            return NULL;
 +        }
 +        memcpy(m_tex_scroll_heap.m_buffer, vitaAnm, 0x800);
-+        m_tex_scroll_heap.mpAnimeHeap->freeAll();
++        vita_free_anime_heap(m_tex_scroll_heap.mpAnimeHeap);
 +        if (m_tex_scroll_heap.mpAnimeHeap->getFreeSize() < (s32)sizeof(J3DAnmTextureSRTKey) ||
 +            JKRHeap::alloc(sizeof(J3DAnmTextureSRTKey), 4, m_tex_scroll_heap.mpAnimeHeap) == NULL ||
-+            (m_tex_scroll_heap.mpAnimeHeap->freeAll(), false)) {
++            (vita_free_anime_heap(m_tex_scroll_heap.mpAnimeHeap), false)) {
 +            OSReport("vita-player-demo-btk-heap id=%u free=%u need=%u\n", (unsigned)btkIdx,
 +                     (unsigned)m_tex_scroll_heap.mpAnimeHeap->getFreeSize(), (unsigned)sizeof(J3DAnmTextureSRTKey));
 +            return NULL;
@@ -4389,7 +4657,7 @@ index 07bb2497..7e2f4633 100644
      } else {
          JKRReadIdxResource(m_tex_scroll_heap.m_buffer, 0x800, btkIdx, dComIfGp_getAnmArchive());
      }
-@@ -2056,6 +2111,9 @@ BOOL daPy_lk_c::draw() {
+@@ -2056,6 +2136,9 @@ BOOL daPy_lk_c::draw() {
          drawShadow();
      }
      if (mSwBlur.field_0x014 > 0) {
@@ -4399,7 +4667,56 @@ index 07bb2497..7e2f4633 100644
          dComIfGd_entryZSortXluList(&mSwBlur, mSwBlur.field_0x304[0]);
      }
      
-@@ -12087,6 +12145,15 @@ static inline void daPy_keepHeapSizingAlloc(void* p) {
+@@ -10368,7 +10451,11 @@ void daPy_lk_c::setDemoData() {
+             angle = shape_angle.y;
+         }
+         if (demo_actor_p->checkEnable(dDemo_actor_c::ENABLE_SHAPE_e)) {
++#ifdef __vita__
++            if (dComIfGs_getClearCount() == 0 && tww_vita_cheat_clothes == 0) {
++#else
+             if (dComIfGs_getClearCount() == 0) {
++#endif
+                 u32 shape = demo_actor_p->getShapeId();
+                 if ((checkNoResetFlg1(daPyFlg1_CASUAL_CLOTHES) && shape == 0) ||
+                     (!checkNoResetFlg1(daPyFlg1_CASUAL_CLOTHES) && shape == 1))
+@@ -11207,7 +11294,36 @@ void daPy_lk_c::checkRoofRestart() {
+ }
+ 
+ /* 80121870-80122D30       .text execute__9daPy_lk_cFv */
++#ifdef __vita__
++// 04.17 cheat LINK'S CLOTHES: the same swap of texture headers the story does (setDemoData). The story's flag
++// (2A80) is not touched, so the save is not changed.
++void daPy_lk_c::vitaClothes() {
++    static int s_last = 0;
++    const int want = tww_vita_cheat_clothes;
++    if (want == 0 && s_last == 0)
++        return;
++    const bool casual = checkNoResetFlg1(daPyFlg1_CASUAL_CLOTHES) != 0;
++    const bool story = !dComIfGs_isEventBit(dSv_event_flag_c::UNK_2A80) || dComIfGs_getClearCount() != 0;
++    const bool target = want == 0 ? story : want == 2;
++    s_last = want;
++    if (casual == target || mpCurrLinktex == NULL)
++        return;
++    TWW_OVERLAP_JOIN(TWW_JOIN_HEAP); // the painter reads the texture
++    ResTIMG other = *mpCurrLinktex;
++    *mpCurrLinktex = mOtherLinktex;
++    mOtherLinktex = other;
++    mpCLModelData->getTexture()->resTIMGChanged(mpCurrLinktex);
++    if (casual)
++        offNoResetFlg1(daPyFlg1_CASUAL_CLOTHES);
++    else
++        onNoResetFlg1(daPyFlg1_CASUAL_CLOTHES);
++    OSReport("vita-clothes casual=%d\n", (int)target);
++}
++#endif
+ BOOL daPy_lk_c::execute() {
++#ifdef __vita__
++    vitaClothes();
++#endif
+ #if VERSION > VERSION_DEMO
+     if (setGetDemo()) {
+         return TRUE;
+@@ -12087,6 +12203,15 @@ static inline void daPy_keepHeapSizingAlloc(void* p) {
      __asm__ volatile("" : : "r"(p) : "memory");
  }
  #endif
@@ -4415,7 +4732,7 @@ index 07bb2497..7e2f4633 100644
  /* 8012469C-801249F8       .text createAnimeHeap__9daPy_lk_cFPP12JKRSolidHeapQ29daPy_lk_c14daPy_HEAP_TYPE */
  void daPy_lk_c::createAnimeHeap(JKRSolidHeap** pHeap, daPy_HEAP_TYPE heapType) {
      u32 heapSize;
-@@ -12333,8 +12400,8 @@ void daPy_lk_c::playerInit() {
+@@ -12333,8 +12458,8 @@ void daPy_lk_c::playerInit() {
      mSeAnmIdx = -1;
      m34F0 = -1;
      
@@ -4426,7 +4743,7 @@ index 07bb2497..7e2f4633 100644
      JUT_ASSERT(VERSION_SELECT(21464, 21571, 21651, 21651), dummy_data != NULL);
  #if TARGET_PC
      daPy_keepHeapSizingAlloc(dummy_data);
-@@ -12342,8 +12409,8 @@ void daPy_lk_c::playerInit() {
+@@ -12342,8 +12467,8 @@ void daPy_lk_c::playerInit() {
      mDoExt_restoreCurrentHeap();
      mDoExt_adjustSolidHeap(mpItemHeaps[0]);
      
@@ -4820,6 +5137,86 @@ index f66ee32a..1ae9b026 100644
      if (m_flags & UNK_1) {
          return;
      }
+diff --git a/game/src/d/d_bg_w_hf.cpp b/game/src/d/d_bg_w_hf.cpp
+index 0a082184..b260b9be 100644
+--- a/game/src/d/d_bg_w_hf.cpp
++++ b/game/src/d/d_bg_w_hf.cpp
+@@ -41,9 +41,38 @@ bool dBgWHf::Set(cBgD_t* bgd, BE(u16)* r5, f32 f1, int r6, int r7, u32 flag) {
+ }
+ 
+ /* 800A9AE0-800A9CD0       .text CalcPlane__6dBgWHfFv */
++#ifdef __vita__
++extern "C" int tww_vita_fast_sand; // d_a_bwdg.cpp
++#endif
+ void dBgWHf::CalcPlane() {
+     if (pm_vtx_tbl == NULL)
+         return;
++#ifdef __vita__
++    // 04.17 FAST SAND: the 8192 planes of the grid with the same arithmetic, inline.
++    if (tww_vita_fast_sand) {
++        const cBgD_Tri_t* tris = pm_bgd->m_t_tbl;
++        const cBgD_Vtx_t* vtx = pm_vtx_tbl;
++        const f32 side = mC4, side2 = side * side;
++        const BE(u16)* index = mC8;
++        for (int z = 0; z < m_gridz * 2; z++) {
++            const bool even = (z & 1) == 0;
++            for (int x = 0; x < m_gridx; x++) {
++                const u16 t = *index++;
++                const cBgD_Vtx_t& v0 = vtx[(u16)tris[t].vtx0];
++                const f32 y1 = vtx[(u16)tris[t].vtx1].y, y2 = vtx[(u16)tris[t].vtx2].y;
++                const f32 nx = even ? y1 - v0.y : v0.y - y1, nz = even ? y1 - y2 : y2 - y1;
++                const f32 inv = 1.0f / __builtin_sqrtf(nz * nz + (nx * nx + side2));
++                cM3dGPla& plane = pm_tri[t].m_plane;
++                const f32 a = nx * inv, b = side * inv, c = nz * inv;
++                plane.mNormal.x = a;
++                plane.mNormal.y = b;
++                plane.mNormal.z = c;
++                plane.mD = -(a * v0.x + b * v0.y + c * v0.z);
++            }
++        }
++        return;
++    }
++#endif
+     
+     cBgD_Tri_t* tri_tbl = pm_bgd->m_t_tbl;
+     
+@@ -86,6 +115,12 @@ void dBgWHf::ClassifyPlane() {
+     if (pm_vtx_tbl == NULL) {
+         return;
+     }
++#ifdef __vita__
++    // 04.17: every triangle of the grid is ground, so the lists are the same each time.
++    if (tww_vita_fast_sand && mVitaClassified)
++        return;
++    mVitaClassified = true;
++#endif
+     
+     for (int b = 0; b < pm_bgd->m_b_num; b++) {
+ #if VERSION > VERSION_JPN
+@@ -155,6 +190,23 @@ void dBgWHf::MakeBlckBndHf(int blck_id, f32* r28, f32* r29) {
+     
+     *r28 = G_CM3D_F_INF;
+     *r29 = -G_CM3D_F_INF;
++#ifdef __vita__
++    if (tww_vita_fast_sand) {
++        const cBgD_Tri_t* tris = pm_bgd->m_t_tbl;
++        const cBgD_Vtx_t* vtx = pm_vtx_tbl;
++        f32 low = G_CM3D_F_INF, high = -G_CM3D_F_INF;
++        for (int t = r7; t <= r31; t++) {
++            const f32 y[3] = {vtx[(u16)tris[t].vtx0].y, vtx[(u16)tris[t].vtx1].y, vtx[(u16)tris[t].vtx2].y};
++            for (int k = 0; k < 3; k++) {
++                low = low > y[k] ? y[k] : low;
++                high = high < y[k] ? y[k] : high;
++            }
++        }
++        *r28 = low - 1.0f;
++        *r29 = high + 1.0f;
++        return;
++    }
++#endif
+     
+     for (int t = r7; t <= r31; t++) {
+ #if VERSION > VERSION_JPN
 diff --git a/game/src/d/d_cc_d.cpp b/game/src/d/d_cc_d.cpp
 index 09eef3d8..a1d92955 100644
 --- a/game/src/d/d_cc_d.cpp
@@ -4882,7 +5279,7 @@ index fea8c112..6cf5bfeb 100644
      mDoAud_seStart(at_se_get(obj), sePos, r6, dComIfGp_getReverb(fopAcM_GetRoomNo(actor)));
  }
 diff --git a/game/src/d/d_demo.cpp b/game/src/d/d_demo.cpp
-index b28d195b..feac78cb 100644
+index b28d195b..8313c637 100644
 --- a/game/src/d/d_demo.cpp
 +++ b/game/src/d/d_demo.cpp
 @@ -744,6 +744,9 @@ bool dDemo_manager_c::create(const u8* r29, cXyz* r30, f32 f31) {
@@ -4895,7 +5292,7 @@ index b28d195b..feac78cb 100644
      mCurFile = (char*)r29;
      mMode = 1;
      return true;
-@@ -763,10 +766,67 @@ void dDemo_manager_c::remove() {
+@@ -763,10 +766,71 @@ void dDemo_manager_c::remove() {
  }
  
  /* 8006B12C-8006B1B4       .text update__15dDemo_manager_cFv */
@@ -4907,6 +5304,7 @@ index b28d195b..feac78cb 100644
 +// frame, never fewer than 1): the picture skips frames but stays with the sound.
 +extern "C" unsigned long long sceKernelGetProcessTimeWide(void);
 +extern "C" int tww_vita_demo_realtime;
++extern "C" volatile int tww_vita_video_skip;
 +int tww_vita_demo_realtime = 1;
 +unsigned tww_vita_demo_stats[3];
 +#endif
@@ -4925,7 +5323,10 @@ index b28d195b..feac78cb 100644
 +        s_last = now;
 +        // 04.15: time was thrown away here (a pause of more than 250 ms, and what 4 frames did not cover),
 +        // and the picture stayed behind the music for the rest of the scene. Up to 3 s are made up now.
-+        if (tww_vita_demo_realtime && mFrame > 0 && elapsed < 3000000) {
++        if (tww_vita_video_skip) { // 04.17 f_pc_manager.cpp
++            steps = 10;
++            s_acc = 0;
++        } else if (tww_vita_demo_realtime && mFrame > 0 && elapsed < 3000000) {
 +            s_acc += elapsed;
 +            steps = (int)(s_acc / 33333);
 +            if (steps < 1)
@@ -4963,7 +5364,7 @@ index b28d195b..feac78cb 100644
      if (mControl->forward(1)) {
          mFrame++;
          if (!mControl->isSuspended()) {
-@@ -776,4 +836,5 @@ bool dDemo_manager_c::update() {
+@@ -776,4 +840,5 @@ bool dDemo_manager_c::update() {
          mMode = 2;
      }
      return true;
@@ -8559,10 +8960,10 @@ index f71ea561..4968c431 100644
      i_iconPic->draw(param_3, param_4 - 1 + g_msgHIO.field_0x6a, param_5, param_5, false, false, false);
  
 diff --git a/game/src/f_pc/f_pc_manager.cpp b/game/src/f_pc/f_pc_manager.cpp
-index 8bad81c5..83813d50 100644
+index 8bad81c5..1fe117a3 100644
 --- a/game/src/f_pc/f_pc_manager.cpp
 +++ b/game/src/f_pc/f_pc_manager.cpp
-@@ -41,8 +41,158 @@
+@@ -41,8 +41,184 @@
  #endif
  #include "assets/font_data.h"
  
@@ -8656,6 +9057,26 @@ index 8bad81c5..83813d50 100644
 +int tww_vita_logic_tick = 0;     // d_s_play.cpp: the draw pass runs only its logic
 +unsigned tww_vita_event_stats[4];
 +int tww_vita_logic_tick_c() { return tww_vita_logic_tick; }
++// 04.17 ONE LOGIC PASS IN CUTSCENES (vita_menu.cpp). A cutscene driven by a script (JStudio) already follows the
++// clock by itself (CUTSCENES IN REAL TIME, d_demo.cpp: the script goes on several frames a picture). Running
++// the actors twice a picture on top of it only cost time: the barrel scene had two passes in every picture
++// and 15 fps. The rest of the events keep the extra passes, counted from 28 fps down: a pass costs nearly
++// a whole picture, and at 28-30 fps they slowed the scene more than they made up.
++extern "C" int tww_vita_demo_realtime, tww_vita_demo_one_pass;
++int tww_vita_demo_one_pass = 1;
++unsigned tww_vita_demo_pass_saved; // pictures of script cutscenes without an extra pass
++extern "C" volatile int tww_vita_video_skip;
++volatile int tww_vita_video_skip = 0; // 1: a cutscene is being skipped (vita_menu.cpp asks, vita_video_skip ends)
++static bool vita_event_ready() {
++    return dComIfGp_event_getMode() == dEvtMode_DEMO_e && dComIfGp_getWindowNum() != 0 && dComIfGp_getPlayer(0) != NULL &&
++           dComIfGp_getCamera(0) != NULL && !dMenu_flag() && !fopOvlpM_IsPeek() && !fopOvlpM_IsDoingReq() &&
++           mDoGph_getCaptureStep() == 0;
++}
++static bool vita_script_playing() { return dComIfGp_demo_get() != NULL && dComIfGp_demo_get()->getMode() == 1; }
++// vita_menu.cpp: START may offer to skip.
++extern "C" int tww_vita_video_playing() {
++    return vita_event_ready() && vita_script_playing() && strcmp(dComIfGp_getStartStageName(), "sea_T") != 0;
++}
 +static bool vita_event_owes_tick() {
 +    static unsigned long long s_last;
 +    static long long s_debt;
@@ -8670,12 +9091,18 @@ index 8bad81c5..83813d50 100644
 +        s_debt = 0;
 +        return false;
 +    }
++    if (tww_vita_demo_one_pass && tww_vita_demo_realtime && vita_script_playing()) {
++        tww_vita_demo_pass_saved++;
++        s_debt = 0;
++        return false;
++    }
++    const long long kStep = tww_vita_demo_one_pass ? 35700 : kTick;
 +    tww_vita_event_stats[0]++;
 +    if (elapsed > 1000000) {
 +        tww_vita_event_stats[3] += (unsigned)(elapsed - 1000000);
 +        elapsed = 1000000;
 +    }
-+    s_debt += elapsed - kTick;
++    s_debt += elapsed - kStep;
 +    if (s_debt < -kTick)
 +        s_debt = -kTick;
 +    if (s_debt > 2000000) {
@@ -8721,7 +9148,7 @@ index 8bad81c5..83813d50 100644
      return fpcDw_Execute((base_process_class*)i_proc);
  }
  
-@@ -53,6 +203,13 @@ BOOL fpcM_DrawIterater(fpcM_DrawIteraterFunc i_drawIterFunc) {
+@@ -53,6 +229,13 @@ BOOL fpcM_DrawIterater(fpcM_DrawIteraterFunc i_drawIterFunc) {
  
  /* 8003E370-8003E390       .text fpcM_Execute__FPv */
  BOOL fpcM_Execute(void* i_proc) {
@@ -8735,7 +9162,75 @@ index 8bad81c5..83813d50 100644
      return fpcEx_Execute((base_process_class*)i_proc);
  }
  
-@@ -270,6 +427,9 @@ int checkDvdCondition() {
+@@ -267,9 +450,77 @@ int checkDvdCondition() {
+     return l_dvdError;
+ }
+ 
++#if defined(__vita__)
++// One pass of the game's logic with nothing drawn (04.15 EVENTS IN REAL TIME).
++static void vita_logic_pass(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack2) {
++    tww_vita_logic_tick = 1;
++    fpcM_DrawIterater((fpcM_DrawIteraterFunc)fpcM_Draw);
++    tww_vita_logic_tick = 0;
++    if (callBack2 != NULL)
++        callBack2();
++    cCt_Counter(0);
++    mDoCPd_Read(); // a button pressed counts as pressed once
++    mDoAud_Execute();
++    MtxInit();
++    fpcDt_Handler();
++    fpcPi_Handler();
++    fpcCt_Handler();
++    if (callBack1 != NULL)
++        callBack1();
++    fpcEx_Handler((fpcLnIt_QueueFunc)fpcM_Execute);
++}
++// 04.17 SKIP A CUTSCENE. Nothing is jumped over: the logic runs as fast as it can, unseen and without sound,
++// with the script going on 10 frames a pass (d_demo.cpp), until the script, and the one that may follow it in
++// the same event, are over. So the story's flags, the items and the change of area are the ones the cutscene
++// leaves. It also ends at a change of area, at a text box outside the script, or after 90 s.
++static void vita_video_skip(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack2) {
++    static unsigned long long s_start, s_idle;
++    static unsigned s_passes;
++    if (!tww_vita_video_skip) {
++        s_start = 0;
++        return;
++    }
++    const unsigned long long begin = sceKernelGetProcessTimeWide();
++    if (s_start == 0) {
++        s_start = begin;
++        s_idle = 0;
++        s_passes = 0;
++    }
++    const char* why = NULL;
++    for (;;) {
++        const unsigned long long now = sceKernelGetProcessTimeWide();
++        if (!vita_event_ready())
++            why = "event-over";
++        else if (now - s_start > 90000000ull)
++            why = "time";
++        else if (vita_script_playing())
++            s_idle = 0;
++        else if (dComIfGp_getMesgStatus() != 0)
++            why = "text";
++        else if (s_idle == 0)
++            s_idle = now;
++        else if (now - s_idle > 1000000ull)
++            why = "script-over";
++        if (why != NULL || now - begin > 250000ull)
++            break;
++        vita_logic_pass(callBack1, callBack2);
++        s_passes++;
++    }
++    if (why != NULL) {
++        OSReport("vita-video-skip end=%s passes=%u ms=%u stage=%s\n", why, s_passes,
++                 (unsigned)((sceKernelGetProcessTimeWide() - s_start) / 1000), dComIfGp_getStartStageName());
++        tww_vita_video_skip = 0;
++        s_start = 0;
++    }
++}
++#endif
++
  /* 8003EC84-8003ED90       .text fpcM_Management__FPFv_vPFv_v */
  void fpcM_Management(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack2) {
      MtxInit();
@@ -8745,7 +9240,7 @@ index 8bad81c5..83813d50 100644
  
  #if VERSION == VERSION_DEMO
      cAPIGph_Painter();
-@@ -279,7 +439,14 @@ void fpcM_Management(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack
+@@ -279,7 +530,14 @@ void fpcM_Management(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack
          return;
  
  #if VERSION > VERSION_DEMO
@@ -8760,7 +9255,7 @@ index 8bad81c5..83813d50 100644
  #endif
      fpcDt_Handler();
      if (!fpcPi_Handler())
-@@ -291,7 +458,36 @@ void fpcM_Management(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack
+@@ -291,7 +549,23 @@ void fpcM_Management(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack
      if (callBack1 != NULL)
          callBack1();
  
@@ -8774,22 +9269,9 @@ index 8bad81c5..83813d50 100644
 +    TWW_OVERLAP_JOIN(TWW_JOIN_DRAW_PASS);
 +    if (vita_event_owes_tick()) {
 +        tww_vita_game_zone = 0x2007;
-+        tww_vita_logic_tick = 1;
-+        fpcM_DrawIterater((fpcM_DrawIteraterFunc)fpcM_Draw);
-+        tww_vita_logic_tick = 0;
-+        if (callBack2 != NULL)
-+            callBack2();
-+        cCt_Counter(0);
-+        mDoCPd_Read(); // a button pressed counts as pressed once
-+        mDoAud_Execute();
-+        MtxInit();
-+        fpcDt_Handler();
-+        fpcPi_Handler();
-+        fpcCt_Handler();
-+        if (callBack1 != NULL)
-+            callBack1();
-+        fpcEx_Handler((fpcLnIt_QueueFunc)fpcM_Execute);
++        vita_logic_pass(callBack1, callBack2);
 +    }
++    vita_video_skip(callBack1, callBack2);
 +    const unsigned long long vitaDrawStart = tww_vita_prof_now();
 +    tww_vita_prof_proc(-1, 0, vitaDrawStart - vitaExecStart);
 +    tww_vita_game_zone = 0x2005; // the draw pass outside the processes
@@ -8797,7 +9279,7 @@ index 8bad81c5..83813d50 100644
  #if TARGET_PC
      // COS_FPS60_TEST (game_hooks.h, docs/FPS60_PLAN.md step A): paint A is presented here, after
      // the logic, which ran while Aurora's GX worker translated it (presented right after the paint,
-@@ -305,9 +501,17 @@ void fpcM_Management(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack
+@@ -305,9 +579,17 @@ void fpcM_Management(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack
      pc_fps60_models_draw_begin();
  #endif
      fpcDw_Handler((fpcDw_HandlerFuncFunc)fpcM_DrawIterater, (fpcDw_HandlerFunc)fpcM_Draw);
@@ -9793,10 +10275,10 @@ index 937ebeb3..a96db80e 100644
      if (aram == nullptr) {
          Fatal("ARStartDMA(type %u, main 0x%08x, aram 0x%08x, length 0x%x): the ARAM range is not "
 diff --git a/native/sdk/src/audio/AI.cpp b/native/sdk/src/audio/AI.cpp
-index 0f7bcdbf..34cc40e8 100644
+index 0f7bcdbf..58696dfc 100644
 --- a/native/sdk/src/audio/AI.cpp
 +++ b/native/sdk/src/audio/AI.cpp
-@@ -76,7 +76,36 @@
+@@ -76,7 +76,37 @@
  #include <SDL3/SDL_init.h>
  
  #include <pthread.h>
@@ -9804,6 +10286,7 @@ index 0f7bcdbf..34cc40e8 100644
 +#if defined(__vita__)
 +extern "C" unsigned tww_vita_helper_cpu_mask();
 +extern "C" void tww_vita_audio_priority(int clock);
++extern "C" volatile int tww_vita_video_skip;
 +// tww-vita 03.97, for the 10 s report: passes of the DMA clock more than 5 ms after the one before,
 +// the longest such gap (us), and times the output had nothing left to play when a block came.
 +extern "C" unsigned tww_vita_audio_late, tww_vita_audio_gap_us, tww_vita_audio_dry;
@@ -9834,7 +10317,7 @@ index 0f7bcdbf..34cc40e8 100644
  #include <chrono>
  #include <cstdint>
  #include <cstdio>
-@@ -91,6 +120,15 @@ namespace aurora {
+@@ -91,6 +121,15 @@ namespace aurora {
  extern AuroraConfig g_config;
  } // namespace aurora
  
@@ -9850,7 +10333,7 @@ index 0f7bcdbf..34cc40e8 100644
  using namespace cos_sdk::os;
  
  namespace {
-@@ -224,6 +262,15 @@ void OpenOutput(u32 hz) {
+@@ -224,6 +263,15 @@ void OpenOutput(u32 hz) {
          Log("AI: no SDL playback stream (%s); the DMA runs without output", SDL_GetError());
          return;
      }
@@ -9866,7 +10349,7 @@ index 0f7bcdbf..34cc40e8 100644
      SDL_ResumeAudioStreamDevice(sStream);
      Log("AI: audio output over SDL3 (driver %s), 16-bit stereo, %u Hz",
          SDL_GetCurrentAudioDriver() ? SDL_GetCurrentAudioDriver() : "?", hz);
-@@ -240,7 +287,12 @@ void PlayOutput(const std::vector<s16>& frames, u32 hz) {
+@@ -240,7 +288,12 @@ void PlayOutput(const std::vector<s16>& frames, u32 hz) {
      }
      const int bytes = int(frames.size() * sizeof(s16));
      // At most 200 ms queued: past that the device plays slower than the clock (or not at all).
@@ -9880,7 +10363,7 @@ index 0f7bcdbf..34cc40e8 100644
          COS_SDK_LOG_ONCE("AI: the SDL stream holds 200 ms already; frames are dropped (logged "
                           "once)");
          return;
-@@ -249,7 +301,7 @@ void PlayOutput(const std::vector<s16>& frames, u32 hz) {
+@@ -249,7 +302,7 @@ void PlayOutput(const std::vector<s16>& frames, u32 hz) {
  }
  
  const u8* Mem1Range(uintptr_t address, u32 size) {
@@ -9889,7 +10372,22 @@ index 0f7bcdbf..34cc40e8 100644
      if (OSBaseAddress != 0 && u64(address) + size <= mem1Size) {
          return static_cast<const u8*>(OSPhysicalToCached(u32(address)));
      }
-@@ -287,12 +339,47 @@ void StepLocked(std::vector<s16>& out) {
+@@ -274,8 +327,14 @@ void StepLocked(std::vector<s16>& out) {
+             const u8* f = p + i * kFrameBytes; // big-endian right, then left
+             const s16 left = s16(u16(f[2] << 8 | f[3]));
+             const s16 right = s16(u16(f[0] << 8 | f[1]));
++#if defined(__vita__)
++            // 04.17: silence while a cutscene is skipped (f_pc_manager.cpp).
++            out[at + i * 2 + 0] = tww_vita_video_skip ? 0 : left;
++            out[at + i * 2 + 1] = tww_vita_video_skip ? 0 : right;
++#else
+             out[at + i * 2 + 0] = left;
+             out[at + i * 2 + 1] = right;
++#endif
+             sAI.outSumSquares += u64(s32(left) * left) + u64(s32(right) * right);
+         }
+     }
+@@ -287,12 +346,47 @@ void StepLocked(std::vector<s16>& out) {
          sAI.curAddr = sAI.dmaStart;
          sAI.curBlocksLeft = sAI.dmaLength / kDmaStep;
          if (sAI.dmaCallback != nullptr) {
@@ -9937,7 +10435,7 @@ index 0f7bcdbf..34cc40e8 100644
      u32 hz;
      u32 dumpInitCount = 0; // AIInit's count the dump was opened for
      {
-@@ -329,12 +416,23 @@ void* DmaThreadMain(void*) {
+@@ -329,12 +423,23 @@ void* DmaThreadMain(void*) {
              OpenDump(newDump, rate);
          }
          const auto now = Clock::now();
@@ -9962,7 +10460,7 @@ index 0f7bcdbf..34cc40e8 100644
                                  .count()) * hz / 1000000;
          if (due - played > hz / 10) {
              // More than 100 ms behind (the process was stopped): skip ahead, as a console that
-@@ -343,6 +441,28 @@ void* DmaThreadMain(void*) {
+@@ -343,6 +448,28 @@ void* DmaThreadMain(void*) {
                               "(logged once)");
              played = due - due % kStepFrames;
          }
@@ -9991,7 +10489,7 @@ index 0f7bcdbf..34cc40e8 100644
          frames.clear();
          while (played + kStepFrames <= due) {
              std::unique_lock<std::mutex> os(Lock());
-@@ -351,6 +471,12 @@ void* DmaThreadMain(void*) {
+@@ -351,6 +478,12 @@ void* DmaThreadMain(void*) {
                  tInterruptsDisabled = false;
                  return nullptr;
              }

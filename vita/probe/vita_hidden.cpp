@@ -214,6 +214,11 @@ extern "C" int tww_vita_overlap_events, tww_vita_event_realtime, tww_vita_partic
 extern "C" unsigned tww_vita_event_stats[4], tww_vita_particle_sort_stats[4], tww_vita_mist_sprites[2], tww_vita_ripple_quads;
 extern unsigned tww_vita_demo_stats[3]; // d_demo.cpp
 extern "C" int aurora_vita_trim_particles; // 04.16
+// 04.17
+extern "C" int tww_vita_fast_sand, aurora_vita_fast_smoke, tww_vita_particle_groups, tww_vita_link_anm_nowait, tww_vita_demo_one_pass;
+extern "C" volatile int tww_vita_cheat_clothes;
+extern "C" unsigned tww_vita_link_anm_frees, tww_vita_particle_group_stats[2];
+extern unsigned tww_vita_demo_pass_saved; // f_pc_manager.cpp
 extern "C" void GXVitaTrimStats(u32* out4);
 extern "C" unsigned aurora_vita_overdue_tasks;
 extern "C" int aurora_vita_native_lines;
@@ -249,6 +254,11 @@ extern "C" void tww_vita_hidden_log(unsigned frames)
     GXVitaTrimStats(trim);
     pc::writef(2, "vita-trim enabled=%d per_frame quads=%.1f cut=%.1f kept_percent=%.1f other_formats=%.1f\n", aurora_vita_trim_particles,
                trim[0] / f, trim[1] / f, trim[0] ? trim[2] / 2.56f / trim[0] : 100.0f, trim[3] / f);
+    pc::writef(2, "vita-0417 one_pass=%d saved_passes=%u link_nowait=%d link_frees=%.1f groups=%d textures_kept=%.1f matrices_baked=%.1f fast_smoke=%d fast_sand=%d clothes=%d\n",
+               tww_vita_demo_one_pass, tww_vita_demo_pass_saved, tww_vita_link_anm_nowait, tww_vita_link_anm_frees / f,
+               tww_vita_particle_groups, tww_vita_particle_group_stats[0] / f, tww_vita_particle_group_stats[1] / f,
+               aurora_vita_fast_smoke, tww_vita_fast_sand, int(tww_vita_cheat_clothes));
+    tww_vita_demo_pass_saved = tww_vita_link_anm_frees = tww_vita_particle_group_stats[0] = tww_vita_particle_group_stats[1] = 0;
     for (unsigned& v : tww_vita_event_stats) v = 0;
     for (unsigned& v : tww_vita_demo_stats) v = 0;
     for (unsigned& v : tww_vita_particle_sort_stats) v = 0;

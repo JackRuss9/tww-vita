@@ -13,6 +13,10 @@ The game advances 1/30 s per frame it draws. The sound plays in real time, so at
 At 28-29 fps that is about three extra steps every ten seconds. The scene in which the bird takes Link away, reported out of
 step at 25 fps, is reported in step since.
 
+Those extra passes are for events without a script. The large cutscenes are driven by JStudio, which goes on several
+frames of its script when a picture takes long. They had both, so the barrel scene ran its actors twice in every
+picture: 50-61 ms of game thread and 15 fps. Since 04.17 they run once.
+
 ## Sound
 
 The GameCube's DSP program runs on its own thread. 40 ms of sound are kept ready: the output takes 32 ms at a time and filled

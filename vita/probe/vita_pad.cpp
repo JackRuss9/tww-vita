@@ -3,6 +3,7 @@
 #ifdef TWW_VITA_RUNTIME_SDK
 #include "pc/pc_harness.h"
 extern "C" bool tww_vita_menu_pad(uint32_t buttons);
+extern "C" volatile int tww_vita_video_skip; // f_pc_manager.cpp
 #endif
 #include "JSystem/JUtility/JUTGamePad.h"
 
@@ -60,8 +61,13 @@ extern "C" u32 PADRead(PADStatus *status)
     pad.err = PAD_ERR_NONE;
 #ifdef TWW_VITA_RUNTIME_SDK
     // The settings menu has the pad while it is open: the game sees no input.
-    if (tww_vita_menu_pad(input.buttons))
+    if (tww_vita_menu_pad(input.buttons)) {
+        // 04.17: a cutscene being skipped: A is pressed and let go for its texts.
+        static bool press = false;
+        if (tww_vita_video_skip && (press = !press))
+            pad.button = PAD_BUTTON_A;
         return 0;
+    }
     static bool start_held;
     const bool start = (input.buttons & SCE_CTRL_START) != 0;
     if (start && !start_held)

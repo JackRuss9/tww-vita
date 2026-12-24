@@ -8747,7 +8747,7 @@ index dbb8aec..5832d99 100644
  
  } // namespace aurora::gl
 diff --git a/aurora-main/lib/gx/command_processor.cpp b/aurora-main/lib/gx/command_processor.cpp
-index 9ded0ef..7a930dd 100644
+index 9ded0ef..4f94fb5 100644
 --- a/aurora-main/lib/gx/command_processor.cpp
 +++ b/aurora-main/lib/gx/command_processor.cpp
 @@ -1,3 +1,15 @@
@@ -10740,7 +10740,7 @@ index 9ded0ef..7a930dd 100644
    const uint8_t* vertices = data + pos;
    gfx::Range vertRange = gfx::push_verts(vertices, totalVtxBytes);
    pos += totalVtxBytes;
-@@ -2497,197 +3825,5079 @@ static DrawStep handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool big
+@@ -2497,197 +3825,5205 @@ static DrawStep handle_draw(u8 cmd, const u8* data, u32& pos, u32 size, bool big
        if (s_lastDrawRecordedInterpolation) UNLIKELY {
          extend_interpolation_draw(pn_mtx_mask(vertices, vtxCount, vtxSize));
        }
@@ -13584,13 +13584,32 @@ index 9ded0ef..7a930dd 100644
 +      const auto* src = groups.resolvedTextureBindGroup;
 +      if (src == nullptr)
 +        return;
-+      gfx::TextureBindGroup group;
-+      group.textures[0] = src->textures[0];
-+      group.textures[1] = src->textures[0];
-+      groups.textureBindGroup = gfx::bind_group_ref(std::move(group));
-+      groups.resolvedTextureBindGroup = gfx::find_bind_group(groups.textureBindGroup);
-+      if (groups.resolvedTextureBindGroup == nullptr)
-+        return;
++      // 04.17: the same texture comes back many times a frame (a puff's frames of animation).
++      struct Doubled {
++        gfx::BindGroupRef from{}, to{};
++        u32 frame = UINT32_MAX;
++      };
++      static Doubled doubled[64];
++      auto& d = doubled[(uintptr_t(src) >> 4 ^ uintptr_t(src) >> 10) & 63];
++      const gfx::TextureBindGroup* known =
++          d.frame == cacheFrame && d.from == groups.textureBindGroup ? gfx::reuse_static_bind_group(d.to) : nullptr;
++      if (known != nullptr) {
++        groups.textureBindGroup = d.to;
++        groups.resolvedTextureBindGroup = known;
++      } else {
++        d.from = groups.textureBindGroup;
++        gfx::TextureBindGroup group;
++        group.textures[0] = src->textures[0];
++        group.textures[1] = src->textures[0];
++        groups.textureBindGroup = gfx::bind_group_ref(std::move(group));
++        groups.resolvedTextureBindGroup = gfx::find_bind_group(groups.textureBindGroup);
++        if (groups.resolvedTextureBindGroup == nullptr) {
++          d.frame = UINT32_MAX;
++          return;
++        }
++        d.to = groups.textureBindGroup;
++        d.frame = cacheFrame;
++      }
 +    }
 +    u32 dstAlphaNew = UINT32_MAX;
 +    const int rasterNew = n2d_raster_index(vita_current_raster(dstAlphaNew));
@@ -13788,14 +13807,23 @@ index 9ded0ef..7a930dd 100644
 +// 03.41 NATIVE FOG: GX fog on each vertex (the fog factor from the vertex's clip z and w, as the
 +// GX shaders' fog varying: perspective a*2^24*w/(P*w + Q*z), orthographic R + S*z/w), folded into
 +// its black and white: the TEV output is linear in them, the fog too (alpha untouched).
++extern "C" int aurora_vita_fast_smoke;
++int aurora_vita_fast_smoke = 1; // 04.17 vita_menu.cpp FAST SMOKE
 +static void vita_fog_vertices(const GXVitaNativeVtx* v, bool applyPn, u32* vb, u32* vw, u32 count = 4) {
 +  const auto& fogState = g_gxState.fog;
-+  const Fog f = ::aurora::gx::vita_fog_uniform();
++  // 04.17: the fog's constants and the projection were worked out again for every quad.
++  static Fog f;
++  static Mat4x4<float> proj;
++  static u32 setupGen = 0;
 +  const auto& vp = g_gxState.renderViewport;
-+  const bool flip = (vp.znear <= vp.zfar) == UseReversedZ;
-+  Mat4x4<float> proj = g_gxState.proj;
-+  for (size_t i = 0; i < 4; ++i)
-+    proj.m2.m[i] = flip ? -proj.m2.m[i] : (proj.m2.m[i] + proj.m3.m[i]);
++  if (setupGen != s_n2dStateGen || !aurora_vita_fast_smoke) {
++    setupGen = s_n2dStateGen;
++    f = ::aurora::gx::vita_fog_uniform();
++    const bool flip = (vp.znear <= vp.zfar) == UseReversedZ;
++    proj = g_gxState.proj;
++    for (size_t i = 0; i < 4; ++i)
++      proj.m2.m[i] = flip ? -proj.m2.m[i] : (proj.m2.m[i] + proj.m3.m[i]);
++  }
 +  const auto& m = g_gxState.pnMtx[g_gxState.currentPnMtx < MaxPnMtx ? g_gxState.currentPnMtx : 0].pos;
 +  const u32 type = u32(fogState.type);
 +  // 03.42 range adjustment (GX fog grows towards the screen sides): the shaders' formula with
@@ -14817,6 +14845,81 @@ index 9ded0ef..7a930dd 100644
 +  }
 +}
 +
++// 04.17 FAST SMOKE: what vita_light_rgb looks up for every vertex, once per group of puffs: the lights that
++// give some light, with the attenuation worked out when it is a constant. Four components (the alpha channel
++// has the colour's configuration), material from the vertex or the register. Same arithmetic and order.
++struct VitaSmokeLights {
++  u32 count = 0;
++  bool clamp = false, sign = false, none = false;
++  int ambient[4];
++  struct L {
++    float pos[3], dir[3], color[4], cosAtt[3], distAtt[3], attn;
++    bool constant;
++  } l[GX::MaxLights];
++  // False: a configuration for the general function.
++  bool set(const ColorChannelConfig& cfg, const ColorChannelState& stt, const ColorChannelState& alpha) {
++    if (!cfg.lightingEnabled || cfg.ambSrc != GX_SRC_REG || (cfg.attnFn != GX_AF_NONE && cfg.attnFn != GX_AF_SPOT))
++      return false;
++    clamp = cfg.diffFn == GX_DF_CLAMP;
++    sign = cfg.diffFn == GX_DF_SIGN;
++    none = cfg.diffFn == GX_DF_NONE;
++    for (int c = 0; c < 4; ++c)
++      ambient[c] = vita_round((c == 3 ? alpha : stt).ambColor.m[c] * 255.f);
++    for (u32 i = 0; i < GX::MaxLights; ++i) {
++      if (!stt.lightMask.test(i))
++        continue;
++      const auto& s = g_gxState.lights[i];
++      if (s.color.m[0] == 0.f && s.color.m[1] == 0.f && s.color.m[2] == 0.f && s.color.m[3] == 0.f)
++        continue;
++      L& o = l[count++];
++      for (int k = 0; k < 3; ++k) {
++        o.pos[k] = s.pos.m[k];
++        o.dir[k] = s.dir.m[k];
++        o.cosAtt[k] = s.cosAtt.m[k];
++        o.distAtt[k] = s.distAtt.m[k];
++      }
++      for (int c = 0; c < 4; ++c)
++        o.color[c] = s.color.m[c];
++      o.attn = 1.f;
++      o.constant = true;
++      if (cfg.attnFn == GX_AF_SPOT) {
++        o.constant = o.cosAtt[1] == 0.f && o.cosAtt[2] == 0.f && o.distAtt[1] == 0.f && o.distAtt[2] == 0.f;
++        o.attn = o.distAtt[0] != 0.f ? std::max(0.f, o.cosAtt[0] / o.distAtt[0]) : 0.f;
++        if (o.constant && o.attn == 0.f)
++          --count;
++      }
++    }
++    return true;
++  }
++  void light(const float* pos, const float* nrm, const float* mat, u8* out) const {
++    int sum[4] = {ambient[0], ambient[1], ambient[2], ambient[3]};
++    for (u32 i = 0; i < count; ++i) {
++      const L& s = l[i];
++      float d[3] = {s.pos[0] - pos[0], s.pos[1] - pos[1], s.pos[2] - pos[2]};
++      const float dn = d[0] * nrm[0] + d[1] * nrm[1] + d[2] * nrm[2];
++      const float d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
++      if (clamp && d2 > 1e-20f && dn <= 0.f)
++        continue;
++      const float dist = std::sqrt(d2), inv = dist != 0.f ? 1.f / dist : 0.f;
++      float attn = s.attn;
++      if (!s.constant) {
++        const float cosine = std::max(0.f, (d[0] * s.dir[0] + d[1] * s.dir[1] + d[2] * s.dir[2]) * inv);
++        const float ca = s.cosAtt[0] + s.cosAtt[1] * cosine + s.cosAtt[2] * cosine * cosine;
++        const float da = s.distAtt[0] + s.distAtt[1] * dist + s.distAtt[2] * d2;
++        attn = da != 0.f ? std::max(0.f, ca / da) : 0.f;
++      }
++      const float ndl = dn * inv;
++      const float ad = attn * (none ? 1.f : sign ? ndl : std::max(0.f, ndl));
++      for (int c = 0; c < 4; ++c)
++        sum[c] += vita_round(ad * s.color[c] * 255.f);
++    }
++    for (int c = 0; c < 4; ++c) {
++      const int lacc = std::clamp(sum[c], 0, 255);
++      out[c] = u8((vita_round(mat[c] * 255.f) * (lacc + (lacc >> 7))) >> 8);
++    }
++  }
++};
++
 +extern "C" int aurora_vita_fast_imm_light;
 +int aurora_vita_fast_imm_light = 1; // vita_menu.cpp FAST VERTEX LIGHTING (03.69)
 +// 03.69: lit/per-vertex immediate tokens, their vertices and the time spent on the per-vertex
@@ -15065,17 +15168,7 @@ index 9ded0ef..7a930dd 100644
 +      }
 +    }
 +    return false;
-   }
--
--  const bool interpolationIdentityActive = frame_interpolation_identity_needed();
--  const PnMtxUsage matrixUsage = interpolationIdentityActive
--                                     ? pn_mtx_usage(vertices, vtxCount, vtxSize)
--                                     : PnMtxUsage{};
--  handle_draw_unmerged(prim, fmt, vtxCount, vertRange,
--                       matrixUsage.mask, matrixUsage.topologySignature,
--                       interpolationIdentityActive ? draw_geometry_signature(fmt, vertices, vtxCount, vtxSize) : 0,
--                       interpolationIdentityActive);
--  return DrawStep::Next;
++  }
 +  if (vita_noop_test(test)) {
 +    test = 0;
 +    s_particleTestSkipped.fetch_add(1, std::memory_order_relaxed);
@@ -15139,7 +15232,17 @@ index 9ded0ef..7a930dd 100644
 +    in.white = white;
 +    in.params = texAlpha ? 0xFF00u : 0u;
 +    in.numTextures = hasMtx ? 1u : (1u | 0x100u);
-+  }
+   }
+-
+-  const bool interpolationIdentityActive = frame_interpolation_identity_needed();
+-  const PnMtxUsage matrixUsage = interpolationIdentityActive
+-                                     ? pn_mtx_usage(vertices, vtxCount, vtxSize)
+-                                     : PnMtxUsage{};
+-  handle_draw_unmerged(prim, fmt, vtxCount, vertRange,
+-                       matrixUsage.mask, matrixUsage.topologySignature,
+-                       interpolationIdentityActive ? draw_geometry_signature(fmt, vertices, vtxCount, vtxSize) : 0,
+-                       interpolationIdentityActive);
+-  return DrawStep::Next;
 +  if (fog)
 +    s_fogQuads.fetch_add(count, std::memory_order_relaxed);
 +  if (noTex)
@@ -15272,7 +15375,7 @@ index 9ded0ef..7a930dd 100644
 +    }
 +    for (u32 i = 0; i < n; i += 4)
 +      vita_fog_vertices(v + i, false, b + i, w + i);
-   }
++  }
 +  u32 nq = 0;
 +  for (u32 i = 0; i + 3 < n; i += 2, ++nq) {
 +    // The strip's two triangles as the immediate path makes them (GXVert.cpp vita_auto_immediate).
@@ -15288,7 +15391,7 @@ index 9ded0ef..7a930dd 100644
 +    q.white = white;
 +    q.params = texAlpha ? 0xFF00u : 0u;
 +    q.numTextures = 1u;
-+  }
+   }
 +  vita_native_quads(quads, nq, test, vb, vw);
 +  s_lineUs.fetch_add(u32(sceKernelGetProcessTimeWide() - t0), std::memory_order_relaxed);
 +  return true;
@@ -15533,12 +15636,12 @@ index 9ded0ef..7a930dd 100644
 +        const int lacc = std::clamp(sum[k], 0, 255);
 +        c[k] = u8((ln.mat[k] * (lacc + (lacc >> 7))) >> 8);
 +      }
-+    }
+     }
 +    if (havePrev && std::memcmp(c, prev, 4) == 0) {
 +      b[i] = b[i - 1];
 +      w[i] = w[i - 1];
 +      continue;
-     }
++    }
 +    if (!vita_line_colour(c, b[i], w[i], why))
 +      return false; // this strip goes the other way; the group keeps the ones before
 +    std::memcpy(prev, c, 4);
@@ -15824,6 +15927,9 @@ index 9ded0ef..7a930dd 100644
 +  static u32 vb[256], vw[256];
 +  const bool sameChannel = cc == ca && sc.lightMask == sa.lightMask;
 +  const bool fog = g_gxState.fog.type != GX_FOG_NONE;
++  VitaSmokeLights fast;
++  const bool useFast = aurora_vita_fast_smoke && sameChannel && fast.set(cc, sc, sa);
++  const float reg[4] = {sc.matColor.m[0], sc.matColor.m[1], sc.matColor.m[2], sa.matColor.m[3]};
 +  for (u32 f = 0; f < fans; ++f) {
 +  const u8* const fan = v + f * step;
 +  v = fan;
@@ -15845,6 +15951,17 @@ index 9ded0ef..7a930dd 100644
 +      for (float& c : nrm)
 +        c *= inv;
 +    }
++    out[i].x = pos[0]; // 04.11: already through the matrix
++    out[i].y = pos[1];
++    out[i].z = pos[2];
++    out[i].s = read_f32(v + 28, bigEndian);
++    out[i].t = read_f32(v + 32, bigEndian);
++    if (useFast) {
++      u8 c[4];
++      fast.light(pos, nrm, cc.matSrc == GX_SRC_VTX ? vc : reg, c);
++      out[i].color = u32(c[0]) << 24 | u32(c[1]) << 16 | u32(c[2]) << 8 | c[3];
++      continue;
++    }
 +    float lit[4];
 +    if (sameChannel) {
 +      vita_light_rgb(cc, sc, pos, nrm, vc, lit, &sa);
@@ -15852,15 +15969,19 @@ index 9ded0ef..7a930dd 100644
 +      vita_light_rgb(cc, sc, pos, nrm, vc, lit);
 +      lit[3] = vita_light_channel(ca, sa, 3, pos, nrm, vc);
 +    }
-+    out[i].x = pos[0]; // 04.11: already through the matrix
-+    out[i].y = pos[1];
-+    out[i].z = pos[2];
-+    out[i].s = read_f32(v + 28, bigEndian);
-+    out[i].t = read_f32(v + 32, bigEndian);
 +    out[i].color = particle_byte(lit[0]) << 24 | particle_byte(lit[1]) << 16 | particle_byte(lit[2]) << 8 | particle_byte(lit[3]);
 +  }
 +  // The fan's four triangles as two quads (each quad is 0 1 2, 0 2 3).
 +  static const u8 corner[2][4] = {{0, 1, 2, 3}, {0, 3, 4, 1}};
++  // 04.17: the fog of the five vertices, not of the eight corners.
++  u32 fb[5], fw[5];
++  if (fog && aurora_vita_fast_smoke) {
++    for (int i = 0; i < 5; ++i) {
++      fb[i] = black;
++      fw[i] = white;
++    }
++    vita_fog_vertices(out, false, fb, fw, 5);
++  }
 +  for (u32 q = f * 2; q < f * 2 + 2; ++q) {
 +    quads[q] = GXVitaNativeQuadData{};
 +    for (int k = 0; k < 4; ++k) {
@@ -15868,7 +15989,12 @@ index 9ded0ef..7a930dd 100644
 +      vb[q * 4 + k] = black;
 +      vw[q * 4 + k] = white;
 +    }
-+    if (fog)
++    if (fog && aurora_vita_fast_smoke) {
++      for (int k = 0; k < 4; ++k) {
++        vb[q * 4 + k] = fb[corner[q & 1][k]];
++        vw[q * 4 + k] = fw[corner[q & 1][k]];
++      }
++    } else if (fog)
 +      vita_fog_vertices(quads[q].v, false, vb + q * 4, vw + q * 4);
 +    quads[q].black = black;
 +    quads[q].white = white;
@@ -15979,7 +16105,7 @@ index 9ded0ef..7a930dd 100644
    // Setting of vertex array bases.
    if (subCmd == GX_LOAD_AURORA_VIEWPORT_RENDER) {
      CHECK(pos + 24 <= size, "GX_LOAD_AURORA_VIEWPORT_RENDER read overrun");
-@@ -2736,6 +8946,20 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -2736,6 +9072,20 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
      auto& array = g_gxState.arrays[attrIdx];
      const auto newData = reinterpret_cast<void*>(arrayAddr);
  
@@ -16000,7 +16126,7 @@ index 9ded0ef..7a930dd 100644
      if (array.data != newData || array.size != arraySize || array.le != le) {
        array.data = newData;
        array.size = arraySize;
-@@ -2746,6 +8970,7 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -2746,6 +9096,7 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
        mark_pipeline_state_dirty();
      }
    } else if (subCmd == GX_LOAD_AURORA_TEXOBJ) {
@@ -16008,7 +16134,7 @@ index 9ded0ef..7a930dd 100644
      CHECK(pos + 34 <= size, "GX_LOAD_AURORA_TEXOBJ read overrun");
      const auto texMapId = data[pos];
      pos += 1;
-@@ -2775,14 +9000,43 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -2775,14 +9126,43 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
      next.texDataVersion = read_u32(data + pos, bigEndian);
      pos += 4;
      next.set_no_cache(false); // Reset no-cache flag
@@ -16056,7 +16182,7 @@ index 9ded0ef..7a930dd 100644
    } else if (subCmd == GX_LOAD_AURORA_TLUT) {
      CHECK(pos + 23 <= size, "GX_LOAD_AURORA_TLUT read overrun");
      const auto idx = data[pos];
-@@ -2800,7 +9054,8 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -2800,7 +9180,8 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
      slot.tlutDataVersion = read_u32(data + pos, bigEndian);
      pos += 4;
      slot.set_no_cache(false); // Reset no-cache flag
@@ -16066,7 +16192,7 @@ index 9ded0ef..7a930dd 100644
    } else if (subCmd == GX_LOAD_AURORA_DESTROY_TEXOBJ) {
      CHECK(pos + 4 <= size, "GX_LOAD_AURORA_DESTROY_TEXOBJ read overrun");
      evict_texture_object(read_u32(data + pos, bigEndian));
-@@ -2815,6 +9070,15 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -2815,6 +9196,15 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
      pos += 8;
    } else if (subCmd == GX_LOAD_AURORA_INVALIDATE_TEX_ALL) {
      invalidate_static_texture_cache();
@@ -16082,7 +16208,7 @@ index 9ded0ef..7a930dd 100644
    } else if (subCmd == GX_LOAD_AURORA_DEBUG_GROUP_PUSH) {
      auto label = read_string(data, pos, size, bigEndian);
      gfx::push_debug_group(std::move(label));
-@@ -2822,6 +9086,10 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
+@@ -2822,6 +9212,10 @@ bool handle_aurora(const u8* data, u32& pos, u32 size, bool bigEndian) {
      aurora_pop_debug_group();
    } else if (subCmd == GX_LOAD_AURORA_DEBUG_MARKER_INSERT) {
      auto label = read_string(data, pos, size, bigEndian);
@@ -19544,7 +19670,7 @@ index 0000000..04a802d
 +#define VITA_ZONE_TO(id) ((void)0)
 +#endif
 diff --git a/aurora-main/lib/gxm/device.cpp b/aurora-main/lib/gxm/device.cpp
-index 2090253..9805a0d 100644
+index 2090253..71fa8b5 100644
 --- a/aurora-main/lib/gxm/device.cpp
 +++ b/aurora-main/lib/gxm/device.cpp
 @@ -1,6 +1,9 @@
@@ -19565,7 +19691,7 @@ index 2090253..9805a0d 100644
  #include <psp2/common_dialog.h>
  #include <psp2/kernel/processmgr.h>
  #include <psp2/kernel/sysmem.h>
-@@ -22,12 +26,40 @@
+@@ -22,12 +26,41 @@
  #include <stdexcept>
  #include <string>
  #include <set>
@@ -19574,6 +19700,7 @@ index 2090253..9805a0d 100644
 +#include "../vita_wall.hpp"
 +#include <psp2/io/fcntl.h>
 +#include "memory.hpp"
++namespace aurora::gl { void vita_cut_census_log(unsigned frames); } // 04.17 renderer.cpp
 +namespace aurora::gxm { void vita_dict_scene_begin(SceGxmContext* context); }
 +extern "C" int aurora_vita_shader_dictionary;
  
@@ -19606,7 +19733,7 @@ index 2090253..9805a0d 100644
  namespace {
  std::atomic<Device*> g_frameDevice{nullptr};
  std::atomic<uint32_t> g_displayQueued{0}, g_displayCompleted{0};
-@@ -100,6 +132,63 @@ void record_pacing(uint64_t gameUs) {
+@@ -100,6 +133,63 @@ void record_pacing(uint64_t gameUs) {
    lastGame = gameUs;
  }
  
@@ -19670,7 +19797,7 @@ index 2090253..9805a0d 100644
  void display_callback(const void* data) {
    aurora::pin_current_thread(aurora::ThreadRole::Worker);
    const auto& display = *static_cast<const DisplayData*>(data);
-@@ -131,6 +220,12 @@ void display_callback(const void* data) {
+@@ -131,6 +221,12 @@ void display_callback(const void* data) {
    if (vblanks > 1)
      sceDisplayWaitSetFrameBufMulti(vblanks);
  
@@ -19683,7 +19810,7 @@ index 2090253..9805a0d 100644
    const int setResult = sceDisplaySetFrameBuf(&frame, SCE_DISPLAY_SETBUF_NEXTFRAME);
    int waitResult = 0;
  
-@@ -229,9 +324,12 @@ Device::Device() {
+@@ -229,9 +325,12 @@ Device::Device() {
    init.displayQueueMaxPendingCount = aurora::GpuFrameRing::BufferCount + 1;
    init.displayQueueCallback = display_callback;
    init.displayQueueCallbackDataSize = sizeof(DisplayData);
@@ -19697,7 +19824,7 @@ index 2090253..9805a0d 100644
  
    // The devkit runs the debug libgxm (more state checks per draw): its CPU
    // profiles overstate the library's share against a retail Vita.
-@@ -279,9 +377,14 @@ Device::Device() {
+@@ -279,9 +378,14 @@ Device::Device() {
    context.fragmentUsseRingBufferOffset = usse.usse_offset();
    check(sceGxmCreateContext(&context, &m_context), "create context");
  
@@ -19715,7 +19842,7 @@ index 2090253..9805a0d 100644
    SceGxmShaderPatcherParams patcher{};
    patcher.hostAllocCallback = host_alloc;
    patcher.hostFreeCallback = host_free;
-@@ -309,7 +412,9 @@ Device::Device() {
+@@ -309,7 +413,9 @@ Device::Device() {
    // Textures have no spill, and the old 32 MiB left them 31 MiB, which the
    // opening movie after character creation filled.
    constexpr unsigned producerReserve = NativeProducerReserve;
@@ -19726,7 +19853,7 @@ index 2090253..9805a0d 100644
    constexpr unsigned driverReserve = 8u << 20;
  
    if (available.size_cdram <= producerReserve + modelReserve + driverReserve)
-@@ -354,7 +459,8 @@ void Device::release() noexcept {
+@@ -354,7 +460,8 @@ void Device::release() noexcept {
      if (sync)
        sceGxmSyncObjectDestroy(sync);
    for (auto [size, target] : m_targets)
@@ -19736,7 +19863,7 @@ index 2090253..9805a0d 100644
  
    m_targets.clear();
  
-@@ -381,9 +487,68 @@ void Device::release() noexcept {
+@@ -381,9 +488,68 @@ void Device::release() noexcept {
  #endif
  }
  
@@ -19805,7 +19932,7 @@ index 2090253..9805a0d 100644
    const auto key = std::make_tuple(width, height, multisample);
    auto found = m_targets.find(key);
  
-@@ -395,9 +560,70 @@ void Device::begin(uint32_t width, uint32_t height, const SceGxmColorSurface* co
+@@ -395,9 +561,70 @@ void Device::begin(uint32_t width, uint32_t height, const SceGxmColorSurface* co
      params.multisampleMode = multisample;
      params.driverMemBlock = -1;
      SceGxmRenderTarget* target = nullptr;
@@ -19877,7 +20004,7 @@ index 2090253..9805a0d 100644
  
    SceGxmDepthStencilSurface disabledDepth{}, sceneDepth;
  
-@@ -421,7 +647,16 @@ void Device::begin(uint32_t width, uint32_t height, const SceGxmColorSurface* co
+@@ -421,7 +648,16 @@ void Device::begin(uint32_t width, uint32_t height, const SceGxmColorSurface* co
  
    // Firmware retains fragment ordering, including render-to-fragment-texture.
    // No fragment-to-vertex resource edge requires an explicit dependency.
@@ -19895,7 +20022,7 @@ index 2090253..9805a0d 100644
    forget_raster_state();
    m_inScene = true;
    m_multisample = multisample;
-@@ -432,8 +667,60 @@ void Device::end() {
+@@ -432,8 +668,60 @@ void Device::end() {
      return;
  
    const SceGxmNotification completion{m_notification, m_sceneSerial + 1};
@@ -19957,7 +20084,7 @@ index 2090253..9805a0d 100644
  
    // Offscreen work extends this frame slot's lease too. Other slots remain
    // available while its fragment notification is pending.
-@@ -456,6 +743,7 @@ void Device::finish() {
+@@ -456,6 +744,7 @@ void Device::finish() {
  
  void Device::begin_display() {
    const unsigned back = m_frames.slot();
@@ -19965,7 +20092,7 @@ index 2090253..9805a0d 100644
    begin(Width, Height, &m_display[back], nullptr, m_sync[back]);
  }
  
-@@ -481,6 +769,12 @@ int64_t repeated_vblanks() noexcept {
+@@ -481,6 +770,12 @@ int64_t repeated_vblanks() noexcept {
    return g_repeatedVblanks.load(std::memory_order_relaxed);
  }
  
@@ -19978,7 +20105,7 @@ index 2090253..9805a0d 100644
  DisplayStatistics display_statistics() noexcept {
    DisplayStatistics result;
    result.retired = g_displayCompleted.load(std::memory_order_acquire);
-@@ -513,6 +807,7 @@ DisplayStatistics display_statistics() noexcept {
+@@ -513,6 +808,7 @@ DisplayStatistics display_statistics() noexcept {
  
  void Device::flip() {
    end();
@@ -19986,7 +20113,7 @@ index 2090253..9805a0d 100644
    const unsigned back = m_frames.slot();
  
    if (const int request = g_commonDialogRequest.load(std::memory_order_acquire); request >= 0) {
-@@ -532,6 +827,7 @@ void Device::flip() {
+@@ -532,6 +828,7 @@ void Device::flip() {
      check(sceCommonDialogUpdate(&params), "render common dialog");
    }
  
@@ -19994,7 +20121,7 @@ index 2090253..9805a0d 100644
    check(sceGxmPadHeartbeat(&m_display[back], m_sync[back]), "display heartbeat");
    const DisplayData display{m_displayData[back], m_presentGameUs, m_presentInputUs, m_presentPublishedUs, m_presentInputUs ? steady_us() : 0};
    g_displayQueued.fetch_add(1, std::memory_order_release);
-@@ -656,8 +952,11 @@ PatchedProgram::PatchedProgram(Device& device, uint64_t vertexHash, uint64_t fra
+@@ -656,8 +953,11 @@ PatchedProgram::PatchedProgram(Device& device, uint64_t vertexHash, uint64_t fra
        attribute.regIndex = sceGxmProgramParameterGetResourceIndex(parameter);
      }
    if (const int error = sceGxmShaderPatcherCreateVertexProgram(device.patcher(), m_vertexId, attributes, count, streams, streamCount, &m_vertex); error < 0) {
@@ -20008,7 +20135,7 @@ index 2090253..9805a0d 100644
      std::string layout = text;
  
      for (unsigned i = 0; i < count; ++i) {
-@@ -743,8 +1042,19 @@ void PatchedProgram::bind(const SceGxmBlendInfo& blend, SceGxmOutputRegisterForm
+@@ -743,8 +1043,19 @@ void PatchedProgram::bind(const SceGxmBlendInfo& blend, SceGxmOutputRegisterForm
    m_fragmentDefault = nullptr;
  }
  
@@ -20029,7 +20156,7 @@ index 2090253..9805a0d 100644
  
    if (!parameter)
      return;
-@@ -756,7 +1066,7 @@ void PatchedProgram::set_vertex_uniform(const char* name, const float* values, u
+@@ -756,7 +1067,7 @@ void PatchedProgram::set_vertex_uniform(const char* name, const float* values, u
  }
  
  void PatchedProgram::set_fragment_uniform(const char* name, const float* values, unsigned count) {
@@ -20038,7 +20165,7 @@ index 2090253..9805a0d 100644
  
    if (!parameter)
      return;
-@@ -767,3 +1077,400 @@ void PatchedProgram::set_fragment_uniform(const char* name, const float* values,
+@@ -767,3 +1078,401 @@ void PatchedProgram::set_fragment_uniform(const char* name, const float* values,
    check(sceGxmSetUniformDataF(m_fragmentDefault, parameter, 0, count, values), "set fragment default");
  }
  } // namespace aurora::gxm
@@ -20180,6 +20307,7 @@ index 2090253..9805a0d 100644
 +    }
 +    if (!line.empty())
 +      GroupLog.info("vita-gpu-groups draws/blend/alphatest per frame:{}", line);
++    aurora::gl::vita_cut_census_log(frameCount);
 +  }
 +  if (!g_vitaGpuTiming.load())
 +    return;
@@ -20631,7 +20759,7 @@ index e8ba50b..f8e30c7 100644
  private:
    void rectangle(uint32_t targetWidth, uint32_t targetHeight, int32_t x, int32_t y, int32_t width, int32_t height, SceGxmStencilFunc func);
 diff --git a/aurora-main/lib/gxm/renderer.cpp b/aurora-main/lib/gxm/renderer.cpp
-index 5f0bea4..c984d8b 100644
+index 5f0bea4..ad1e8a1 100644
 --- a/aurora-main/lib/gxm/renderer.cpp
 +++ b/aurora-main/lib/gxm/renderer.cpp
 @@ -1,4 +1,10 @@
@@ -20808,14 +20936,54 @@ index 5f0bea4..c984d8b 100644
      if (state.clipDirty) {
        plain();
        clip.apply(width, height, state.scissorEnabled, state.scissor[0], state.scissor[1], state.scissor[2], state.scissor[3]);
-@@ -432,6 +524,107 @@ public:
+@@ -432,6 +524,147 @@ public:
      }
    }
  
++  // 04.17 CUTOUT CENSUS: the scene's draws that discard or blend, by program and first texture (Ganondorf's
++  // arena spends ~16 of its 58 ms of GPU in 13 of them). Logged every 10 s; costs a small search per draw.
++  struct VitaCut {
++    unsigned program = 0, w = 0, h = 0, draws = 0, instr = 0, instr2 = 0;
++    unsigned char group = 0, discard = 0, blend = 0, depthWrite = 0;
++    char tag[20] = {};
++  };
++  VitaCut vitaCuts[24];
++  void vita_cut_census(const NativeProgram* native, bool discard) {
++    const int group = gxm::vita_phase_group(gxm::g_vitaPhase);
++    if (group < 2 || group > 5 || native == nullptr)
++      return;
++    unsigned w = 0, h = 0;
++    if (state.textures[0].texture) {
++      const auto& t = texture(state.textures[0].texture);
++      w = t.width;
++      h = t.height;
++    }
++    for (auto& c : vitaCuts) {
++      if (c.draws != 0 && (c.program != state.program || c.w != w || c.h != h || c.group != group ||
++                           c.blend != state.raster.blend || c.depthWrite != state.raster.depthWrite))
++        continue;
++      if (c.draws++ == 0) {
++        c.program = state.program;
++        c.w = w;
++        c.h = h;
++        c.group = static_cast<unsigned char>(group);
++        c.discard = discard;
++        c.blend = state.raster.blend;
++        c.depthWrite = state.raster.depthWrite;
++        c.instr = native->vitaInstr;
++        c.instr2 = native->vitaInstr2;
++        std::snprintf(c.tag, sizeof c.tag, "%s", native->label.c_str());
++      }
++      return;
++    }
++  }
++
 +  // 02.43 GPU PROFILE: count the draw under the game's painter group; true to drop it.
 +  bool vita_profile_skips() {
 +    const auto found = programs.find(state.program);
 +    const bool alphaTest = found != programs.end() && found->second.usesDiscard;
++    if (alphaTest || state.raster.blend)
++      vita_cut_census(found != programs.end() ? &found->second : nullptr, alphaTest);
 +    return gxm::vita_profile_skips(state.raster.blend, alphaTest, found != programs.end() ? found->second.vitaKind : 0);
 +  }
 +
@@ -20916,7 +21084,7 @@ index 5f0bea4..c984d8b 100644
    void prepare(GLuint id) {
      auto found = programs.find(id);
  
-@@ -440,6 +633,16 @@ public:
+@@ -440,6 +673,16 @@ public:
  
      auto& native = found->second;
      scene();
@@ -20933,7 +21101,7 @@ index 5f0bea4..c984d8b 100644
      viewport();
      apply_raster(state.raster, device.context());
      auto blend = blend_info(state.raster, state.blendColor);
-@@ -448,6 +651,7 @@ public:
+@@ -448,6 +691,7 @@ public:
        blend.colorMask = SCE_GXM_COLOR_MASK_NONE;
  
      bind_program(*native.program, blend);
@@ -20941,7 +21109,7 @@ index 5f0bea4..c984d8b 100644
  
      if (native.buffer0) {
        if (!state.uniformValid)
-@@ -461,7 +665,8 @@ public:
+@@ -461,7 +705,8 @@ public:
        native.program->set_fragment_uniform(uniform.c_str(), values.data(), 4);
      }
  
@@ -20951,7 +21119,7 @@ index 5f0bea4..c984d8b 100644
        const auto& bound = state.textures.at(unit);
  
        if (!bound.texture)
-@@ -476,9 +681,9 @@ public:
+@@ -476,9 +721,9 @@ public:
        // from current storage; no cached PDS address survives that move.
        check(sceGxmSetFragmentTexture(device.context(), unit, &sampled), "bind sampled texture");
        const float size[2]{float(source.width), float(source.height)};
@@ -20964,7 +21132,7 @@ index 5f0bea4..c984d8b 100644
      }
    }
  
-@@ -501,6 +706,8 @@ public:
+@@ -501,6 +746,8 @@ public:
    // units[r].
    void prepare_shaded(NativeProgram& native, PatchedProgram& program, const ShadedBlocks& blocks, const ShadedTextureUnits& units) {
      bind_program(program, shaded_blend(native));
@@ -20973,7 +21141,7 @@ index 5f0bea4..c984d8b 100644
      draws.bind_shaded(blocks.draw, blocks.drawBytes, blocks.shadeOffset, blocks.shadeBytes, blocks.paletteOffset, blocks.paletteBytes, blocks.scene, blocks.sceneBytes, blocks.view,
                        blocks.viewBytes);
  
-@@ -653,7 +860,7 @@ public:
+@@ -653,7 +900,7 @@ public:
    // the frame; false when it must be drawn the plain way.
    bool draw_precomputed(NativeProgram& native, const std::shared_ptr<PatchedProgram>& program, const ShadedBlocks& blocks, const ShadedTextureUnits& units, const void* vertices,
                          const void* indices, uint32_t count) {
@@ -20982,7 +21150,7 @@ index 5f0bea4..c984d8b 100644
        return false;
  
      // Admitted native frames: a record serves one draw per frame, and its
-@@ -769,6 +976,12 @@ public:
+@@ -769,6 +1016,12 @@ public:
    }
  
    void clear(const float* color, float depth, bool depthOnly) {
@@ -20995,7 +21163,7 @@ index 5f0bea4..c984d8b 100644
      if (depthOnly && (!state.depth || !state.raster.depthWrite))
        return;
  
-@@ -779,11 +992,14 @@ public:
+@@ -779,11 +1032,14 @@ public:
        // The scene's first operation: start it from the cleared depth instead
        // of loading the stored one and drawing over it.
        const float value = std::clamp(depth, 0.f, 1.f);
@@ -21012,7 +21180,7 @@ index 5f0bea4..c984d8b 100644
      const auto [width, height] = target_size();
      apply_viewport(device.context(), 0, 0, width, height, 0.f, 1.f);
      RasterState raster;
-@@ -969,6 +1185,10 @@ public:
+@@ -969,6 +1225,10 @@ public:
    PixelClip clip;
    PatchedProgram clearProgram, presentProgram;
    std::unique_ptr<PatchedProgram> nativeGeometryPrograms[2];
@@ -21023,7 +21191,7 @@ index 5f0bea4..c984d8b 100644
  
    // Utility block: quad vertex IDs at 0, quad indices at 64, the constant
    // attribute defaults at DefaultAttributesOffset.
-@@ -1074,7 +1294,32 @@ std::atomic<bool> g_residencyRequested{true};
+@@ -1074,7 +1334,32 @@ std::atomic<bool> g_residencyRequested{true};
  // file reads and texture allocation remain on the render thread.
  gfx::NativeTextureSet g_nativeTextures;
  Caps g_caps;
@@ -21056,7 +21224,7 @@ index 5f0bea4..c984d8b 100644
    if (!g_context || !on_render_thread() || !g_context->renderer)
      AURORA_THROW(std::runtime_error("Native operation at renderer.cpp:" + std::to_string(line) + " called outside the GXM context owner"));
  
-@@ -1218,8 +1463,20 @@ bool initialized() noexcept {
+@@ -1218,8 +1503,20 @@ bool initialized() noexcept {
  }
  
  bool on_render_thread() noexcept {
@@ -21078,7 +21246,7 @@ index 5f0bea4..c984d8b 100644
  }
  
  // The libgxm context has one owner at a time: the game thread until the
-@@ -1244,6 +1501,43 @@ const Caps& caps() noexcept {
+@@ -1244,6 +1541,43 @@ const Caps& caps() noexcept {
    return g_caps;
  }
  
@@ -21122,7 +21290,7 @@ index 5f0bea4..c984d8b 100644
  void post(Task task) noexcept {
    if (!g_context)
      return;
-@@ -1251,11 +1545,34 @@ void post(Task task) noexcept {
+@@ -1251,11 +1585,34 @@ void post(Task task) noexcept {
    if (!on_render_thread())
      fail("GXM task called outside the context owner");
  
@@ -21158,7 +21326,7 @@ index 5f0bea4..c984d8b 100644
  }
  
  bool gpu_frame_pending() noexcept {
-@@ -1421,6 +1738,20 @@ void write_texture(const TexturePtr& texture, uint32_t mip, uint32_t x, uint32_t
+@@ -1421,6 +1778,20 @@ void write_texture(const TexturePtr& texture, uint32_t mip, uint32_t x, uint32_t
    post([texture, mip, x, y, width, height, data = std::move(data), bytesPerRow] { upload_texture(*texture, mip, x, y, width, height, data.data(), bytesPerRow); });
  }
  
@@ -21179,7 +21347,7 @@ index 5f0bea4..c984d8b 100644
  void write_texture(const TexturePtr& texture, uint32_t mip, uint32_t x, uint32_t y, uint32_t width, uint32_t height, const void* data, uint32_t bytesPerRow) noexcept {
    if (!texture || !width || !height)
      return;
-@@ -1478,6 +1809,12 @@ Program::Program(ProgramDesc desc) noexcept : m_desc(std::move(desc)) {
+@@ -1478,6 +1849,12 @@ Program::Program(ProgramDesc desc) noexcept : m_desc(std::move(desc)) {
      // properties until the compiled program can provide exact flags.
      m_usesDiscard = m_desc.fragment.find("discard;") != std::string::npos;
      m_replacesDepth = m_desc.fragment.find("gl_FragDepth =") != std::string::npos;
@@ -21192,7 +21360,7 @@ index 5f0bea4..c984d8b 100644
    });
  }
  
-@@ -1489,15 +1826,35 @@ Program::~Program() {
+@@ -1489,15 +1866,35 @@ Program::~Program() {
      });
  }
  
@@ -21230,7 +21398,7 @@ index 5f0bea4..c984d8b 100644
  #endif
      const auto* binary = fragment_binary(m_fragmentHash);
      m_usesDiscard = sceGxmProgramIsDiscardUsed(binary);
-@@ -1506,6 +1863,23 @@ GLuint Program::get() noexcept {
+@@ -1506,6 +1903,23 @@ GLuint Program::get() noexcept {
  
      native.usesDiscard = m_usesDiscard;
      native.replacesDepth = m_replacesDepth;
@@ -21254,7 +21422,7 @@ index 5f0bea4..c984d8b 100644
      native.nativeMaterialVertices = m_desc.nativeMaterialVertices;
      native.nativeMeshLayout = m_desc.nativeMeshLayout;
      native.shaded = m_desc.cg;
-@@ -1584,6 +1958,7 @@ GLuint Program::get() noexcept {
+@@ -1584,6 +1998,7 @@ GLuint Program::get() noexcept {
            AURORA_THROW(std::runtime_error("Offline native sampler unit differs from the frontend"));
  
          native.samplers.emplace_back(name, unit);
@@ -21262,7 +21430,7 @@ index 5f0bea4..c984d8b 100644
        }
      }
  
-@@ -1597,17 +1972,63 @@ GLuint Program::get() noexcept {
+@@ -1597,17 +2012,63 @@ GLuint Program::get() noexcept {
      }
  
      const auto id = r.name();
@@ -21328,7 +21496,7 @@ index 5f0bea4..c984d8b 100644
  }
  
  void set_viewport(int32_t x, int32_t y, int32_t width, int32_t height, float minDepth, float maxDepth) noexcept {
-@@ -1615,6 +2036,8 @@ void set_viewport(int32_t x, int32_t y, int32_t width, int32_t height, float min
+@@ -1615,6 +2076,8 @@ void set_viewport(int32_t x, int32_t y, int32_t width, int32_t height, float min
      auto& s = renderer().state;
      s.viewport = {x, y, width, height};
      s.depthRange = {minDepth, maxDepth};
@@ -21337,7 +21505,7 @@ index 5f0bea4..c984d8b 100644
    });
  }
  
-@@ -1849,6 +2272,11 @@ void clear_depth_full_target(float depth) noexcept {
+@@ -1849,6 +2312,11 @@ void clear_depth_full_target(float depth) noexcept {
  }
  
  void draw_indexed(uint32_t indexCount, uint32_t indexOffset, uint32_t instances) noexcept {
@@ -21349,7 +21517,7 @@ index 5f0bea4..c984d8b 100644
    if (!aurora::native_frame_drawing_allowed())
      return;
  
-@@ -1857,12 +2285,60 @@ void draw_indexed(uint32_t indexCount, uint32_t indexOffset, uint32_t instances)
+@@ -1857,12 +2325,77 @@ void draw_indexed(uint32_t indexCount, uint32_t indexOffset, uint32_t instances)
        return;
  
      auto& r = renderer();
@@ -21366,6 +21534,23 @@ index 5f0bea4..c984d8b 100644
    });
  }
  
++// 04.17 CUTOUT CENSUS: the line of the 10 s report (device.cpp), and the table starts again.
++void vita_cut_census_log(unsigned frames) {
++  static aurora::Module CutLog("aurora::gxm::cutouts");
++  auto& cuts = renderer().vitaCuts;
++  std::string line;
++  for (auto& c : cuts) {
++    if (c.draws == 0)
++      break;
++    if (frames != 0 && c.draws * 2 >= frames)
++      line += fmt::format(" [{:.1f} {} p{} {}x{} g{} dc{} bl{} zw{} i{}+{}]", double(c.draws) / frames, c.tag, c.program, c.w, c.h, c.group,
++                          c.discard, c.blend, c.depthWrite, c.instr, c.instr2);
++    c = {};
++  }
++  if (!line.empty())
++    CutLog.info("vita-cut-census(draws program texture group discard blend depth_write instructions){}", line);
++}
++
 +#ifdef TWW_GXM_RUNTIME_SHADERS
 +namespace {
 +std::atomic<u32> s_nativeRoomSubmitted{};
@@ -21411,7 +21596,7 @@ index 5f0bea4..c984d8b 100644
  void draw_native_geometry(const AuroraNativeGeometry& geometry, bool textured) noexcept {
    if (!aurora::native_frame_drawing_allowed() || !geometry.index_count)
      return;
-@@ -1908,6 +2384,121 @@ void draw_native_geometry(const AuroraNativeGeometry& geometry, bool textured) n
+@@ -1908,6 +2441,121 @@ void draw_native_geometry(const AuroraNativeGeometry& geometry, bool textured) n
    });
  }
  
@@ -21533,7 +21718,7 @@ index 5f0bea4..c984d8b 100644
  void draw_native_material_geometry(const AuroraNativeMaterialGeometry& geometry, GLuint program, const AuroraNativeUniforms& uniforms) noexcept {
    if (!aurora::native_frame_drawing_allowed() || !geometry.index_count)
      return;
-@@ -2145,6 +2736,49 @@ void uniform4(GLuint id, const char* name, float x, float y, float z, float w) n
+@@ -2145,6 +2793,49 @@ void uniform4(GLuint id, const char* name, float x, float y, float z, float w) n
    guarded([&] { renderer().programs.at(id).uniforms[name] = {x, y, z, w}; });
  }
  
@@ -21583,7 +21768,7 @@ index 5f0bea4..c984d8b 100644
  void present(const TexturePtr& source, int32_t x, int32_t y, int32_t width, int32_t height) noexcept {
    if (!aurora::native_frame_drawing_allowed())
      return;
-@@ -2167,7 +2801,18 @@ void present(const TexturePtr& source, int32_t x, int32_t y, int32_t width, int3
+@@ -2167,7 +2858,21 @@ void present(const TexturePtr& source, int32_t x, int32_t y, int32_t width, int3
        apply_raster({}, r.device.context());
        r.plain();
        r.presentProgram.bind(blend_info({}, {}));
@@ -21597,13 +21782,16 @@ index 5f0bea4..c984d8b 100644
 +        // the letterbox bars). Stop half a texel inside the last whole row.
 +        const float rows = shown * float(source->height);
 +        if (rows > 2.f)
-+          shown = (std::floor(rows) - 0.5f) / float(source->height);
++          // 04.17: and not the last whole row either: the covers of the telescope, the Picto Box and the
++          // letterbox end up to one GameCube pixel short of line 480 (a TV never showed it), and
++          // the scene was seen in that line.
++          shown = (std::floor(rows) - 1.5f) / float(source->height);
 +      }
 +      const float region[4]{-1.f, 1.f, 2.f, -2.f / shown}, depth = 0.f;
        r.presentProgram.set_vertex_uniform("region", region, 4);
        r.presentProgram.set_vertex_uniform("depth", &depth, 1);
        r.texture(source->gl()).note_gpu_use();
-@@ -2184,6 +2829,28 @@ void present(const TexturePtr& source, int32_t x, int32_t y, int32_t width, int3
+@@ -2184,6 +2889,28 @@ void present(const TexturePtr& source, int32_t x, int32_t y, int32_t width, int3
        r.pin(source->gl(), false);
      }
  
@@ -21632,7 +21820,7 @@ index 5f0bea4..c984d8b 100644
      r.device.flip();
      r.collect();
  
-@@ -2199,15 +2866,19 @@ std::pair<uint32_t, uint32_t> drawable_size() noexcept {
+@@ -2199,15 +2926,19 @@ std::pair<uint32_t, uint32_t> drawable_size() noexcept {
    return {Device::Width, Device::Height};
  }
  
@@ -21655,7 +21843,7 @@ index 5f0bea4..c984d8b 100644
      const auto* input = static_cast<const char*>(texture.pixels()) + size_t(y) * texture.row_bytes() + x * 4;
      auto* output = static_cast<char*>(out);
  
-@@ -2216,8 +2887,19 @@ void read_pixels(GLuint id, uint32_t x, uint32_t y, uint32_t width, uint32_t hei
+@@ -2216,8 +2947,19 @@ void read_pixels(GLuint id, uint32_t x, uint32_t y, uint32_t width, uint32_t hei
        input += texture.row_bytes();
        output += size_t(width) * 4;
      }
@@ -21675,7 +21863,7 @@ index 5f0bea4..c984d8b 100644
  } // namespace aurora::gl
  
  namespace aurora::gxm {
-@@ -2232,3 +2914,26 @@ ResidencyStatistics residency_statistics() noexcept {
+@@ -2232,3 +2974,26 @@ ResidencyStatistics residency_statistics() noexcept {
    return gl::guarded([] { return gl::renderer().residency(); });
  }
  } // namespace aurora::gxm

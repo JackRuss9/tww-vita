@@ -91,6 +91,10 @@ extern "C" int tww_vita_fire_lowres; // vita_runtime_hooks.cpp, JPAEmitterManage
 extern "C" volatile int tww_vita_auto_diag; // vita_gxm_frames.cpp (02.82)
 extern "C" int tww_vita_cpu_profile; // vita_runtime_hooks.cpp, f_pc_manager.cpp (switchwaker-vita-cpu-profile.patch)
 extern "C" int tww_vita_native_skinned; // vita_runtime_hooks.cpp (02.49)
+// 04.17
+extern "C" volatile int tww_vita_video_skip; // f_pc_manager.cpp
+extern "C" int tww_vita_video_playing();
+extern "C" int tww_vita_fast_sand, aurora_vita_fast_smoke, tww_vita_particle_groups, tww_vita_link_anm_nowait, tww_vita_demo_one_pass, tww_vita_skin_nowait;
 extern "C" int tww_vita_gpu_profile; // vita_runtime_hooks.cpp: painter phase markers (02.43)
 extern int tww_vita_mist_lowres; // vita_runtime_hooks.cpp: LOW-RES MIST divisor (02.46)
 extern "C" int tww_vita_sky_lowres; // vita_runtime_hooks.cpp LOW-RES SKY (02.86)
@@ -184,6 +188,7 @@ void writef(int, const char* format, ...);
 
 // 02.92: cheats, read by the game thread (d_kankyo.cpp).
 extern "C" {
+volatile int tww_vita_cheat_clothes = 0;     // 04.17: 0 the story's, 1 the hero's, 2 the blue ones
 volatile int tww_vita_cheat_songs = 0;       // all six Wind Waker songs (and the baton)
 volatile int tww_vita_cheat_weather = 0;     // 0 game, 1 sun, 2 clouds, 3 light rain, 4 rain, 5 storm, 6 thunder
 volatile int tww_vita_cheat_time = -1;       // hour to jump to (-1: keep); applied when the serial changes
@@ -290,7 +295,7 @@ struct AutoRes {
     uint64_t blockedUntil = 0;
 } g_auto;
 
-enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS, WINDFALL_GXM, WEATHER, HOUR, FLOAT_IND, SPEED, PLACE, PROFILE, MEGABYTES, SCISSOR, OVERLAP, LEAVES, MILLISECONDS, SUBMENU };
+enum Shown { ON_OFF, PERCENT, GX_MODE, ASPECT, SHADER_TEST, FAST_TEX, FOG_MODE, FRAMES, KBYTES, CORES, SHADOWS, WINDFALL_GXM, WEATHER, HOUR, FLOAT_IND, SPEED, PLACE, PROFILE, MEGABYTES, SCISSOR, OVERLAP, LEAVES, MILLISECONDS, SUBMENU, CLOTHES };
 struct Item {
     const char* key;
     const char* label;
@@ -322,6 +327,7 @@ const int kShaderTests[] = {0, 1, 2, 3, 4, 5, 6};
 const int kScales[] = {0, 100, 87, 75, 62, 50, 37};
 const int kDistances[] = {100, 75, 50, 35};
 const int kDensities[] = {100, 50, 25};
+volatile int g_skipVideos = 1; // 04.17: START in a cutscene offers to skip it
 const int kQueue[] = {1, 2};
 const int kBatch[] = {0, 16, 64};
 const Item kItems[] = {
@@ -370,6 +376,8 @@ const Item kItems[] = {
     {"fast_mist", "FAST MIST", &tww_vita_fast_mist, kOnOff, 2, ON_OFF, 1},
     {"fast_pipeline", "FAST PIPELINE LOOKUP", &aurora_vita_fast_pipeline, kOnOff, 2, ON_OFF, 1},
     {"fast_registers", "FAST REGISTERS", &aurora_vita_fast_registers, kOnOff, 2, ON_OFF, 1},
+    {"fast_sand", "FAST SAND (MOLGERA)", &tww_vita_fast_sand, kOnOff, 2, ON_OFF, 1},
+    {"fast_smoke", "FAST SMOKE", &aurora_vita_fast_smoke, kOnOff, 2, ON_OFF, 1},
     {"merge_runs", "FAST STRIPS", &g_mergeRuns, kOnOff, 2, ON_OFF, 1},
     {"fast_tex", "FAST TEXCOORDS (NEXT START)", &g_fastTex, kGxThread, 3, FAST_TEX, 1, -1, -1, 0},
     {"fast_imm_light", "FAST VERTEX LIGHTING", &aurora_vita_fast_imm_light, kOnOff, 2, ON_OFF, 1},
@@ -387,6 +395,7 @@ const Item kItems[] = {
     {"gpu_timing", "GPU TIMING (SLOW, LOG)", &g_gpuTiming, kOnOff, 2, ON_OFF, 0},
     {"grass_density", "GRASS DENSITY", &tww_vita_grass_density, kDensities, 3, PERCENT, 100, -1, 25},
     {"grass_palette", "GRASS PALETTE", &tww_vita_grass_palette, kOnOff, 2, ON_OFF, 1},
+    {"particle_groups", "GROUP PARTICLES", &tww_vita_particle_groups, kOnOff, 2, ON_OFF, 1},
     {"gx_batch", "GX BATCH", &g_gxBatch, kBatch, 3, KBYTES, 16},
     {"gx_queue", "GX QUEUE", &g_gxQueue, kQueue, 2, FRAMES, 1},
     {"gx_thread", "GX THREAD (NEXT START)", &g_gxThread, kGxThread, 3, GX_MODE, 2},
@@ -397,6 +406,7 @@ const Item kItems[] = {
     {"magma_batch", "LAVA BUBBLES IN ONE DRAW", &tww_vita_magma_batch, kOnOff, 2, ON_OFF, 1},
     {"light_quads", "LIGHT QUADS", &aurora_vita_light_quads, kOnOff, 2, ON_OFF, 1},
     {"line_groups", "LINE GROUPS", &aurora_vita_line_groups, kOnOff, 2, ON_OFF, 1},
+    {"link_anm_nowait", "LINK ANIMATIONS WITHOUT WAITING", &tww_vita_link_anm_nowait, kOnOff, 2, ON_OFF, 1},
     {"link_native", "LINK NATIVE", &tww_vita_link_native, kOnOff, 2, ON_OFF, 1},
     {"list_census", "LIST CENSUS (LOG)", &aurora_vita_list_census, kOnOff, 2, ON_OFF, 0},
     {"cloud_lowres", "LOW-RES CLOUDS", &tww_vita_cloud_lowres, kOnOff, 2, ON_OFF, 1},
@@ -432,6 +442,7 @@ const Item kItems[] = {
     {"native_xlu", "NATIVE TRANSLUCENT SHAPES", &g_nativeXlu, kOnOff, 2, ON_OFF, 1},
     {"native_lighting", "NATIVE VERTEX LIGHTING", &aurora_vita_native_lighting, kOnOff, 2, ON_OFF, 1},
     {"weather_native", "NATIVE WEATHER (RAIN/SNOW)", &tww_vita_weather_native, kOnOff, 2, ON_OFF, 1},
+    {"demo_one_pass", "ONE LOGIC PASS IN CUTSCENES", &tww_vita_demo_one_pass, kOnOff, 2, ON_OFF, 1},
     {"efb_copy_pairs", "PAIR FRAMEBUFFER COPIES", &g_efbCopyPairs, kOnOff, 2, ON_OFF, 0},
     {"param_buffer", "PARAM BUFFER (NEXT START)", &g_paramBuffer, kParamBuffers, 3, MEGABYTES, 16},
     {"picto_photos", "PICTO BOX PHOTOS", &tww_vita_picto_photos, kOnOff, 2, ON_OFF, 1},
@@ -460,6 +471,7 @@ const Item kItems[] = {
     {"shadow_half_rate", "SHADOW SHAPES EVERY 2ND FRAME", &tww_vita_shadow_half_rate, kOnOff, 2, ON_OFF, 1},
     {"shadow_offscreen", "SHADOWS IN OWN TARGET", &tww_vita_shadow_offscreen, kOnOff, 2, ON_OFF, 1},
     {"tex_alias", "SHARE TEXTURE READS", &g_texAlias, kOnOff, 2, ON_OFF, 1},
+    {"skin_nowait", "SKINNED MODELS WITHOUT WAITING", &tww_vita_skin_nowait, kOnOff, 2, ON_OFF, 1},
     {"skip_display_copy", "SKIP DISPLAY COPY", &aurora_vita_skip_display_copy, kOnOff, 2, ON_OFF, 1},
     {"skip_empty_scenes", "SKIP EMPTY SCENES", &aurora_vita_skip_empty_scenes, kOnOff, 2, ON_OFF, 1},
     {"skip_final_depth", "SKIP FINAL DEPTH STORE", &aurora_vita_skip_final_depth, kOnOff, 2, ON_OFF, 1},
@@ -469,6 +481,7 @@ const Item kItems[] = {
     {"skip_offscreen", "SKIP OFF-SCREEN SHAPES", &aurora_vita_skip_offscreen, kOnOff, 2, ON_OFF, 1},
     {"bp_filter", "SKIP REPEATED GX STATE", &g_bpFilter, kOnOff, 2, ON_OFF, 1},
     {"skip_unused_copies", "SKIP UNUSED COPIES", &g_skipUnusedCopies, kOnOff, 2, ON_OFF, 1},
+    {"skip_videos", "SKIP VIDEOS WITH START", &g_skipVideos, kOnOff, 2, ON_OFF, 1},
     {"sky_late", "SKY AFTER GROUND", &aurora_vita_sky_late, kOnOff, 2, ON_OFF, 1},
     {"sky_alpha_skip", "SKY CLOUDS ALPHA SKIP", &tww_vita_sky_alpha_skip, kOnOff, 2, ON_OFF, 1},
     {"sleeping_threads", "SLEEPING THREADS", &tww_vita_sleeping_threads, kOnOff, 2, ON_OFF, 1},
@@ -510,20 +523,28 @@ const char* const kPlaceNames[] = {"CHOOSE", "WINDFALL", "DRAGON ROOST CAVE", "G
                                    "OUTSET ISLAND"};
 constexpr int kPlaceCount = int(sizeof kPlaceNames / sizeof kPlaceNames[0]);
 const int kPlaces[kPlaceCount] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18};
+const int kClothes[] = {0, 1, 2};
+// 04.17: the first kCheatBasic rows, then the ones that can spoil a saved game (ADVANCED CHEATS).
 const Item kCheats[] = {
-    {"all_songs", "ALL WIND WAKER SONGS", &tww_vita_cheat_songs, kOnOff, 2, ON_OFF, 0},
-    {"weather", "WEATHER", &tww_vita_cheat_weather, kWeathers, 7, WEATHER, 0},
-    {"time", "TIME OF DAY", &tww_vita_cheat_time, kHours, 9, HOUR, -1},
-    {"freeze_time", "STOP THE CLOCK", &tww_vita_cheat_freeze_time, kOnOff, 2, ON_OFF, 0},
-    {"cheat_wind", "FAVOURABLE WIND", &tww_vita_cheat_wind, kOnOff, 2, ON_OFF, 0},
     {"clock_speed", "CLOCK SPEED", &tww_vita_cheat_clock_speed, kSpeeds, 3, SPEED, 1},
+    {"cheat_wind", "FAVOURABLE WIND", &tww_vita_cheat_wind, kOnOff, 2, ON_OFF, 0},
     {"health", "INFINITE HEALTH", &tww_vita_cheat_health, kOnOff, 2, ON_OFF, 0},
     {"ammo", "INFINITE MAGIC AND AMMO", &tww_vita_cheat_ammo, kOnOff, 2, ON_OFF, 0},
+    {"clothes", "LINK CLOTHES", &tww_vita_cheat_clothes, kClothes, 3, CLOTHES, 0},
+    {"freeze_time", "STOP THE CLOCK", &tww_vita_cheat_freeze_time, kOnOff, 2, ON_OFF, 0},
+    {"time", "TIME OF DAY", &tww_vita_cheat_time, kHours, 9, HOUR, -1},
+    {"weather", "WEATHER", &tww_vita_cheat_weather, kWeathers, 7, WEATHER, 0},
+    {"all_songs", "ALL WIND WAKER SONGS", &tww_vita_cheat_songs, kOnOff, 2, ON_OFF, 0},
     {"inventory", "FULL INVENTORY (ALL UPGRADES)", &tww_vita_cheat_inventory, kOnOff, 2, ON_OFF, 0},
     {"final_bosses", "PUPPET GANON AND GANONDORF FLAG", &tww_vita_cheat_final_bosses, kOnOff, 2, ON_OFF, 0},
     {"teleport", "TELEPORT (CROSS/SQUARE: GO)", &tww_vita_cheat_teleport, kPlaces, kPlaceCount, PLACE, 0},
 };
 constexpr int kCheatCount = int(sizeof kCheats / sizeof kCheats[0]);
+constexpr int kCheatBasic = 8;
+const Item kMainCheats[] = {
+    kCheats[0], kCheats[1], kCheats[2], kCheats[3], kCheats[4], kCheats[5], kCheats[6], kCheats[7],
+    {"", "ADVANCED CHEATS", &g_submenu, kNone, 1, SUBMENU, 0},
+};
 constexpr char kCheatFile[] = "ux0:data/tww/cheats.txt";
 
 // The open menu's list.
@@ -534,9 +555,10 @@ struct MenuList {
 };
 const MenuList kSettingsMenu{"SETTINGS", kMainItems, kBasicCount + 1};
 const MenuList kAdvancedMenu{"ADVANCED SETTINGS (FOR TESTING)", kItems + kBasicCount, kCount - kBasicCount};
-const MenuList kCheatMenu{"CHEATS", kCheats, kCheatCount};
+const MenuList kCheatMenu{"CHEATS", kMainCheats, kCheatBasic + 1};
+const MenuList kAdvancedCheatMenu{"ADVANCED CHEATS", kCheats + kCheatBasic, kCheatCount - kCheatBasic};
 const MenuList* volatile g_menu = &kSettingsMenu;
-int g_settingsSelected, g_settingsTop, g_advancedSelected, g_advancedTop, g_cheatSelected, g_cheatTop;
+int g_settingsSelected, g_settingsTop, g_advancedSelected, g_advancedTop, g_cheatSelected, g_cheatTop, g_advancedCheatSelected;
 
 volatile bool g_open;
 volatile int g_selected;
@@ -613,7 +635,7 @@ void step(const Item& it, int dir)
     i = (i + dir + it.count) % it.count;
     *it.value = it.choices[i];
     pc::writef(2, "vita-menu %s=%d\n", it.key, *it.value);
-    if (g_menu == &kCheatMenu) {
+    if (g_menu == &kCheatMenu || g_menu == &kAdvancedCheatMenu) {
         if (it.value == &tww_vita_cheat_time)
             ++tww_vita_cheat_time_serial;
         if (it.value != &tww_vita_cheat_teleport)
@@ -725,6 +747,7 @@ const Glyph kFont[] = {
     {'T', {0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}}, {'U', {0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}},
     {'V', {0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04}}, {'W', {0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A}},
     {'X', {0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11}}, {'Y', {0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04}},
+    {'?', {0x0E, 0x11, 0x01, 0x02, 0x04, 0x00, 0x04}},
     {'Z', {0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F}},
 };
 
@@ -769,12 +792,34 @@ struct Canvas {
 
 // Display callback thread (core 3): reads the menu state, writes nothing back.
 // 04.10: a line at the bottom of the screen for two seconds (vita_state.cpp).
+volatile bool g_skipPrompt = false; // 04.17
+uint32_t g_skipPromptMs = 0;
 const char* volatile g_message = nullptr;
 volatile uint32_t g_messageMs = 0;
 
 void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
 {
+    if (tww_vita_video_skip) { // 04.17: the scene goes by unseen
+        Canvas c{static_cast<volatile uint32_t*>(address), stride, width, height, 0xff000000};
+        c.rect(0, 0, int(width), int(height));
+        const char* text = "SKIPPING THE VIDEO...";
+        c.color = 0xffffffff;
+        c.text((int(width) - int(std::strlen(text)) * kCellW) / 2, int(height) / 2 - 7, text);
+        return;
+    }
     if (!g_open) {
+        if (g_skipPrompt) {
+            Canvas c{static_cast<volatile uint32_t*>(address), stride, width, height, 0};
+            const char* lines[2] = {"SKIP THIS VIDEO?", "CROSS: SKIP   CIRCLE: BACK"};
+            const int w = int(std::strlen(lines[1])) * kCellW + 40, x = (int(width) - w) / 2, y = int(height) - 100;
+            c.color = 0xff1ac0f2;
+            c.rect(x - 2, y - 2, w + 4, 64);
+            c.color = 0xff301010;
+            c.rect(x, y, w, 60);
+            c.color = 0xffffffff;
+            for (int i = 0; i < 2; ++i)
+                c.text((int(width) - int(std::strlen(lines[i])) * kCellW) / 2, y + 12 + i * 22, lines[i]);
+        }
         if (const char* message = g_message) {
             if (uint32_t(sceKernelGetProcessTimeWide() / 1000) - g_messageMs < 2000u) {
                 Canvas c{static_cast<volatile uint32_t*>(address), stride, width, height, 0};
@@ -884,6 +929,11 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
             std::snprintf(v, sizeof v, "X%d", *it.value);
         else if (it.shown == PLACE)
             std::snprintf(v, sizeof v, "%s", kPlaceNames[*it.value]);
+        else if (it.shown == CLOTHES)
+        {
+            static constexpr const char* clothes[] = {"GAME", "HERO", "BLUE"};
+            std::snprintf(v, sizeof v, "%s", clothes[*it.value]);
+        }
         else if (it.shown == HOUR)
         {
             if (*it.value < 0)
@@ -903,11 +953,13 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
     char info[48];
     if (&menu == &kAdvancedMenu)
         std::snprintf(info, sizeof info, "LEAVE THESE ALONE TO PLAY. GREEN: CHANGED");
+    else if (&menu == &kAdvancedCheatMenu)
+        std::snprintf(info, sizeof info, "THESE CAN SPOIL A SAVED GAME");
     else
         std::snprintf(info, sizeof info, "RENDER %uX%u", aurora_vita_efb_width(), aurora_vita_efb_height());
     c.color = 0xffb3b3b3;
     c.text(x0 + pad, y0 + pad + (shown + 2) * kLineH, info);
-    c.text(x0 + pad, y0 + pad + (shown + 3) * kLineH + kLineH / 2, &menu == &kAdvancedMenu ? "CROSS/RIGHT: CHANGE  LEFT: BACK  CIRCLE: RETURN"
+    c.text(x0 + pad, y0 + pad + (shown + 3) * kLineH + kLineH / 2, (&menu == &kAdvancedMenu || &menu == &kAdvancedCheatMenu) ? "CROSS/RIGHT: CHANGE  LEFT: BACK  CIRCLE: RETURN"
                                                                               : "CROSS/RIGHT: CHANGE  LEFT: BACK  CIRCLE: CLOSE");
     c.text(x0 + pad, y0 + pad + (shown + 4) * kLineH + kLineH / 2, "L/R: PAGE UP/DOWN");
 }
@@ -1141,6 +1193,21 @@ extern "C" bool tww_vita_menu_pad(uint32_t buttons)
 {
     const uint32_t pressed = buttons & ~g_prev;
     g_prev = buttons;
+    if (tww_vita_video_skip) // 04.17: vita_pad.cpp presses A for the texts
+        return true;
+    if (g_skipPrompt) {
+        const uint32_t now = uint32_t(sceKernelGetProcessTimeWide() / 1000);
+        const bool playing = tww_vita_video_playing() != 0;
+        if (playing && (pressed & SCE_CTRL_CROSS)) {
+            pc::writef(2, "vita-video-skip start\n");
+            tww_vita_video_skip = 1;
+        }
+        if (!playing || (pressed & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE | SCE_CTRL_START)) || now - g_skipPromptMs > 8000u) {
+            g_skipPrompt = false;
+            g_waitRelease = true;
+        }
+        return true;
+    }
     if (!g_open) {
         // 04.10 SAVE STATE: the game sees none of the two buttons until they are let go.
         static bool stateHeld = false;
@@ -1158,9 +1225,14 @@ extern "C" bool tww_vita_menu_pad(uint32_t buttons)
                     return true;
                 }
         if (g_waitRelease) {
-            if (buttons & (SCE_CTRL_CIRCLE | SCE_CTRL_SQUARE | SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_CROSS))
+            if (buttons & (SCE_CTRL_CIRCLE | SCE_CTRL_SQUARE | SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_CROSS | SCE_CTRL_START))
                 return true;
             g_waitRelease = false;
+        }
+        if (g_skipVideos && (pressed & SCE_CTRL_START) && tww_vita_video_playing()) {
+            g_skipPromptMs = uint32_t(sceKernelGetProcessTimeWide() / 1000);
+            g_skipPrompt = true;
+            return true;
         }
         if ((buttons & SCE_CTRL_RIGHT) && (buttons & SCE_CTRL_SQUARE) && (pressed & (SCE_CTRL_RIGHT | SCE_CTRL_SQUARE))) {
             g_menu = &kSettingsMenu;
@@ -1187,6 +1259,13 @@ extern "C" bool tww_vita_menu_pad(uint32_t buttons)
         g_top = 0;
         g_selected = kBasicCount;
         g_menu = &kSettingsMenu;
+        return true;
+    }
+    if ((pressed & SCE_CTRL_CIRCLE) && g_menu == &kAdvancedCheatMenu) { // 04.17
+        g_advancedCheatSelected = g_selected;
+        g_top = 0;
+        g_selected = kCheatBasic;
+        g_menu = &kCheatMenu;
         return true;
     }
     if (pressed & SCE_CTRL_CIRCLE) {
@@ -1233,8 +1312,9 @@ extern "C" bool tww_vita_menu_pad(uint32_t buttons)
         if ((pressed & (SCE_CTRL_CROSS | SCE_CTRL_SQUARE | SCE_CTRL_START)) && tww_vita_cheat_teleport > 0) {
             ++tww_vita_cheat_teleport_serial;
             pc::writef(2, "vita-cheat-teleport %s\n", kPlaceNames[tww_vita_cheat_teleport]);
-            g_cheatSelected = g_selected;
-            g_cheatTop = g_top;
+            g_advancedCheatSelected = g_selected;
+            g_cheatSelected = kCheatBasic;
+            g_cheatTop = 0;
             g_open = false;
             g_waitRelease = true;
         }
@@ -1245,6 +1325,11 @@ extern "C" bool tww_vita_menu_pad(uint32_t buttons)
             // Selection and first row before the list: the overlay draws from another thread.
             g_selected = 0;
             g_top = 0;
+            if (g_menu == &kCheatMenu) {
+                g_menu = &kAdvancedCheatMenu;
+                g_selected = g_advancedCheatSelected;
+                return true;
+            }
             g_menu = &kAdvancedMenu;
             g_top = g_advancedTop;
             g_selected = g_advancedSelected;

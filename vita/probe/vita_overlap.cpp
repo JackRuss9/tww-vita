@@ -236,6 +236,8 @@ void pc_fps60_models_draw_end(void)
         J3DModel* model = g_poseModels[i];
         J3DModelData* data = model->getModelData();
         const unsigned joints = data->getJointNum(), envelopes = data->getWEvlpMtxNum();
+        if (model->vitaHasSkinDeform())
+            model->getVertexBuffer()->vitaPaint(true); // 04.17
         if (joints == 0 || model->getPaintAnmMtx(0) != model->getAnmMtx(0))
             continue; // already copied
         if (used + joints + envelopes > kPoseMatrices) {
@@ -274,6 +276,8 @@ extern "C" void tww_vita_pose_release()
     for (unsigned i = 0; i < g_poseCount; ++i) {
         J3DModel* model = g_poseModels[i];
         model->setPaintMtx(reinterpret_cast<Mtx*>(model->getAnmMtx(0)), reinterpret_cast<Mtx*>(model->getWeightAnmMtx(0)));
+        if (model->vitaHasSkinDeform())
+            model->getVertexBuffer()->vitaPaint(false);
         if (g_poseLiveScale[i]) {
             for (unsigned k = 0; k < model->getModelData()->getShapeNum(); ++k)
                 model->getShapePacket(k)->setScaleFlagArray(const_cast<unsigned char*>(g_poseLiveScale[i]));
