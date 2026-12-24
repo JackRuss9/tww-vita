@@ -4,9 +4,12 @@ Versions are builds tested on a console; the commits have the details of each. D
 
 ## 04 (December): bosses, castle, cutscenes
 
+- **04.25** SHORT SHADERS: the programs of the scenery and the characters without the arithmetic that changes nothing. Until the
+  console has compiled each short one, which it does behind everything else, the one from before draws. Ropes with a texture and
+  Kalle Demos' tentacles leave as groups, each vertex lit once. Not tried on a console yet.
 - **04.24** Aiming with the gyroscope, and SwitchWaker's own options in the menu: CONTROLS and GAME OPTIONS. NINTENDO GALLERY COMPLETE cheat.
-  FAST ANIMATIONS: over half of an enemy's time was its skeleton. Kalle Demos' tentacles share their colour set-ups. Not tried on a
-  console yet.
+  FAST ANIMATIONS: over half of an enemy's time was its skeleton. Kalle Demos' tentacles share their colour set-ups.
+  Measured: a Darknut's skeleton from 5.5 to 2.8 ms and a Moblin's from 5.7 to 4.2; the castle with enemies from 22-25 to 26-30 fps.
 - **04.23** Ganondorf's fight. STENCIL SHADOWS: the volume of each real shadow runs no program and is not cleared; four of them close to
   the camera took ~20 ms of GPU. MIST IN ONE PASS: the mist was drawn twice. FAST COLLISION: every ray and wall check went over 256
   places and all the triangles near; for enemies and everything that walks. NATIVE ROPES: ropes, chains and Kalle Demos' tentacles.

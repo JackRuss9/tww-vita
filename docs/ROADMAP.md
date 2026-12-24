@@ -6,11 +6,11 @@ The aim is 30 fps everywhere at full resolution, with the picture and the sound 
 
 | Place | Now | What is in the way |
 |---|---|---|
-| Ganondorf, fight | 20-27 | first phase 22: worker 33-38 ms and GPU; second 24: GPU, 10-20 ms of wait (04.23) |
+| Ganondorf, fight | 20-27 | first phase 22: worker 33-38 ms and GPU; second 24: GPU (04.23). The scenery, mostly waterfalls, is over 10 ms of GPU (04.24). SHORT SHADERS (04.25) is not measured |
 | Hyrule Castle in flames | 20-25 | GX worker: a third of it, particles. GROUP PARTICLES (04.17) is not measured |
 | Puppet Ganon | 17-29 | introduction: 28 ms of GPU wait not explained; fight: worker, strings and particles |
-| Hyrule Castle with enemies | 22-28 | game thread 27-30 ms: five or six milliseconds of skeletons each for Moblins and Darknuts. Worker 24-34 ms (04.23). FAST ANIMATIONS (04.24) is not measured |
-| Kalle Demos | 26-30 | worker 28-32 ms when the tentacles move, 4 of them their light and colours (04.23) |
+| Hyrule Castle with enemies | 26-30 | game thread; skeletons are down from 11 to 8 ms with several enemies. Worker (04.24) |
+| Kalle Demos | 22-29 | worker 28-40 ms when the tentacles move (04.24). Their groups (04.25) are not measured |
 | Outset Island, outdoors | 22-29 | worker: uniforms, replay, dispatch |
 | Dragon Roost Cavern, lava room | 24-29 | worker 27-32 ms (04.23) |
 | Forest Haven | 23-26 | the Great Deku Tree waits no more; GPU (~10 ms of wait) and worker, 26-30 ms (04.18) |

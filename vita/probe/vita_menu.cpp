@@ -103,6 +103,7 @@ extern "C" int aurora_vita_cmpr_clear; // 04.19
 extern "C" int aurora_vita_indirect_lod; // 04.21
 extern "C" int tww_vita_fast_anim; // 04.24
 extern "C" int aurora_vita_native_ropes; // 04.23
+extern "C" void aurora_vita_set_short_tev(int enabled); // 04.25
 extern "C" int tww_vita_fast_collision; // 04.23
 extern "C" int tww_vita_stencil_shadows;
 extern "C" int tww_vita_mist_one_pass; // 04.23
@@ -233,6 +234,7 @@ volatile int g_audio = 1;        // read at start-up
 volatile int g_titleSparkle = 1; // live
 volatile int g_skipIntro = 0;    // read at start-up: 1 skips the legend and the prologue
 volatile int g_shaderTest = 0;   // read at start-up, diagnostic: 1 flat grey shading, 2 no alpha test, 3 no texture reads, 4 no fog, 5 fog without range adjust, 6 fog without position reads
+int g_shortShaders = 1; // 04.25
 volatile int g_gpuTiming = 0;    // live diagnostic: GPU time of each scene (slow)
 volatile int g_renderThread = 1; // 02.54: GPU submission on its own thread (core 2); default since 02.55
 volatile int g_asyncOffscreen = 1; // 02.53: offscreen switches (low-res mist) without FIFO drains
@@ -493,6 +495,7 @@ const Item kItems[] = {
     {"shadow_offscreen", "SHADOWS IN OWN TARGET", &tww_vita_shadow_offscreen, kOnOff, 2, ON_OFF, 1},
     {"tex_alias", "SHARE TEXTURE READS", &g_texAlias, kOnOff, 2, ON_OFF, 1},
     {"wake_batch", "SHIP WAKE IN ONE DRAW", &tww_vita_wake_batch, kOnOff, 2, ON_OFF, 1},
+    {"short_shaders", "SHORT SHADERS (NEXT START)", &g_shortShaders, kOnOff, 2, ON_OFF, 1},
     {"skin_nowait", "SKINNED MODELS WITHOUT WAITING", &tww_vita_skin_nowait, kOnOff, 2, ON_OFF, 1},
     {"skip_display_copy", "SKIP DISPLAY COPY", &aurora_vita_skip_display_copy, kOnOff, 2, ON_OFF, 1},
     {"skip_empty_scenes", "SKIP EMPTY SCENES", &aurora_vita_skip_empty_scenes, kOnOff, 2, ON_OFF, 1},
@@ -639,7 +642,7 @@ const char* const kShownKeys[] = {
     "demo_realtime", "draw_distance", "draw_overlap", "event_realtime", "extra_staging", "fast_anim", "fast_collision",
     "fog", "copy_filter", "grass_density", "hidden_actors", "lowres_fire2", "lowres_mist",
     "lowres_mist_blur", "mist_one_pass", "model_recorder2", "native_ropes", "picto_photos", "real_shadows",
-    "save_state", "shadow_half_rate", "skip_intro", "skip_videos", "sky_nowait", "sound_buffer",
+    "save_state", "shadow_half_rate", "short_shaders", "skip_intro", "skip_videos", "sky_nowait", "sound_buffer",
     "stencil_shadows", "study_tour", "title_sparkle", "worker_samples",
 };
 bool g_developer;
@@ -1237,6 +1240,7 @@ extern "C" void tww_vita_settings_load()
     pc::writef(2, "vita-settings-0278 native_tex_memo=%d\n", g_nativeTexMemo);
     pc::writef(2, "vita-settings-0282 guest_writes=%d auto_diag=%d\n", g_guestWrites, tww_vita_auto_diag);
     aurora_vita_set_shader_test(g_shaderTest);
+    aurora_vita_set_short_tev(g_shortShaders);
     aurora_vita_set_fast_texcoords(g_fastTex);
     aurora_vita_set_float_indirect(g_floatIndirect);
     aurora_vita_set_float_indirect_native(g_floatIndirectNative);

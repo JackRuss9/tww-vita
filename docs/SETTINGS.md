@@ -172,6 +172,7 @@ very useful thing to put in a bug report.
 | REAL SHADOWS | FULL | Shadows with the shape of the character: FULL, LIMIT 2 (two at most) or OFF (round shadows only). |
 | SAVE STATE (UP+R / DOWN+L) | ON | Enables the two save-state shortcuts. |
 | SHADOW SHAPES EVERY 2ND FRAME | ON | The shape of a shadow is redrawn every other frame. |
+| SHORT SHADERS (NEXT START) | ON | Pixel programs without redundant arithmetic. The first time, each one is compiled in the background while the one from before draws. |
 | SKIP INTRO (NEXT START) | OFF | Skips the logos and the opening story. |
 | SKIP VIDEOS WITH START | ON | START in a cutscene offers to skip it. |
 | SKY WITHOUT WAITING | ON | The sky and the sea are drawn from a copy of what they need, and the actors run meanwhile. |

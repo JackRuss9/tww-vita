@@ -14,6 +14,15 @@ The Vita's GPU shades in tiles, so hidden solid pixels are cheap. What costs is 
 - **LIGHT QUADS**: native quads without an alpha test use a much shorter shader. Cutting grass with a spin attack covers
   the screen up to 14 times with leaves: 17.5 → 24-26 fps.
 
+## Short programs
+
+A material of the GameCube is a chain of colour stages, and each was written in full: `clamp((0 + 0 + mix(a, b, c)) * 1, 0, 1)`, even
+where `a` is zero, the result cannot leave 0..1 or nobody reads it. The usual material of the scenery ran 27-28 instructions a pixel
+for one or two textures. SHORT SHADERS (04.25) writes each stage with its constants folded, clamps only where a value can leave the
+range and drops the halves of stages that do not reach the picture (an alpha that is neither tested, blended with nor stored). A test
+of 60,000 random chains gives the same values to 1.2e-7. The console has to compile them again: until the short program of a
+material is ready, the previous one draws.
+
 ## Passes
 
 - The GameCube's **display copy** is not made: the frame is shown from where it was drawn.

@@ -10889,7 +10889,7 @@ index 8f2c47e6..558001cd 100644
          return 1;
      } else if (mDoAud_zelAudio_c::getLoadTimer() <= 1) {
 diff --git a/game/src/m_Do/m_Do_ext.cpp b/game/src/m_Do/m_Do_ext.cpp
-index 977859ab..e7d8ad45 100644
+index 977859ab..b55c4ed9 100644
 --- a/game/src/m_Do/m_Do_ext.cpp
 +++ b/game/src/m_Do/m_Do_ext.cpp
 @@ -3,6 +3,7 @@
@@ -10983,18 +10983,19 @@ index 977859ab..e7d8ad45 100644
      if (mpModel == NULL) {
          return;
      }
-@@ -2008,6 +2032,10 @@ void mDoExt_3DlineMat0_c::setMaterial() {
+@@ -2008,6 +2032,11 @@ void mDoExt_3DlineMat0_c::setMaterial() {
  }
  
  /* 80014798-800148B4       .text draw__19mDoExt_3DlineMat0_cFv */
 +#ifdef __vita__
 +extern "C" int GXVitaNativeLine(const float* xyz, u32 n); // aurora GXVert.cpp
++extern "C" int GXVitaNativeRope(const float* xyz, const float* st, u32 n);
 +extern "C" int aurora_vita_native_lines;
 +#endif
  void mDoExt_3DlineMat0_c::draw() {
      GXSetTevColor(GX_TEVREG2, mColor);
      if (mpTevStr != NULL) {
-@@ -2027,6 +2055,12 @@ void mDoExt_3DlineMat0_c::draw() {
+@@ -2027,6 +2056,12 @@ void mDoExt_3DlineMat0_c::draw() {
          GXSETARRAY(GX_VA_POS, pos, (pos == &line->mPosArr[mCurArr]->x ? mMaxSegments * 2 : numTriStrip) * sizeof(cXyz), sizeof(cXyz), true);
  #else
          GXSetArray(GX_VA_POS, line->mPosArr[mCurArr], sizeof(cXyz));
@@ -11007,7 +11008,7 @@ index 977859ab..e7d8ad45 100644
  #endif
          GXBegin(GX_TRIANGLESTRIP, GX_VTXFMT0, numTriStrip);
          for (u16 j = 0; j < numTriStrip; j += 2) {
-@@ -2049,6 +2083,9 @@ void mDoExt_3DlineMat0_c::draw() {
+@@ -2049,6 +2084,9 @@ void mDoExt_3DlineMat0_c::draw() {
  }
  
  /* 800148B4-80014E04       .text update__19mDoExt_3DlineMat0_cFUsfR8_GXColorUsP12dKy_tevstr_c */
@@ -11017,7 +11018,7 @@ index 977859ab..e7d8ad45 100644
  void mDoExt_3DlineMat0_c::update(u16 i_segs, f32 i_size, GXColor& i_color, u16 i_space, dKy_tevstr_c* i_tevStr) {
      cXyz eyeDelta;
      cXyz delta;
-@@ -2079,6 +2116,56 @@ void mDoExt_3DlineMat0_c::update(u16 i_segs, f32 i_size, GXColor& i_color, u16 i
+@@ -2079,6 +2117,56 @@ void mDoExt_3DlineMat0_c::update(u16 i_segs, f32 i_size, GXColor& i_color, u16 i
  
      posArrSize = mNumSegments * 2 * sizeof(cXyz);
  
@@ -11074,6 +11075,19 @@ index 977859ab..e7d8ad45 100644
      for (s32 i = 0; i < mNumLines; i++) {
          pos = line->mpSegments;
          dstPos = line->mPosArr[mCurArr];
+@@ -2315,6 +2403,12 @@ void mDoExt_3DlineMat1_c::draw() {
+         const float* pos = pc_fps60_line_positions(this, i, &line->mPosArr[mCurArr]->x, &line->mPosArr[mCurArr ^ 1]->x, numTriStrip);
+         GXSETARRAY(GX_VA_POS, pos, (pos == &line->mPosArr[mCurArr]->x ? mMaxSegments * 2 : numTriStrip) * sizeof(cXyz), sizeof(cXyz), true);
+         GXSETARRAY(GX_VA_TEX0, line->mTexArr[mCurArr], mMaxSegments * 2 * sizeof(cXy), sizeof(cXy), true);
++#ifdef __vita__
++        if (GXVitaNativeRope(pos, &line->mTexArr[mCurArr]->x, numTriStrip)) { // 04.25 NATIVE ROPES
++            line++;
++            continue;
++        }
++#endif
+ #else
+         GXSetArray(GX_VA_POS, line->mPosArr[mCurArr], sizeof(cXyz));
+         GXSetArray(GX_VA_TEX0, line->mTexArr[mCurArr], sizeof(cXy));
 diff --git a/game/src/m_Do/m_Do_graphic.cpp b/game/src/m_Do/m_Do_graphic.cpp
 index 07b287cb..2e642d7f 100644
 --- a/game/src/m_Do/m_Do_graphic.cpp
