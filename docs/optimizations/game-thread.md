@@ -23,6 +23,11 @@ The density is always the original.
   Link, enemies, large objects or anything within 500 units, nor in cutscenes.
 - Collision passes of actors at rest leave early.
 
+**FAST COLLISION** (04.23). The collision world has 256 places, and every ray, ground, roof and wall question looked at all of them
+(the walls three times over). A list of the used ones, in the same order, is remade when an object enters or leaves. For walls, a triangle
+farther than a circle can reach is left out before its square root and divisions; for rays, the test against each box of
+the tree looks for a separating direction instead of cutting the line with six planes. The answers are the same.
+
 ## Waits that protected nothing
 
 Emptying a heap waits until the painter and the GX worker have finished with the models in it. Link empties one at every change of

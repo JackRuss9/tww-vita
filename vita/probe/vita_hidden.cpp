@@ -220,6 +220,11 @@ extern "C" volatile int tww_vita_cheat_clothes;
 extern "C" int aurora_vita_cmpr_clear; // 04.19
 extern "C" int tww_vita_sky_nowait; // 04.20
 extern "C" int aurora_vita_indirect_lod; // 04.21
+extern "C" int aurora_vita_native_ropes; // 04.23
+extern "C" void GXVitaNativeRopeStats(unsigned* out2);
+extern "C" const char* GXVitaGxTevText();
+extern "C" int tww_vita_fast_collision, tww_vita_stencil_shadows, tww_vita_mist_one_pass, aurora_vita_stencil_ready; // 04.23
+extern "C" unsigned tww_vita_stencil_shadow_count;
 extern "C" unsigned aurora_vita_moved_boundaries();
 extern "C" unsigned tww_vita_sky_released, tww_vita_sky_kept;
 extern "C" void aurora_vita_cmpr_counts(unsigned* out2);
@@ -267,6 +272,21 @@ extern "C" void tww_vita_hidden_log(unsigned frames)
     pc::writef(2, "vita-sky-nowait enabled=%d released=%u kept=%u\n", tww_vita_sky_nowait, tww_vita_sky_released, tww_vita_sky_kept);
     tww_vita_sky_released = tww_vita_sky_kept = 0;
     pc::writef(2, "vita-0421 indirect_lod=%d moved_boundaries=%u\n", aurora_vita_indirect_lod, aurora_vita_moved_boundaries());
+    pc::writef(2, "vita-0423 stencil_shadows=%d ready=%d drawn=%u mist_one_pass=%d fast_collision=%d\n", tww_vita_stencil_shadows, aurora_vita_stencil_ready, tww_vita_stencil_shadow_count,
+               tww_vita_mist_one_pass, tww_vita_fast_collision);
+    tww_vita_stencil_shadow_count = 0;
+    {
+        unsigned ropes[2];
+        GXVitaNativeRopeStats(ropes);
+        pc::writef(2, "vita-native-ropes enabled=%d fits=%u left_on_gx=%u\n", aurora_vita_native_ropes, ropes[0], ropes[1]);
+        static unsigned written;
+        const char* text = GXVitaGxTevText();
+        for (unsigned length = unsigned(std::strlen(text)); written < length;) {
+            const unsigned part = length - written < 400 ? length - written : 400;
+            pc::writef(2, "vita-gx-tev %.*s\n", int(part), text + written);
+            written += part;
+        }
+    }
     unsigned cmpr[2];
     aurora_vita_cmpr_counts(cmpr);
     pc::writef(2, "vita-cmpr cutout_colours=%d dxt1=%u dxt5=%u\n", aurora_vita_cmpr_clear, cmpr[0], cmpr[1]);

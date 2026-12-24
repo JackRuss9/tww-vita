@@ -57,6 +57,9 @@ the castle. As native lines they took 96 us each. Strips of one object now share
 results per colour value, and each vertex is projected once: 4.8 → 3.3 us a vertex, measured
 outside the castle.
 
+**Ropes and tentacles** use several combiner stages, with registers written on the way. Since 04.23 the worker works out the whole
+chain for five values of the texture: if the result is a straight line between two colours, the draw is a native quad like the rest.
+
 ## Draws the game repeats
 
 The draw buffer chains the shapes that share a material. The code that draws Puppet Ganon's reflection follows the chain

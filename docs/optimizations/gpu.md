@@ -38,7 +38,15 @@ A real shadow is the character's shape in a 256x256 target and a volume drawn ov
 - The volume's passes are cut to the shadow's **footprint** on the screen, and clear only that rectangle.
 - Two passes over the front faces are the same as one with the depth test reversed.
 
+- **STENCIL SHADOWS** (04.23). The original marks the pixels inside the volume in the destination alpha, darkens by it and clears
+  it: three passes over the footprint and one over the ground, each running a program on every pixel. A shadow near
+  the camera covers the whole picture, and Ganondorf's fight has four. The mark is now a stencil bit, one per shadow: the volume is
+  two depth-only passes with the fragment program off, nothing is cleared, and the ground runs its program only where the mark is.
+
 ## Mist
+
+The mist needs its colour and how much it covers. They were two passes with every sprite in each; since 04.23 one pass blends
+colour and alpha with different factors (MIST IN ONE PASS).
 
 Up to a hundred screen-sized sprites. They have no detail and are drawn at a quarter of the size. That used to be turned off
 while the motion blur was on, for the framebuffer's alpha, which the blur turned out not to read. Molgera's introduction

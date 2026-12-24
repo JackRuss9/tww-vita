@@ -10,6 +10,7 @@
 #include <psp2/ctrl.h>
 #include <psp2/display.h>
 #include <psp2/io/fcntl.h>
+#include <psp2/io/stat.h>
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/sysmem.h>
 
@@ -98,6 +99,10 @@ extern "C" volatile int tww_vita_video_skip; // f_pc_manager.cpp
 extern "C" int tww_vita_video_playing();
 extern "C" int aurora_vita_cmpr_clear; // 04.19
 extern "C" int aurora_vita_indirect_lod; // 04.21
+extern "C" int aurora_vita_native_ropes; // 04.23
+extern "C" int tww_vita_fast_collision; // 04.23
+extern "C" int tww_vita_stencil_shadows;
+extern "C" int tww_vita_mist_one_pass; // 04.23
 extern "C" int tww_vita_wake_batch;
 extern "C" int tww_vita_sky_nowait; // 04.20
 extern "C" int tww_vita_fast_sand, aurora_vita_fast_smoke, tww_vita_particle_groups, tww_vita_link_anm_nowait, tww_vita_demo_one_pass, tww_vita_skin_nowait;
@@ -376,6 +381,7 @@ const Item kItems[] = {
     {"event_realtime", "EVENTS IN REAL TIME", &tww_vita_event_realtime, kOnOff, 2, ON_OFF, 1},
     {"extra_staging", "EXTRA DRAW BUFFER", &g_extraStaging, kOnOff, 2, ON_OFF, 0},
     {"fast_arrays", "FAST ARRAYS", &g_fastArrays, kOnOff, 2, ON_OFF, 1},
+    {"fast_collision", "FAST COLLISION", &tww_vita_fast_collision, kOnOff, 2, ON_OFF, 1},
     {"float_tev", "FAST COLOUR MIXING (NEXT START)", &g_floatTev, kOnOff, 2, ON_OFF, 1, -1, -1, 0},
     {"fast_grass", "FAST GRASS", &tww_vita_fast_grass_enabled, kOnOff, 2, ON_OFF, 1},
     {"fast_lists", "FAST LIST CALLS", &aurora_vita_fast_lists, kOnOff, 2, ON_OFF, 1},
@@ -427,6 +433,7 @@ const Item kItems[] = {
     {"colour_merge", "MERGE COLOUR-ONLY DRAWS", &g_colourMerge, kOnOff, 2, ON_OFF, 1},
     {"tex_swap_join", "MERGE PARTICLE TEXTURES", &g_texSwapJoin, kOnOff, 2, ON_OFF, 1},
     {"tex_id_merge", "MERGE SAME-TEXTURE DRAWS", &g_texIdMerge, kOnOff, 2, ON_OFF, 1},
+    {"mist_one_pass", "MIST IN ONE PASS", &tww_vita_mist_one_pass, kOnOff, 2, ON_OFF, 1},
     {"gd_own_lock", "MODEL LISTS WITHOUT OS LOCK", &tww_vita_gd_own_lock, kOnOff, 2, ON_OFF, 1},
     {"model_recorder2", "MODELS ON TWO CORES", &tww_vita_model_recorder, kOnOff, 2, ON_OFF, 1},
     {"native_patches", "NATIVE ANIMATED PATCHES", &aurora_vita_native_patches, kOnOff, 2, ON_OFF, 1},
@@ -443,6 +450,7 @@ const Item kItems[] = {
     {"n2d_cache", "NATIVE QUAD CACHE", &aurora_vita_n2d_cache, kOnOff, 2, ON_OFF, 1},
     {"native_range_fog", "NATIVE RANGE FOG", &aurora_vita_native_range_fog, kOnOff, 2, ON_OFF, 1},
     {"ripple_native", "NATIVE RIPPLES", &tww_vita_ripple_native, kOnOff, 2, ON_OFF, 1},
+    {"native_ropes", "NATIVE ROPES", &aurora_vita_native_ropes, kOnOff, 2, ON_OFF, 1},
     {"native_skinned", "NATIVE SKINNED MODELS (NEXT AREA)", &g_nativeSkinned, kOnOff, 2, ON_OFF, 1},
     {"native_smoke", "NATIVE SMOKE", &aurora_vita_native_smoke, kOnOff, 2, ON_OFF, 1},
     {"native_state_lists", "NATIVE STATE LISTS", &aurora_vita_native_state_lists, kOnOff, 2, ON_OFF, 1},
@@ -502,6 +510,7 @@ const Item kItems[] = {
     {"star_batch", "STARS IN ONE DRAW", &tww_vita_star_batch, kOnOff, 2, ON_OFF, 1},
     {"static_plants", "STATIC PLANT BATCHES", &tww_vita_static_plants, kOnOff, 2, ON_OFF, 1},
     {"static_texture_reuse2", "STATIC TEXTURE REUSE", &g_staticTextureReuse, kOnOff, 2, ON_OFF, 1},
+    {"stencil_shadows", "STENCIL SHADOWS", &tww_vita_stencil_shadows, kOnOff, 2, ON_OFF, 1},
     {"study_tour", "STUDY TOUR (AUTO, ~20 MIN)", &g_studyTour, kOnOff, 2, ON_OFF, 0},
     {"title_sparkle", "TITLE SPARKLE", &g_titleSparkle, kOnOff, 2, ON_OFF, 1},
     {"guest_writes", "TRACK TEXTURE WRITES", &g_guestWrites, kOnOff, 2, ON_OFF, 1},
@@ -564,7 +573,38 @@ struct MenuList {
     int count;
 };
 const MenuList kSettingsMenu{"SETTINGS", kMainItems, kBasicCount + 1};
-const MenuList kAdvancedMenu{"ADVANCED SETTINGS (FOR TESTING)", kItems + kBasicCount, kCount - kBasicCount};
+// 04.23: ADVANCED SETTINGS shows what a player may want to change, and what is new. The rest are the port's own techniques,
+// settled long ago: they keep their default, whatever settings.txt says, unless ux0:data/tww/developer.txt exists.
+const char* const kShownKeys[] = {
+    "audio", "auto_mips", "cloud_lowres", "cmpr_clear", "core_layout", "cut_grass_leaves2",
+    "demo_realtime", "draw_distance", "draw_overlap", "event_realtime", "extra_staging", "fast_collision",
+    "fog", "copy_filter", "grass_density", "hidden_actors", "lowres_fire2", "lowres_mist",
+    "lowres_mist_blur", "mist_one_pass", "model_recorder2", "native_ropes", "picto_photos", "real_shadows",
+    "save_state", "shadow_half_rate", "skip_intro", "skip_videos", "sky_nowait", "sound_buffer",
+    "stencil_shadows", "study_tour", "title_sparkle", "worker_samples",
+};
+bool g_developer;
+bool listed(const Item& it)
+{
+    if (g_developer || &it < kItems + kBasicCount)
+        return true;
+    for (const char* key : kShownKeys)
+        if (!std::strcmp(key, it.key))
+            return true;
+    return false;
+}
+Item g_advancedItems[kCount];
+MenuList kAdvancedMenu{"ADVANCED SETTINGS", g_advancedItems, 0};
+void list_advanced()
+{
+    SceIoStat st;
+    g_developer = sceIoGetstat("ux0:data/tww/developer.txt", &st) >= 0;
+    int n = 0;
+    for (int i = kBasicCount; i < kCount; ++i)
+        if (listed(kItems[i]))
+            g_advancedItems[n++] = kItems[i];
+    kAdvancedMenu.count = n;
+}
 const MenuList kCheatMenu{"CHEATS", kMainCheats, kCheatBasic + 1};
 const MenuList kAdvancedCheatMenu{"ADVANCED CHEATS", kCheats + kCheatBasic, kCheatCount - kCheatBasic};
 const MenuList* volatile g_menu = &kSettingsMenu;
@@ -588,6 +628,8 @@ void save()
         "%s# SwitchWaker Vita settings. The in-game menu (D-pad right + Square) writes this file.\n",
         kDefaultsTag);
     for (const Item& it : kItems) {
+        if (!listed(it))
+            continue;
         const int room = int(sizeof text) - length;
         const int n = std::snprintf(text + length, room, "%s=%d\n", it.key, *it.value);
         if (n < 0 || n >= room)
@@ -1023,6 +1065,7 @@ extern "C" void tww_vita_settings_load()
 {
     for (const Item& it : kItems)
         *it.value = it.def;
+    list_advanced();
 
     const SceUID file = sceIoOpen(kFile, SCE_O_RDONLY, 0);
     if (file >= 0) {
@@ -1042,7 +1085,7 @@ extern "C" void tww_vita_settings_load()
                 *next++ = '\0';
             for (const Item& it : kItems) {
                 const size_t n = std::strlen(it.key);
-                if (std::strncmp(line, it.key, n) || line[n] != '=')
+                if (std::strncmp(line, it.key, n) || line[n] != '=' || !listed(it))
                     continue;
                 int value = 0;
                 if (std::sscanf(line + n + 1, "%d", &value) != 1)
@@ -1065,6 +1108,7 @@ extern "C" void tww_vita_settings_load()
     g_studyTour = 0;
     save();
     load_cheats();
+    pc::writef(2, "vita-settings-0423 advanced_rows=%d of %d developer=%d\n", kAdvancedMenu.count, kCount - kBasicCount, int(g_developer));
     pc::writef(2, "vita-cheats all_songs=%d weather=%d freeze_time=%d inventory=%d\n", int(tww_vita_cheat_songs),
                int(tww_vita_cheat_weather), int(tww_vita_cheat_freeze_time), int(tww_vita_cheat_inventory));
     aurora_vita_show_fps = g_showFps;

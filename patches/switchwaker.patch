@@ -219,6 +219,42 @@ index fe228fd5..73f26632 100644
  #endif
  
  private:
+diff --git a/game/include/SSystem/SComponent/c_bg_s.h b/game/include/SSystem/SComponent/c_bg_s.h
+index 3ed1f230..463c5b17 100644
+--- a/game/include/SSystem/SComponent/c_bg_s.h
++++ b/game/include/SSystem/SComponent/c_bg_s.h
+@@ -33,6 +33,31 @@ public:
+ 
+ STATIC_ASSERT(sizeof(cBgS_ChkElm) == 0x14);
+ 
++#ifdef __vita__
++// 04.23 FAST COLLISION: the collision world has 256 places for rooms and moving objects, and every question to it
++// (a ray, the ground, the walls three times over) looked at all of them. The used ones, in the same order.
++struct VitaBgUsed {
++    int count;
++    unsigned char at[256];
++};
++extern "C" int tww_vita_fast_collision; // vita_menu.cpp
++const VitaBgUsed* vita_bg_used(const class cBgS* bgs);
++#define VITA_BG_FOR(bg_index)                                                                       \
++    const VitaBgUsed* vitaUsed = vita_bg_used(this);                                                \
++    for (s32 vitaI = 0, bg_index = 0; vitaI < vitaUsed->count && (bg_index = vitaUsed->at[vitaI], true); vitaI++)
++// What the game thread is doing inside a process, for vita-samples-parts (vita_samples.cpp).
++extern "C" volatile unsigned tww_vita_game_part;
++struct VitaPart {
++    unsigned old;
++    explicit VitaPart(unsigned part) : old(tww_vita_game_part) { tww_vita_game_part = part; }
++    ~VitaPart() { tww_vita_game_part = old; }
++};
++#define VITA_PART(n) VitaPart vitaPart(n)
++#else
++#define VITA_BG_FOR(bg_index) for (s32 bg_index = 0; bg_index < (s32)ARRAY_SIZE(m_chk_element); bg_index++)
++#define VITA_PART(n)
++#endif
++
+ class cBgW;
+ class cBgS {
+ public:
 diff --git a/game/include/d/actor/d_a_player_main.h b/game/include/d/actor/d_a_player_main.h
 index 938f3b5e..8d5df62d 100644
 --- a/game/include/d/actor/d_a_player_main.h
@@ -3389,6 +3425,170 @@ index 5f35496b..eed801b4 100644
      GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
  
      GXBegin(GX_QUADS, GX_VTXFMT0, 4);
+diff --git a/game/src/SSystem/SComponent/c_bg_s.cpp b/game/src/SSystem/SComponent/c_bg_s.cpp
+index b9c637a1..b44fb4d7 100644
+--- a/game/src/SSystem/SComponent/c_bg_s.cpp
++++ b/game/src/SSystem/SComponent/c_bg_s.cpp
+@@ -39,6 +39,41 @@ void cBgS_ChkElm::Release() {
+     m_actor_ptr = NULL;
+ }
+ 
++#ifdef __vita__
++extern "C" int tww_vita_fast_collision;
++int tww_vita_fast_collision = 1; // vita_menu.cpp
++extern "C" volatile unsigned tww_vita_game_part;
++volatile unsigned tww_vita_game_part;
++static VitaBgUsed s_vitaUsed[2], s_vitaAll;
++static const VitaBgUsed* volatile s_vitaUsedNow = &s_vitaUsed[0];
++static const cBgS* s_vitaUsedOf;
++// After every change (Regist, Release, Ct, Dt); the other copy, so a list being walked stays as it was.
++static void vita_bg_used_make(const cBgS* bgs) {
++    VitaBgUsed* to = s_vitaUsedNow == &s_vitaUsed[0] ? &s_vitaUsed[1] : &s_vitaUsed[0];
++    int n = 0;
++    for (int i = 0; i < 256; i++)
++        if (bgs->m_chk_element[i].ChkUsed())
++            to->at[n++] = (unsigned char)i;
++    to->count = n;
++    __sync_synchronize();
++    s_vitaUsedOf = bgs;
++    s_vitaUsedNow = to;
++}
++const VitaBgUsed* vita_bg_used(const cBgS* bgs) {
++    if (tww_vita_fast_collision && s_vitaUsedOf == bgs)
++        return s_vitaUsedNow;
++    if (s_vitaAll.count == 0) {
++        for (int i = 0; i < 256; i++)
++            s_vitaAll.at[i] = (unsigned char)i;
++        s_vitaAll.count = 256;
++    }
++    return &s_vitaAll;
++}
++#define VITA_BG_CHANGED() vita_bg_used_make(this)
++#else
++#define VITA_BG_CHANGED()
++#endif
++
+ /* 8024649C-80246600       .text Regist__4cBgSFP4cBgWUiPv */
+ bool cBgS::Regist(cBgW* bgw, fpc_ProcID pid, void* actor) {
+     if (bgw == NULL)
+@@ -57,6 +92,7 @@ bool cBgS::Regist(cBgW* bgw, fpc_ProcID pid, void* actor) {
+         if (!m_chk_element[i].ChkUsed()) {
+             m_chk_element[i].Regist2(bgw, pid, actor);
+             bgw->SetId(i);
++            VITA_BG_CHANGED();
+             l_SetCounter = i + 1;
+             if (l_SetCounter >= 256)
+                 l_SetCounter = 0;
+@@ -85,6 +121,7 @@ bool cBgS::Release(cBgW* bgw) {
+ 
+     if (bgw->ChkUsed() && bgw->GetId() >= 0 && bgw->GetId() < 0x100 && m_chk_element[bgw->GetId()].ChkUsed()) {
+         m_chk_element[bgw->GetId()].Release();
++        VITA_BG_CHANGED();
+         bgw->SetId(256);
+     } else {
+         return true;
+@@ -98,6 +135,7 @@ void cBgS::Ct() {
+     l_SetCounter = 0;
+     for (s32 i = 0; i < (s32)ARRAY_SIZE(m_chk_element); i++)
+         m_chk_element[i].Init();
++    VITA_BG_CHANGED();
+ }
+ 
+ /* 802466F0-8024676C       .text Dt__4cBgSFv */
+@@ -107,14 +145,16 @@ void cBgS::Dt() {
+             m_chk_element[i].Release();
+     for (s32 i = 0; i < (s32)ARRAY_SIZE(m_chk_element); i++)
+         m_chk_element[i].Init();
++    VITA_BG_CHANGED();
+ }
+ 
+ /* 8024676C-802468E4       .text LineCross__4cBgSFP11cBgS_LinChk */
+ bool cBgS::LineCross(cBgS_LinChk* chk) {
++    VITA_PART(2);
+     bool ret = false;
+     chk->ClearPi();
+     chk->ClrHit();
+-    for (s32 bg_index = 0; bg_index < (s32)ARRAY_SIZE(m_chk_element); bg_index++) {
++    VITA_BG_FOR(bg_index) {
+         cBgS_ChkElm* elm = &m_chk_element[bg_index];
+         if (elm->ChkUsed() && elm->m_bgw_base_ptr->GetVtxTbl() != NULL && !chk->ChkSameActorPid(elm->m_actor_id)) {
+             chk->PreCalc();
+@@ -131,12 +171,13 @@ bool cBgS::LineCross(cBgS_LinChk* chk) {
+ 
+ /* 802468E4-80246A14       .text GroundCross__4cBgSFP11cBgS_GndChk */
+ f32 cBgS::GroundCross(cBgS_GndChk* chk) {
++    VITA_PART(1);
+     chk->SetNowY(-G_CM3D_F_INF);
+     chk->ClearPi();
+     chk->mWallPrecheck = (chk->mFlag & 0x02);
+     chk->mGndPrecheck = (chk->mFlag & 0x01);
+-    cBgS_ChkElm* elm = m_chk_element;
+-    for (s32 bg_index = 0; bg_index < (s32)ARRAY_SIZE(m_chk_element); bg_index++, elm++) {
++    VITA_BG_FOR(bg_index) {
++        cBgS_ChkElm* elm = &m_chk_element[bg_index];
+         if (elm->ChkUsed() && elm->m_bgw_base_ptr->GetVtxTbl() != NULL && !chk->ChkSameActorPid(elm->m_actor_id)) {
+             if (elm->m_bgw_base_ptr->GroundCross(chk)) {
+                 chk->SetActorInfo(bg_index, elm->m_bgw_base_ptr, elm->m_actor_id);
+@@ -281,7 +322,8 @@ void cBgS::Move() {
+ 
+ /* 8024717C-802471E8       .text ShdwDraw__4cBgSFP13cBgS_ShdwDraw */
+ void cBgS::ShdwDraw(cBgS_ShdwDraw* shdw) {
+-    for (s32 i = 0; i < (s32)ARRAY_SIZE(m_chk_element); i++)
++    VITA_PART(8);
++    VITA_BG_FOR(i)
+         if (m_chk_element[i].ChkUsed())
+             m_chk_element[i].m_bgw_base_ptr->ShdwDraw(shdw);
+ }
+diff --git a/game/src/SSystem/SComponent/c_bg_w.cpp b/game/src/SSystem/SComponent/c_bg_w.cpp
+index 7f83011d..89dc0e32 100644
+--- a/game/src/SSystem/SComponent/c_bg_w.cpp
++++ b/game/src/SSystem/SComponent/c_bg_w.cpp
+@@ -403,9 +403,45 @@ static void dummy() {
+     pi.SetActorInfo(-1, NULL, 0);
+ }
+ 
++#ifdef __vita__
++#include "SSystem/SComponent/c_bg_s.h"
++// 04.23 FAST COLLISION: does the segment touch the box? The original sorts the ends into regions and cuts the line with
++// up to six planes; this looks for one of the six directions that separate them (three axes, three products). Rounding
++// is on the side of touching: the box only chooses which triangles are looked at.
++static inline bool vita_box_line(const Vec* min, const Vec* max, const Vec* p, const Vec* q) {
++    const f32 dx = (q->x - p->x) * 0.5f, dy = (q->y - p->y) * 0.5f, dz = (q->z - p->z) * 0.5f;
++    const f32 ax = __builtin_fabsf(dx), ay = __builtin_fabsf(dy), az = __builtin_fabsf(dz);
++    const f32 ex = (max->x - min->x) * 0.5f, ez = (max->z - min->z) * 0.5f, ey = (max->y - min->y) * 0.5f;
++    const f32 mx = (p->x + q->x - min->x - max->x) * 0.5f;
++    if (__builtin_fabsf(mx) > ex + ax + 0.1f)
++        return false;
++    const f32 mz = (p->z + q->z - min->z - max->z) * 0.5f;
++    if (__builtin_fabsf(mz) > ez + az + 0.1f)
++        return false;
++    const f32 my = (p->y + q->y - min->y - max->y) * 0.5f;
++    if (__builtin_fabsf(my) > ey + ay + 0.1f)
++        return false;
++    // The most useful first: seen from above.
++    f32 a = mx * dz, b = mz * dx, r = ex * az + ez * ax;
++    if (__builtin_fabsf(a - b) > r + 1e-5f * (__builtin_fabsf(a) + __builtin_fabsf(b) + r) + 0.1f)
++        return false;
++    a = my * dz, b = mz * dy, r = ey * az + ez * ay;
++    if (__builtin_fabsf(a - b) > r + 1e-5f * (__builtin_fabsf(a) + __builtin_fabsf(b) + r) + 0.1f)
++        return false;
++    a = mx * dy, b = my * dx, r = ex * ay + ey * ax;
++    return __builtin_fabsf(a - b) <= r + 1e-5f * (__builtin_fabsf(a) + __builtin_fabsf(b) + r) + 0.1f;
++}
++#endif
++
+ /* 802485FC-80248868       .text LineCheckRp__4cBgWFP11cBgS_LinChki */
+ bool cBgW::LineCheckRp(cBgS_LinChk* chk, int i) {
+     cBgW_NodeTree* node = &m_nt_tbl[i];
++#ifdef __vita__
++    if (tww_vita_fast_collision) {
++        if (!vita_box_line(node->GetMinP(), node->GetMaxP(), chk->GetLinP()->GetStartP(), chk->GetLinP()->GetEndP()))
++            return false;
++    } else
++#endif
+     if (!cM3d_Cross_MinMaxBoxLine(node->GetMinP(), node->GetMaxP(), chk->GetLinP()->GetStartP(), chk->GetLinP()->GetEndP()))
+         return false;
+ 
 diff --git a/game/src/d/actor/d_a_bg.cpp b/game/src/d/actor/d_a_bg.cpp
 index 6fdfc66b..2b2bb8c1 100644
 --- a/game/src/d/actor/d_a_bg.cpp
@@ -3703,6 +3903,26 @@ index 27839f78..d27228cc 100644
      J3DMaterial* mat = i_this->mpWater1Model->getModelData()->getMaterialNodePointer(0);
      J3DBlend* blend = mat->getBlend();
      blend->getType();
+diff --git a/game/src/d/actor/d_a_bk.cpp b/game/src/d/actor/d_a_bk.cpp
+index 63b6abe7..be535f17 100644
+--- a/game/src/d/actor/d_a_bk.cpp
++++ b/game/src/d/actor/d_a_bk.cpp
+@@ -3329,6 +3329,7 @@ static BOOL search_target(bk_class* i_this) {
+ 
+ /* 0000AC84-0000B25C       .text Bk_move__FP8bk_class */
+ static void Bk_move(bk_class* i_this) {
++    VITA_PART(10);
+     fopAc_ac_c* actor = i_this;
+     cXyz sp28;
+     
+@@ -3524,6 +3525,7 @@ static void bk_eye_tex_anm(bk_class* i_this) {
+ 
+ /* 0000B324-0000BC98       .text damage_check__FP8bk_class */
+ static void damage_check(bk_class* i_this) {
++    VITA_PART(9);
+     fopAc_ac_c* actor = i_this;
+     daPy_py_c* player = (daPy_py_c*)dComIfGp_getPlayer(0);
+     
 diff --git a/game/src/d/actor/d_a_bl.cpp b/game/src/d/actor/d_a_bl.cpp
 index 6f678592..b545f3f5 100644
 --- a/game/src/d/actor/d_a_bl.cpp
@@ -4043,10 +4263,10 @@ index eb4b1d8b..31b0014f 100644
  }
  #endif
 diff --git a/game/src/d/actor/d_a_mo2.cpp b/game/src/d/actor/d_a_mo2.cpp
-index cd0a6a91..f84ffdf2 100644
+index cd0a6a91..3bea2e92 100644
 --- a/game/src/d/actor/d_a_mo2.cpp
 +++ b/game/src/d/actor/d_a_mo2.cpp
-@@ -529,6 +529,9 @@ static void search_check_draw(mo2_class* i_this) {
+@@ -529,7 +529,11 @@ static void search_check_draw(mo2_class* i_this) {
  }
  
  /* 00001A74-00001F0C       .text ke_control__FP9mo2_classP4ke_si */
@@ -4054,9 +4274,11 @@ index cd0a6a91..f84ffdf2 100644
 +extern "C" int aurora_vita_native_lines; // aurora GXVert.cpp
 +#endif
  static void ke_control(mo2_class* i_this, ke_s* param_2, int param_3) {
++    VITA_PART(11);
      s32 i;
      cXyz* pcVar5 = &param_2->m000[1];
-@@ -543,6 +546,17 @@ static void ke_control(mo2_class* i_this, ke_s* param_2, int param_3) {
+     cXyz* pcVar4 = &param_2->m078[1];
+@@ -543,6 +547,17 @@ static void ke_control(mo2_class* i_this, ke_s* param_2, int param_3) {
      f32 dVar10;
      f32 f27 = -6.25f;
      dBgS_GndChk gndChk;
@@ -4074,7 +4296,7 @@ index cd0a6a91..f84ffdf2 100644
      if (l_mo2HIO.m020 == 0) {
          Vec pos;
          pos = *pcVar5;
-@@ -552,6 +566,9 @@ static void ke_control(mo2_class* i_this, ke_s* param_2, int param_3) {
+@@ -552,6 +567,9 @@ static void ke_control(mo2_class* i_this, ke_s* param_2, int param_3) {
          if (dVar10 == -G_CM3D_F_INF) {
              dVar10 = G_CM3D_F_INF;
          }
@@ -4084,7 +4306,7 @@ index cd0a6a91..f84ffdf2 100644
          if (dVar10 - pcVar5->y > 50.0f) {
              dVar10 = pcVar5->y;
          }
-@@ -568,11 +585,23 @@ static void ke_control(mo2_class* i_this, ke_s* param_2, int param_3) {
+@@ -568,11 +586,23 @@ static void ke_control(mo2_class* i_this, ke_s* param_2, int param_3) {
          }
          f32 y = dVar8 - pcVar5[-1].y;
          f32 z = z2 - pcVar5[-1].z;
@@ -4108,6 +4330,22 @@ index cd0a6a91..f84ffdf2 100644
          *pcVar4 = *pcVar5;
          pcVar5->x = pcVar5[-1].x + local_124.x;
          pcVar5->y = pcVar5[-1].y + local_124.y;
+@@ -2859,6 +2889,7 @@ static s32 search_target(mo2_class* i_this) {
+ 
+ /* 000094F4-00009A10       .text Mo2_move__FP9mo2_class */
+ static void Mo2_move(mo2_class* i_this) {
++    VITA_PART(10);
+     fopAc_ac_c* actor = &i_this->actor;
+     cXyz local_20;
+     cXyz local_2c;
+@@ -3027,6 +3058,7 @@ static void mo2_eye_tex_anm(mo2_class* i_this) {
+ 
+ /* 00009AC0-0000A3C0       .text damage_check__FP9mo2_class */
+ static u8 damage_check(mo2_class* i_this) {
++    VITA_PART(9);
+     fopAc_ac_c* actor = &i_this->actor;
+     daPy_py_c* player = (daPy_py_c*)dComIfGp_getPlayer(0);
+     s16 sVar3;
 diff --git a/game/src/d/actor/d_a_movie_player.cpp b/game/src/d/actor/d_a_movie_player.cpp
 index f08b9e04..6fddc385 100644
 --- a/game/src/d/actor/d_a_movie_player.cpp
@@ -5490,6 +5728,34 @@ index a952b393..7d7881bb 100644
  
          mBtkSub.entry(mModel_subtitle->getModelData());
          mDoExt_modelUpdateDL(mModel_subtitle);
+diff --git a/game/src/d/actor/d_a_tn.cpp b/game/src/d/actor/d_a_tn.cpp
+index bce644bb..ca889628 100644
+--- a/game/src/d/actor/d_a_tn.cpp
++++ b/game/src/d/actor/d_a_tn.cpp
+@@ -2595,6 +2595,7 @@ static void demo_camera(tn_class* i_this) {
+ 
+ /* 000086D4-00008C5C       .text Tn_move__FP8tn_class */
+ static void Tn_move(tn_class* i_this) {
++    VITA_PART(10);
+     fopAc_ac_c* actor = &i_this->actor;
+     f32 fVar9;
+     cXyz local_40;
+@@ -2809,6 +2810,7 @@ static void yoroi_break(tn_class* i_this, cXyz* particlePos, u8 param_3) {
+ 
+ /* 00008F9C-00009E2C       .text damage_check__FP8tn_class */
+ static u8 damage_check(tn_class* i_this) {
++    VITA_PART(9);
+     fopAc_ac_c* actor = &i_this->actor;
+     s16 r3;
+     s8 r26_2;
+@@ -3141,6 +3143,7 @@ static s32 j_dt[] = {TN_MAIN_JNT_J_TN_MUNE1_e, TN_MAIN_JNT_J_TN_ATAMA1_e, TN_MAI
+ 
+ /* 00009E68-0000AC54       .text part_move__FP8tn_classi */
+ static void part_move(tn_class* i_this, int partIndex) {
++    VITA_PART(12);
+     fopAc_ac_c* actor = &i_this->actor;
+     mant_class* mant_actor;
+     J3DModel* model;
 diff --git a/game/src/d/actor/d_a_wz.cpp b/game/src/d/actor/d_a_wz.cpp
 index c780ed95..626c4c36 100644
 --- a/game/src/d/actor/d_a_wz.cpp
@@ -5645,6 +5911,91 @@ index aa96d1bc..d4ca44fc 100644
      return true;
  }
  
+diff --git a/game/src/d/d_bg_s.cpp b/game/src/d/d_bg_s.cpp
+index fec4f694..cf20f1b5 100644
+--- a/game/src/d/d_bg_s.cpp
++++ b/game/src/d/d_bg_s.cpp
+@@ -307,10 +307,11 @@ u32 dBgS::ChkPolyHSStick(cBgS_PolyInfo& polyInfo) {
+ 
+ /* 800A111C-800A12A4       .text LineCrossNonMoveBG__4dBgSFP11cBgS_LinChk */
+ bool dBgS::LineCrossNonMoveBG(cBgS_LinChk* chk) {
++    VITA_PART(2);
+     bool ret = false;
+     chk->ClearPi();
+     chk->ClrHit();
+-    for (s32 bg_index = 0; bg_index < (s32)ARRAY_SIZE(m_chk_element); bg_index++) {
++    VITA_BG_FOR(bg_index) {
+         cBgS_ChkElm* elm = &m_chk_element[bg_index];
+         if (elm->ChkUsed() && elm->m_bgw_base_ptr->GetVtxTbl() != NULL && !chk->ChkSameActorPid(elm->m_actor_id) && !elm->m_bgw_base_ptr->ChkMoveBg()) {
+             chk->PreCalc();
+@@ -327,6 +328,7 @@ bool dBgS::LineCrossNonMoveBG(cBgS_LinChk* chk) {
+ 
+ /* 800A12A4-800A13E0       .text WallCorrect__4dBgSFP9dBgS_Acch */
+ void dBgS::WallCorrect(dBgS_Acch* acch) {
++    VITA_PART(3);
+     acch->CalcWallRR();
+     acch->SetWallCir();
+     acch->SetLin();
+@@ -334,7 +336,7 @@ void dBgS::WallCorrect(dBgS_Acch* acch) {
+ 
+     cBgS_ChkElm* elm;
+     for (s32 prio = 0; prio < 3; prio++) {
+-        for (s32 bg_index = 0; bg_index < (s32)ARRAY_SIZE(m_chk_element); bg_index++) {
++        VITA_BG_FOR(bg_index) {
+             elm = &m_chk_element[bg_index];
+             if (elm->ChkUsed() && elm->m_bgw_base_ptr->GetVtxTbl() != NULL) {
+                 acch->SetNowActorInfo(bg_index, elm->m_bgw_base_ptr, elm->m_actor_id);
+@@ -350,10 +352,11 @@ void dBgS::WallCorrect(dBgS_Acch* acch) {
+ 
+ /* 800A13E0-800A14FC       .text RoofChk__4dBgSFP12dBgS_RoofChk */
+ f32 dBgS::RoofChk(dBgS_RoofChk* chk) {
++    VITA_PART(4);
+     chk->SetNowY(G_CM3D_F_INF);
+     chk->ClearPi();
+     cBgS_ChkElm* elm;
+-    for (s32 bg_index = 0; bg_index < (s32)ARRAY_SIZE(m_chk_element); bg_index++) {
++    VITA_BG_FOR(bg_index) {
+         elm = &m_chk_element[bg_index];
+         if (elm->ChkUsed() && elm->m_bgw_base_ptr->GetVtxTbl() != NULL && !chk->ChkSameActorPid(elm->m_actor_id)) {
+             dBgW* bgwp = (dBgW*)elm->m_bgw_base_ptr;
+@@ -367,9 +370,10 @@ f32 dBgS::RoofChk(dBgS_RoofChk* chk) {
+ 
+ /* 800A14FC-800A160C       .text SplGrpChk__4dBgSFP14dBgS_SplGrpChk */
+ bool dBgS::SplGrpChk(dBgS_SplGrpChk* chk) {
++    VITA_PART(4);
+     bool ret = false;
+     chk->Init();
+-    for (s32 bg_index = 0; bg_index < (s32)ARRAY_SIZE(m_chk_element); bg_index++) {
++    VITA_BG_FOR(bg_index) {
+         cBgS_ChkElm* elm = &m_chk_element[bg_index];
+         if (elm->ChkUsed() && elm->m_bgw_base_ptr->GetVtxTbl() != NULL && !chk->ChkSameActorPid(elm->m_actor_id)) {
+             dBgW* bgwp = (dBgW*)elm->m_bgw_base_ptr;
+@@ -388,7 +392,7 @@ bool dBgS::SphChk(dBgS_SphChk* chk, void* user) {
+     cBgS_ChkElm* elm;
+     bool ret = false;
+     chk->Init();
+-    for (s32 bg_index = 0; bg_index < (s32)ARRAY_SIZE(m_chk_element); bg_index++) {
++    VITA_BG_FOR(bg_index) {
+         elm = &m_chk_element[bg_index];
+         if (elm->ChkUsed() && elm->m_bgw_base_ptr->GetVtxTbl() != NULL && !chk->ChkSameActorPid(elm->m_actor_id)) {
+             dBgW* bgwp = (dBgW*)elm->m_bgw_base_ptr;
+@@ -403,6 +407,7 @@ bool dBgS::SphChk(dBgS_SphChk* chk, void* user) {
+ 
+ /* 800A1730-800A1954       .text WallCrrPos__4dBgSFP11dBgS_CrrPos */
+ bool dBgS::WallCrrPos(dBgS_CrrPos* crr) {
++    VITA_PART(3);
+     crr->SetOldCyl();
+     crr->SetCyl();
+     crr->SetLin();
+@@ -411,7 +416,7 @@ bool dBgS::WallCrrPos(dBgS_CrrPos* crr) {
+     cBgS_ChkElm* elm;
+     bool ret = false;
+     for (s32 prio = 0; prio < 3; prio++) {
+-        for (s32 bg_index = 0; bg_index < (s32)ARRAY_SIZE(m_chk_element); bg_index++) {
++        VITA_BG_FOR(bg_index) {
+             elm = &m_chk_element[bg_index];
+             if (elm->ChkUsed() && elm->m_bgw_base_ptr->GetVtxTbl() != NULL) {
+                 if (crr->ChkSameActorPid(elm->m_actor_id))
 diff --git a/game/src/d/d_bg_s_acch.cpp b/game/src/d/d_bg_s_acch.cpp
 index f66ee32a..1ae9b026 100644
 --- a/game/src/d/d_bg_s_acch.cpp
@@ -5681,6 +6032,52 @@ index f66ee32a..1ae9b026 100644
      if (m_flags & UNK_1) {
          return;
      }
+diff --git a/game/src/d/d_bg_w.cpp b/game/src/d/d_bg_w.cpp
+index a6727dbd..92072811 100644
+--- a/game/src/d/d_bg_w.cpp
++++ b/game/src/d/d_bg_w.cpp
+@@ -151,9 +151,41 @@ void dBgW::positionWallCorrect(dBgS_Acch* acch, f32 dist, cM3dGPla& plane, cXyz*
+ /* 800A5E64-800A6DF8       .text RwgWallCorrect__4dBgWFP9dBgS_AcchUs */
+ bool dBgW::RwgWallCorrect(dBgS_Acch* pwi, u16 i_poly_idx) {
+     bool correct = false;
++#ifdef __vita__
++    // 04.23 FAST COLLISION: the circle can only touch the triangle's edge moved by its own radius, so a triangle whose
++    // box (seen from above) is more than twice the largest radius away is no candidate, before the square root,
++    // the divisions and a cut at each circle's height.
++    f32 vitaReach = -1.0f;
++    if (tww_vita_fast_collision) {
++        for (int i = 0; i < pwi->GetTblSize(); i++) {
++            const f32 r = std::fabsf(pwi->GetWallR(i));
++            if (vitaReach < r)
++                vitaReach = r;
++        }
++        vitaReach = vitaReach * 2.001f + 1.0f;
++    }
++#endif
+ 
+     while (true) {
+         cBgW_RwgElm* rwg_elm = &pm_rwg[i_poly_idx];
++#ifdef __vita__
++        if (vitaReach > 0.0f) {
++            const cBgD_Tri_t* t = &pm_bgd->m_t_tbl[i_poly_idx];
++            const cBgD_Vtx_t& a = pm_vtx_tbl[t->vtx0];
++            const cBgD_Vtx_t& b = pm_vtx_tbl[t->vtx1];
++            const cBgD_Vtx_t& c = pm_vtx_tbl[t->vtx2];
++            const f32 x = pwi->GetCx(), z = pwi->GetCz();
++            const f32 x0 = x - vitaReach, x1 = x + vitaReach, z0 = z - vitaReach, z1 = z + vitaReach;
++            if ((a.x > x1 && b.x > x1 && c.x > x1) || (a.x < x0 && b.x < x0 && c.x < x0) ||
++                (a.z > z1 && b.z > z1 && c.z > z1) || (a.z < z0 && b.z < z0 && c.z < z0))
++            {
++                if (rwg_elm->next == 0xFFFF)
++                    break;
++                i_poly_idx = rwg_elm->next;
++                continue;
++            }
++        }
++#endif
+ 
+         if (!ChkPolyThrough(i_poly_idx, pwi->GetPolyPassChk())) {
+             cBgW_TriElm* tri = &pm_tri[i_poly_idx];
 diff --git a/game/src/d/d_bg_w_hf.cpp b/game/src/d/d_bg_w_hf.cpp
 index 0a082184..b260b9be 100644
 --- a/game/src/d/d_bg_w_hf.cpp
@@ -5915,10 +6312,10 @@ index b28d195b..8313c637 100644
 +#endif
  }
 diff --git a/game/src/d/d_drawlist.cpp b/game/src/d/d_drawlist.cpp
-index a2ebce28..8f6f2b8a 100644
+index a2ebce28..0bb8ff05 100644
 --- a/game/src/d/d_drawlist.cpp
 +++ b/game/src/d/d_drawlist.cpp
-@@ -1205,6 +1205,251 @@ void dDlst_shadowReal_c::imageDraw(Mtx drawMtx) {
+@@ -1205,6 +1205,305 @@ void dDlst_shadowReal_c::imageDraw(Mtx drawMtx) {
      GXPixModeSync();
  }
  
@@ -6167,10 +6564,64 @@ index a2ebce28..8f6f2b8a 100644
 +}
 +#endif
 +
++#ifdef __vita__
++// 04.23 STENCIL SHADOWS. The original marks the pixels inside the shadow's volume in the EFB's alpha (back faces add,
++// front faces take away), darkens by that alpha where the character's image says so, and clears it: three passes
++// over the volume's whole rectangle and one over the ground, each a program run on every pixel. With
++// four shadows close to the camera (the end of Ganondorf's fight) that was ~20 ms of GPU. Here the mark is a bit
++// of the stencil: the two volume passes run no program, there is nothing to clear, and the ground is shaded only
++// on marked pixels, darkened by the same amount (a constant: the alpha the volume added).
++extern "C" int tww_vita_stencil_shadows;
++int tww_vita_stencil_shadows = 1; // vita_menu.cpp
++extern "C" int aurora_vita_stencil_ready; // gxm/texture.cpp
++extern "C" unsigned tww_vita_stencil_shadow_count;
++unsigned tww_vita_stencil_shadow_count;
++extern "C" void GXVitaSetShadowPass(unsigned int pass, unsigned int bit);
++static u8 s_vitaStencilProj[0x40] ATTRIBUTE_ALIGN(32);
++// The disc's receiver list with: the alpha stage as "image over a threshold ? the volume's alpha : 0", blended by the
++// source's alpha instead of the destination's, and no alpha test. Null if the list is not the expected one.
++static const u8* vita_stencil_proj() {
++    static int state = 0;
++    if (state == 0) {
++        state = -1;
++        memcpy(s_vitaStencilProj, l_shadowProjMat, sizeof(s_vitaStencilProj));
++        int found = 0;
++        for (int i = 0; i + 5 <= 0x40;) {
++            u8* p = &s_vitaStencilProj[i];
++            if (p[0] == 0x10) {
++                i += 9;
++                continue;
++            }
++            if (p[0] != 0x61)
++                break;
++            const u32 v = (u32)p[1] << 24 | (u32)p[2] << 16 | (u32)p[3] << 8 | p[4];
++            u32 w = v;
++            if (v == 0xC108E670)
++                w = 0xC13B98F0, found |= 1; // a TEXA, b KONST, c A0, d 0: a > b ? c : 0
++            else if (v == 0x410006ED)
++                w = 0x410004AD, found |= 2; // SRC_ALPHA, INV_SRC_ALPHA
++            else if (v == 0xF3641010)
++                w = 0xF37F0000, found |= 4; // always
++            p[1] = (u8)(w >> 24);
++            p[2] = (u8)(w >> 16);
++            p[3] = (u8)(w >> 8);
++            p[4] = (u8)w;
++            i += 5;
++        }
++        if (found == 7) {
++            DCStoreRange(s_vitaStencilProj, sizeof(s_vitaStencilProj));
++            state = 1;
++        }
++    }
++    return state > 0 ? s_vitaStencilProj : nullptr;
++}
++static u32 s_vitaShadowBit;
++#endif
++
  /* 8008398C-80083B8C       .text draw__18dDlst_shadowReal_cFv */
  void dDlst_shadowReal_c::draw() {
      if (mState != 1)
-@@ -1230,11 +1475,60 @@ void dDlst_shadowReal_c::draw() {
+@@ -1230,11 +1529,96 @@ void dDlst_shadowReal_c::draw() {
      mDoMtx_concat(j3dSys.getViewMtx(), mDoMtx_stack_c::get(), mtx);
      GXLoadPosMtxImm(mtx, GX_PNMTX1);
      GXSetCurrentMtx(GX_PNMTX1);
@@ -6210,6 +6661,42 @@ index a2ebce28..8f6f2b8a 100644
 +    } else {
 +        tww_vita_shadow_scissor_full++;
 +    }
++    const u8* stencilFront = tww_vita_stencil_shadows && aurora_vita_stencil_ready ? vita_shadow_front_merged() : nullptr;
++    const u8* stencilProj = stencilFront ? vita_stencil_proj() : nullptr;
++    if (stencilProj != nullptr) {
++        if (vitaRect == 1)
++            GXSetScissor(vitaSl, vitaSt, vitaSw, vitaSh);
++        if (vitaRect != 2) {
++            const u32 bit = s_vitaShadowBit++ & 7;
++            GXVitaSetShadowPass(1, bit); // the scene is in front of the back faces
++            GXCallDisplayList(l_shadowVolDL, 0x40);
++            GXCallDisplayList((void*)stencilFront, 0x40);
++            GXVitaSetShadowPass(2, bit); // and of the front faces: outside
++            GXCallDisplayList(l_shadowVolDL, 0x40);
++            GXCallDisplayList((void*)stencilProj, 0x40);
++            // The image and the colour's alpha multiplied had to pass 16.
++            const u32 threshold = l_color.a ? (17 * 256 + l_color.a - 1) / l_color.a - 1 : 255;
++            GXColor konst = {0, 0, 0, (u8)(threshold > 255 ? 255 : threshold)};
++            GXSetTevKColor(GX_KCOLOR3, konst);
++            GXSetTevKAlphaSel(GX_TEVSTAGE0, GX_TEV_KASEL_K3_A);
++            GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
++            GXLoadTexObj(&mTexObj, GX_TEXMAP0);
++            GXClearVtxDesc();
++            GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
++            GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
++            GXSetCurrentMtx(GX_PNMTX0);
++            GXLoadTexMtxImm(mReceiverProjMtx, GX_TEXMTX0, GX_MTX3x4);
++            GXVitaSetShadowPass(3, bit);
++            mShadowRealPoly.draw();
++            GXVitaSetShadowPass(0, 0);
++            tww_vita_stencil_shadow_count++;
++        }
++        GXCallDisplayList(l_clearMat, 0x40); // the state the original leaves
++        GXClearVtxDesc();
++        GXSetVtxDesc(GX_VA_POS, GX_INDEX8);
++        GXSetCurrentMtx(GX_PNMTX1);
++        return;
++    }
 +    if (vitaRect != 2 || tww_vita_shadow_scissor != 2) {
 +#endif
      GXCallDisplayList(l_shadowVolDL, 0x40);
@@ -6231,7 +6718,7 @@ index a2ebce28..8f6f2b8a 100644
      GXCallDisplayList(l_shadowProjMat, 0x40);
  
      GXSetTevOrder(GX_TEVSTAGE0, GX_TEXCOORD0, GX_TEXMAP0, GX_COLOR_NULL);
-@@ -1244,11 +1538,33 @@ void dDlst_shadowReal_c::draw() {
+@@ -1244,11 +1628,33 @@ void dDlst_shadowReal_c::draw() {
      GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
      GXSetCurrentMtx(GX_PNMTX0);
      GXLoadTexMtxImm(mReceiverProjMtx, GX_TEXMTX0, GX_MTX3x4);
@@ -6265,7 +6752,7 @@ index a2ebce28..8f6f2b8a 100644
      GXCallDisplayList(l_shadowVolDL, 0x40);
  }
  
-@@ -1601,9 +1917,49 @@ void dDlst_shadowControl_c::reset() {
+@@ -1601,9 +2007,49 @@ void dDlst_shadowControl_c::reset() {
  }
  
  /* 80084DEC-80084EF0       .text imageDraw__21dDlst_shadowControl_cFPA4_f */
@@ -6315,7 +6802,7 @@ index a2ebce28..8f6f2b8a 100644
      GXSetViewport(0.0f, 0.0f, 256.0f, 256.0f, 0.0f, 1.0f);
      GXSetScissor(0, 0, 0x100, 0x100);
      GXCallDisplayList(l_matDL, 0x80);
-@@ -1615,8 +1971,15 @@ void dDlst_shadowControl_c::imageDraw(Mtx mtx) {
+@@ -1615,8 +2061,15 @@ void dDlst_shadowControl_c::imageDraw(Mtx mtx) {
      j3dSys.setDrawModeOpaTexEdge();
      dDlst_shadowReal_c * pReal = &mReal[0];
      for (s32 i = 0; i < (s32)ARRAY_SIZE(mReal); i++, pReal++)
@@ -6331,7 +6818,7 @@ index a2ebce28..8f6f2b8a 100644
  }
  
  /* 80084EF0-800850D4       .text draw__21dDlst_shadowControl_cFPA4_f */
-@@ -1664,11 +2027,26 @@ void dDlst_shadowControl_c::draw(Mtx drawMtx) {
+@@ -1664,11 +2117,26 @@ void dDlst_shadowControl_c::draw(Mtx drawMtx) {
      GXSetAlphaUpdate(0);
  }
  
@@ -6359,7 +6846,7 @@ index a2ebce28..8f6f2b8a 100644
              if (real->isUse() && real->checkKey(key)) {
                  return real->set(key, shouldFade, model, pos, casterSize, heightAboveGround, tevstr);
              }
-@@ -1676,7 +2054,7 @@ int dDlst_shadowControl_c::setReal(u32 key, s8 shouldFade, J3DModel* model, cXyz
+@@ -1676,7 +2144,7 @@ int dDlst_shadowControl_c::setReal(u32 key, s8 shouldFade, J3DModel* model, cXyz
      }
  
      dDlst_shadowReal_c * real = &mReal[0];
@@ -6368,7 +6855,7 @@ index a2ebce28..8f6f2b8a 100644
          if (real->isNoUse()) {
              while (++mNextID == 0) {}
              return real->set(mNextID, shouldFade, model, pos, casterSize, heightAboveGround, tevstr);
-@@ -1688,9 +2066,19 @@ int dDlst_shadowControl_c::setReal(u32 key, s8 shouldFade, J3DModel* model, cXyz
+@@ -1688,9 +2156,19 @@ int dDlst_shadowControl_c::setReal(u32 key, s8 shouldFade, J3DModel* model, cXyz
  
  /* 80085170-8008520C       .text setReal2__21dDlst_shadowControl_cFUlScP8J3DModelP4cXyzffP12dKy_tevstr_c */
  int dDlst_shadowControl_c::setReal2(u32 key, s8 shouldFade, J3DModel* model, cXyz* pos, f32 casterSize, f32 heightAboveGround, dKy_tevstr_c* tevstr) {
@@ -6389,7 +6876,7 @@ index a2ebce28..8f6f2b8a 100644
              if (real->isUse() && real->checkKey(key)) {
                  return real->set2(key, shouldFade, model, pos, casterSize, heightAboveGround, tevstr);
              }
-@@ -1698,7 +2086,7 @@ int dDlst_shadowControl_c::setReal2(u32 key, s8 shouldFade, J3DModel* model, cXy
+@@ -1698,7 +2176,7 @@ int dDlst_shadowControl_c::setReal2(u32 key, s8 shouldFade, J3DModel* model, cXy
      }
  
      dDlst_shadowReal_c * real = &mReal[0];
@@ -6398,7 +6885,7 @@ index a2ebce28..8f6f2b8a 100644
          if (real->isNoUse()) {
              while (++mNextID == 0) {}
              return real->set2(mNextID, shouldFade, model, pos, casterSize, heightAboveGround, tevstr);
-@@ -1725,6 +2113,9 @@ bool dDlst_shadowControl_c::addReal(u32 key, J3DModel* model) {
+@@ -1725,6 +2203,9 @@ bool dDlst_shadowControl_c::addReal(u32 key, J3DModel* model) {
  
  /* 80085274-800852D8       .text setSimple__21dDlst_shadowControl_cFP4cXyzffP4cXyzsfP9_GXTexObj */
  int dDlst_shadowControl_c::setSimple(cXyz* pos, f32 groundY, f32 scaleXZ, cXyz* floor_nrm, s16 rotY, f32 scaleZ, GXTexObj* tex) {
@@ -6981,7 +7468,7 @@ index 9aa9740c..b86bca89 100644
  void dGrass_packet_c::calc() {
      dGrass_anm_c* anm = getAnm();
 diff --git a/game/src/d/d_kankyo.cpp b/game/src/d/d_kankyo.cpp
-index 3ee8f701..6dfbc434 100644
+index 3ee8f701..8fde3261 100644
 --- a/game/src/d/d_kankyo.cpp
 +++ b/game/src/d/d_kankyo.cpp
 @@ -5,6 +5,8 @@
@@ -7003,7 +7490,15 @@ index 3ee8f701..6dfbc434 100644
  
  /* 80190848-80190A18       .text setDaytime__18dScnKy_env_light_cFv */
  void dScnKy_env_light_c::setDaytime() {
-@@ -2168,8 +2173,223 @@ BOOL phantomship_wether() {
+@@ -1594,6 +1599,7 @@ dKy_setLight__Status lightStatusData[8];
+ 
+ /* 80193028-80193650       .text settingTevStruct__18dScnKy_env_light_cFiP4cXyzP12dKy_tevstr_c */
+ void dScnKy_env_light_c::settingTevStruct(int i_lightType, cXyz* i_pos, dKy_tevstr_c* i_tevstr) {
++    VITA_PART(7);
+     int bg_index = -1;
+     u8 timer = i_tevstr->mInitTimer;
+     bool is_full = false;
+@@ -2168,8 +2174,223 @@ BOOL phantomship_wether() {
      return rt;
  }
  
@@ -7227,7 +7722,7 @@ index 3ee8f701..6dfbc434 100644
      static f32 S_time_table[] = {120.0f, 150.0f, 90.0f, 120.0f, 120.0f, 150.0f, 150.0f, 120.0f};
      static u8 S_wether_table[] = {0, 1, 3, 2, 0, 1, 3, 2};
  
-@@ -3263,18 +3483,18 @@ void GxFogSet_Sub(GXColor* pFogColor) {
+@@ -3263,18 +3484,18 @@ void GxFogSet_Sub(GXColor* pFogColor) {
  /* 80196AE4-80196B28       .text GxFog_set__Fv */
  void GxFog_set() {
      GXColor fogColor;
@@ -7252,7 +7747,7 @@ index 3ee8f701..6dfbc434 100644
      GxFogSet_Sub(&fogColor);
  }
  
-@@ -3465,7 +3685,7 @@ int dKy_get_schbit_timer() {
+@@ -3465,7 +3686,7 @@ int dKy_get_schbit_timer() {
  
  /* 80197018-80197144       .text dKy_get_seacolor__FP8_GXColorP8_GXColor */
  void dKy_get_seacolor(GXColor* amb, GXColor* dif) {
@@ -7261,7 +7756,7 @@ index 3ee8f701..6dfbc434 100644
  #if VERSION == VERSION_DEMO
      amb->r = envLight.mBG1_C0.r;
      amb->g = envLight.mBG1_C0.g;
-@@ -3474,9 +3694,9 @@ void dKy_get_seacolor(GXColor* amb, GXColor* dif) {
+@@ -3474,9 +3695,9 @@ void dKy_get_seacolor(GXColor* amb, GXColor* dif) {
      dif->g = envLight.mBG1_K0.g;
      dif->b = envLight.mBG1_K0.b;
  #else
@@ -7274,7 +7769,7 @@ index 3ee8f701..6dfbc434 100644
      if (ambr < 0x00)
          ambr = 0x00;
      if (ambg < 0x00)
-@@ -3493,9 +3713,9 @@ void dKy_get_seacolor(GXColor* amb, GXColor* dif) {
+@@ -3493,9 +3714,9 @@ void dKy_get_seacolor(GXColor* amb, GXColor* dif) {
      amb->g = ambg;
      amb->b = ambb;
  
@@ -10299,10 +10794,18 @@ index 8f2c47e6..558001cd 100644
          return 1;
      } else if (mDoAud_zelAudio_c::getLoadTimer() <= 1) {
 diff --git a/game/src/m_Do/m_Do_ext.cpp b/game/src/m_Do/m_Do_ext.cpp
-index 977859ab..48f4c9e2 100644
+index 977859ab..e7d8ad45 100644
 --- a/game/src/m_Do/m_Do_ext.cpp
 +++ b/game/src/m_Do/m_Do_ext.cpp
-@@ -497,6 +497,13 @@ void mDoExt_changeMaterial(J3DModel* i_model) {
+@@ -3,6 +3,7 @@
+ // Translation Unit: m_Do_ext.cpp
+ //
+ 
++#include "SSystem/SComponent/c_bg_s.h"
+ #include "m_Do/machine.h" // IWYU pragma: keep
+ #include "m_Do/m_Do_ext.h"
+ #if TARGET_PC
+@@ -497,6 +498,13 @@ void mDoExt_changeMaterial(J3DModel* i_model) {
      }
  }
  
@@ -10316,7 +10819,7 @@ index 977859ab..48f4c9e2 100644
  /* 8000F6A0-8000F758       .text mDoExt_modelTexturePatch__FP12J3DModelData */
  void mDoExt_modelTexturePatch(J3DModelData* i_modelData) {
      j3dSys.setTexture(i_modelData->getTexture());
-@@ -506,13 +513,22 @@ void mDoExt_modelTexturePatch(J3DModelData* i_modelData) {
+@@ -506,13 +514,22 @@ void mDoExt_modelTexturePatch(J3DModelData* i_modelData) {
          J3DTevBlock* tev = mat->getTevBlock();
          J3DDisplayListObj* dlObj = mat->getSharedDisplayListObj();
  
@@ -10339,7 +10842,7 @@ index 977859ab..48f4c9e2 100644
      }
  }
  
-@@ -546,6 +562,9 @@ void mDoExt_modelUpdate(J3DModel* i_model) {
+@@ -546,6 +563,9 @@ void mDoExt_modelUpdate(J3DModel* i_model) {
  
  /* 8000F84C-8000F8F8       .text mDoExt_modelUpdateDL__FP8J3DModel */
  void mDoExt_modelUpdateDL(J3DModel* i_model) {
@@ -10349,7 +10852,7 @@ index 977859ab..48f4c9e2 100644
      J3DModelData* model_data = i_model->getModelData();
  
      if (model_data->getModelDataType() == 1 && !model_data->isLocked()) {
-@@ -869,7 +888,8 @@ JKRExpHeap* mDoExt_createGameHeap(u32 heapSize, JKRHeap* i_heap) {
+@@ -869,7 +889,8 @@ JKRExpHeap* mDoExt_createGameHeap(u32 heapSize, JKRHeap* i_heap) {
      JUT_ASSERT(VERSION_SELECT(2036, 2035, 2050, 2050), gameHeap == NULL || heapSize == 0);
      gameHeap = JKRCreateExpHeap(heapSize, i_heap, true);
  #if VERSION > VERSION_DEMO
@@ -10359,7 +10862,7 @@ index 977859ab..48f4c9e2 100644
  #endif
      return gameHeap;
  }
-@@ -954,7 +974,8 @@ JKRExpHeap* mDoExt_createArchiveHeap(u32 heapSize, JKRHeap* i_heap) {
+@@ -954,7 +975,8 @@ JKRExpHeap* mDoExt_createArchiveHeap(u32 heapSize, JKRHeap* i_heap) {
      JUT_ASSERT(VERSION_SELECT(2173, 2222, 2237, 2237), archiveHeap == NULL || heapSize == 0);
      archiveHeap = JKRCreateExpHeap(heapSize, i_heap, true);
  #if VERSION > VERSION_DEMO
@@ -10369,7 +10872,23 @@ index 977859ab..48f4c9e2 100644
  #endif
      return archiveHeap;
  }
-@@ -2008,6 +2029,10 @@ void mDoExt_3DlineMat0_c::setMaterial() {
+@@ -1477,6 +1499,7 @@ void mDoExt_McaMorf::setMorf(f32 i_morf) {
+ 
+ /* 8001300C-800130D0       .text play__14mDoExt_McaMorfFP3VecUlSc */
+ BOOL mDoExt_McaMorf::play(Vec* pos, u32 mtrlSndId, s8 reverb) {
++    VITA_PART(6);
+     if (mCurMorf < 1.0f) {
+         mPrevMorf = mCurMorf;
+         cLib_chaseF(&mCurMorf, 1.0f, mMorfStep);
+@@ -1554,6 +1577,7 @@ void mDoExt_McaMorf::entryDL(J3DMaterialTable* pMaterialTable) {
+ 
+ /* 800132E8-8001335C       .text calc__14mDoExt_McaMorfFv */
+ void mDoExt_McaMorf::calc() {
++    VITA_PART(5);
+     if (mpModel == NULL) {
+         return;
+     }
+@@ -2008,6 +2032,10 @@ void mDoExt_3DlineMat0_c::setMaterial() {
  }
  
  /* 80014798-800148B4       .text draw__19mDoExt_3DlineMat0_cFv */
@@ -10380,7 +10899,7 @@ index 977859ab..48f4c9e2 100644
  void mDoExt_3DlineMat0_c::draw() {
      GXSetTevColor(GX_TEVREG2, mColor);
      if (mpTevStr != NULL) {
-@@ -2027,6 +2052,12 @@ void mDoExt_3DlineMat0_c::draw() {
+@@ -2027,6 +2055,12 @@ void mDoExt_3DlineMat0_c::draw() {
          GXSETARRAY(GX_VA_POS, pos, (pos == &line->mPosArr[mCurArr]->x ? mMaxSegments * 2 : numTriStrip) * sizeof(cXyz), sizeof(cXyz), true);
  #else
          GXSetArray(GX_VA_POS, line->mPosArr[mCurArr], sizeof(cXyz));
@@ -10393,7 +10912,7 @@ index 977859ab..48f4c9e2 100644
  #endif
          GXBegin(GX_TRIANGLESTRIP, GX_VTXFMT0, numTriStrip);
          for (u16 j = 0; j < numTriStrip; j += 2) {
-@@ -2049,6 +2080,9 @@ void mDoExt_3DlineMat0_c::draw() {
+@@ -2049,6 +2083,9 @@ void mDoExt_3DlineMat0_c::draw() {
  }
  
  /* 800148B4-80014E04       .text update__19mDoExt_3DlineMat0_cFUsfR8_GXColorUsP12dKy_tevstr_c */
@@ -10403,7 +10922,7 @@ index 977859ab..48f4c9e2 100644
  void mDoExt_3DlineMat0_c::update(u16 i_segs, f32 i_size, GXColor& i_color, u16 i_space, dKy_tevstr_c* i_tevStr) {
      cXyz eyeDelta;
      cXyz delta;
-@@ -2079,6 +2113,56 @@ void mDoExt_3DlineMat0_c::update(u16 i_segs, f32 i_size, GXColor& i_color, u16 i
+@@ -2079,6 +2116,56 @@ void mDoExt_3DlineMat0_c::update(u16 i_segs, f32 i_size, GXColor& i_color, u16 i
  
      posArrSize = mNumSegments * 2 * sizeof(cXyz);
  
@@ -11685,10 +12204,52 @@ index 4080ffe1..0a4b412f 100644
  // Whether the calling thread holds Lock(), i.e. has interrupts disabled.
  extern thread_local bool tInterruptsDisabled;
 diff --git a/native/src/pc/game_hooks/pc_gpu_hooks.cpp b/native/src/pc/game_hooks/pc_gpu_hooks.cpp
-index e5eb57b1..fd70aab2 100644
+index e5eb57b1..3933cf85 100644
 --- a/native/src/pc/game_hooks/pc_gpu_hooks.cpp
 +++ b/native/src/pc/game_hooks/pc_gpu_hooks.cpp
-@@ -123,6 +123,14 @@ static void drawCloudShadowLowres(PcFnRef drawSprites, void* buf, u32 w, u32 h,
+@@ -83,6 +83,14 @@ static void pcMistDrawFullscreen(void* buf, GXBool blend, u32 w, u32 h) {
+ // D = 1-T in its alpha (blend ONE/INV_SRC_ALPHA, alpha only: D' = a + D(1-a)); the composite
+ // draws the target over the EFB with ONE/INV_SRC_ALPHA: S' = M + S(1-D). The EFB alpha is left
+ // as it was (the original also blended the sprites' alpha into it).
++#if defined(__vita__)
++// 04.23 MIST IN ONE PASS (vita_menu.cpp): colour and coverage together, as the sky's clouds (GXVitaSetCoverageAlpha
++// blends the alpha with ONE/INV_SRC_ALPHA): the same two results from half the sprites. The mist of Ganondorf's
++// arena took 12-14 ms of GPU a frame in its 240x135 pixels.
++extern "C" int tww_vita_mist_one_pass;
++int tww_vita_mist_one_pass = 1;
++extern "C" void GXVitaSetCoverageAlpha(bool enabled);
++#endif
+ static void drawCloudShadowLowres(PcFnRef drawSprites, void* buf, u32 w, u32 h, view_port_class* vp) {
+     f32 viewport[6];
+     GXGetViewportv(viewport);
+@@ -92,6 +100,16 @@ static void drawCloudShadowLowres(PcFnRef drawSprites, void* buf, u32 w, u32 h,
+     GXSetViewport(0.0f, 0.0f, (f32)w, (f32)h, vp->mNearZ, vp->mFarZ);
+     GXSetScissor(0, 0, w, h);
+ 
++#if defined(__vita__)
++    const bool onePass = tww_vita_mist_one_pass != 0;
++    if (onePass) {
++        GXSetColorUpdate(GX_TRUE);
++        GXSetAlphaUpdate(GX_TRUE);
++        GXVitaSetCoverageAlpha(true);
++        drawSprites();
++        GXVitaSetCoverageAlpha(false);
++    } else {
++#endif
+     // Pass 1: colour, the original blend (state set by drawCloudShadow).
+     GXSetColorUpdate(GX_TRUE);
+     GXSetAlphaUpdate(GX_FALSE);
+@@ -104,6 +122,9 @@ static void drawCloudShadowLowres(PcFnRef drawSprites, void* buf, u32 w, u32 h,
+     GXSetFog(GX_FOG_NONE, 0.0f, 1.0f, 0.1f, 1.0f, g_clearColor);
+     GXSetFogRangeAdj(GX_FALSE, 0, NULL);
+     drawSprites();
++#if defined(__vita__)
++    }
++#endif
+ 
+     GXSetTexCopySrc(0, 0, w, h);
+     GXSetTexCopyDst(w, h, GX_TF_RGBA8, GX_FALSE);
+@@ -123,6 +144,14 @@ static void drawCloudShadowLowres(PcFnRef drawSprites, void* buf, u32 w, u32 h,
      dKy_GxFog_set();
  }
  
@@ -11703,7 +12264,7 @@ index e5eb57b1..fd70aab2 100644
  void pc_kyr_draw_mist(PcFnRef drawSprites) {
      view_port_class* pcViewport = dComIfGp_getCurrentViewport();
      unsigned int pcMistW = 0, pcMistH = 0;
-@@ -131,12 +139,21 @@ void pc_kyr_draw_mist(PcFnRef drawSprites) {
+@@ -131,12 +160,21 @@ void pc_kyr_draw_mist(PcFnRef drawSprites) {
      // give the same image, blurred by the upscale only. Not while something after the filter
      // list reads the EFB alpha this pass would no longer write (spot lights, motion blur), nor
      // with a viewport other than the whole EFB.
