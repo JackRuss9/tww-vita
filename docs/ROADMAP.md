@@ -15,20 +15,18 @@ The aim is 30 fps everywhere at full resolution, with the picture and the sound 
 | Dragon Roost Cavern, lava room | 24 | rope bridges still go through GX |
 | Forest Haven | 23-26 | the Great Deku Tree waits no more; GPU (~10 ms of wait) and worker, 26-30 ms (04.18) |
 | Molgera | 26-30 | the sand is down to ~10 ms of game thread; GPU with the motion blur (04.18) |
-| Kidnapping and barrel cutscenes | 20-26 | game thread, 33-39 ms, of them 3-8 waiting for the sky (SKY WITHOUT WAITING, 04.20, not measured) |
-| Sea | 23-29 | sky and waves |
+| Kidnapping and barrel cutscenes | 23-29 | game thread, 28-35 ms spread over many actors; the Bokoblins are 5-6 of them (04.20) |
+| Sea | 25-30 | game thread 24-28 ms. One stretch of open sea at 23 waited 20 ms for the GPU (04.19), not explained |
 
 ## Faults
 
-- White foam on the sea shows a dark grid (04.19 should fix it; not confirmed).
+- White foam on the sea shows small holes: less with 04.19. INDIRECT DETAIL LEVEL (04.21) should close them; not confirmed.
+- A line of scenery under the telescope's frame, still there in 04.19: the last rows are covered in 04.21; not confirmed.
 
 ## To check
 
 - A complete playthrough without cheats.
 - Memory in very long sessions.
-- The first photo of a session: it once stopped the game for 2-3 seconds. In the logs of 04.16 no pause coincides with a shader being compiled.
-- The cutscenes still in step with the sound with ONE LOGIC PASS IN CUTSCENES (04.17). They were with two passes.
-- Skipping cutscenes (04.17): the story goes on as if it had been watched.
 
 ## Tidying up
 

@@ -95,6 +95,8 @@ extern "C" int tww_vita_native_skinned; // vita_runtime_hooks.cpp (02.49)
 extern "C" volatile int tww_vita_video_skip; // f_pc_manager.cpp
 extern "C" int tww_vita_video_playing();
 extern "C" int aurora_vita_cmpr_clear; // 04.19
+extern "C" int aurora_vita_indirect_lod; // 04.21
+extern "C" int tww_vita_wake_batch;
 extern "C" int tww_vita_sky_nowait; // 04.20
 extern "C" int tww_vita_fast_sand, aurora_vita_fast_smoke, tww_vita_particle_groups, tww_vita_link_anm_nowait, tww_vita_demo_one_pass, tww_vita_skin_nowait;
 extern "C" int tww_vita_gpu_profile; // vita_runtime_hooks.cpp: painter phase markers (02.43)
@@ -406,6 +408,7 @@ const Item kItems[] = {
     {"native_room", "GXM DIRECT", &g_nativeRoom, kNativeGxm, 4, WINDFALL_GXM, 3, 0},  // 02.55: WORLD by default
     {"half_colour", "HALF PRECISION COLOUR (NEXT START)", &g_halfColour, kOnOff, 2, ON_OFF, 1, -1, -1, 0},
     {"hidden_actors", "HIDE ACTORS BEHIND SCENERY", &tww_vita_hidden_actors, kOnOff, 2, ON_OFF, 1},
+    {"indirect_lod", "INDIRECT DETAIL LEVEL (NEXT START)", &aurora_vita_indirect_lod, kOnOff, 2, ON_OFF, 1},
     {"magma_batch", "LAVA BUBBLES IN ONE DRAW", &tww_vita_magma_batch, kOnOff, 2, ON_OFF, 1},
     {"light_quads", "LIGHT QUADS", &aurora_vita_light_quads, kOnOff, 2, ON_OFF, 1},
     {"line_groups", "LINE GROUPS", &aurora_vita_line_groups, kOnOff, 2, ON_OFF, 1},
@@ -474,6 +477,7 @@ const Item kItems[] = {
     {"shadow_half_rate", "SHADOW SHAPES EVERY 2ND FRAME", &tww_vita_shadow_half_rate, kOnOff, 2, ON_OFF, 1},
     {"shadow_offscreen", "SHADOWS IN OWN TARGET", &tww_vita_shadow_offscreen, kOnOff, 2, ON_OFF, 1},
     {"tex_alias", "SHARE TEXTURE READS", &g_texAlias, kOnOff, 2, ON_OFF, 1},
+    {"wake_batch", "SHIP WAKE IN ONE DRAW", &tww_vita_wake_batch, kOnOff, 2, ON_OFF, 1},
     {"skin_nowait", "SKINNED MODELS WITHOUT WAITING", &tww_vita_skin_nowait, kOnOff, 2, ON_OFF, 1},
     {"skip_display_copy", "SKIP DISPLAY COPY", &aurora_vita_skip_display_copy, kOnOff, 2, ON_OFF, 1},
     {"skip_empty_scenes", "SKIP EMPTY SCENES", &aurora_vita_skip_empty_scenes, kOnOff, 2, ON_OFF, 1},

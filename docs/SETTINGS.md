@@ -175,6 +175,7 @@ very useful thing to put in a bug report.
 | GXM DIRECT | WORLD | Room and world geometry through the native material path: OFF, BACKGROUNDS, COMBINED or WORLD. |
 | HALF PRECISION COLOUR (NEXT START) | ON | 16-bit floats for colours in shaders. |
 | HIDE ACTORS BEHIND SCENERY | ON | Objects behind walls are not drawn. Never Link, enemies or anything near. |
+| INDIRECT DETAIL LEVEL (NEXT START) | ON | The mip level of textures displaced by another one (the sea) is taken before the displacement, as on the GameCube. |
 | LAVA BUBBLES IN ONE DRAW | ON | Dragon Roost Cavern: 224 bubbles in one draw. |
 | LIGHT QUADS | ON | A smaller shader for native quads that need no alpha test. |
 | LINE GROUPS | ON | The strips of one object (Moblin manes, strings) share state, lights and vertices. |
@@ -243,6 +244,7 @@ very useful thing to put in a bug report.
 | SHADOW SHAPES EVERY 2ND FRAME | ON | The shape of a shadow is redrawn every other frame. |
 | SHADOWS IN OWN TARGET | ON | Shadow shapes are drawn in their own small target instead of the frame. |
 | SHARE TEXTURE READS | ON | A shader that samples a texture twice at one place reads it once. |
+| SHIP WAKE IN ONE DRAW | ON | The wake behind the ship goes in one draw instead of about twenty. |
 | SKINNED MODELS WITHOUT WAITING | ON | Models skinned by the CPU are calculated beside the painter, which draws the other half of a double buffer. |
 | SKIP DISPLAY COPY | ON | Avoids the copy to the GameCube display buffer. |
 | SKIP EMPTY SCENES | ON | GPU passes with nothing in them are not submitted. |

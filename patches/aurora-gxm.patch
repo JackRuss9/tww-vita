@@ -5418,7 +5418,7 @@ index 9d3ee88..7633ec8 100644
  }
  }
 diff --git a/aurora-main/lib/dolphin/gx/GXVert.cpp b/aurora-main/lib/dolphin/gx/GXVert.cpp
-index 6cb1df0..fefe186 100644
+index 6cb1df0..f90db38 100644
 --- a/aurora-main/lib/dolphin/gx/GXVert.cpp
 +++ b/aurora-main/lib/dolphin/gx/GXVert.cpp
 @@ -1,4 +1,4 @@
@@ -5456,7 +5456,7 @@ index 6cb1df0..fefe186 100644
  }
  
  static float scalar_to_float(const Scalar& value) {
-@@ -561,222 +562,954 @@ static void write_index_attr(GXAttr attr, u16 index, bool index16) {
+@@ -561,222 +562,955 @@ static void write_index_attr(GXAttr attr, u16 index, bool index16) {
  
  } // namespace
  
@@ -6119,6 +6119,7 @@ index 6cb1df0..fefe186 100644
 +        m[4] = u8(n);
 +        vita_put32(m + 5, body);
 +        fifo::write_data(rec, len);
++        fifo::vita_extend_boundary(s_nb.start);
 +        s_nb.n = n;
 +        s_nb.end = fifo::get_buffer_size();
 +        ++st[2];
@@ -6652,7 +6653,7 @@ index 7614b90..860962d 100644
 +}
 +extern "C" void aurora_vita_set_guest_tracking(int on) { s_guestTracking.store(on, std::memory_order_relaxed); }
 diff --git a/aurora-main/lib/gfx/cg_shader.cpp b/aurora-main/lib/gfx/cg_shader.cpp
-index f5332c7..a4558f9 100644
+index f5332c7..5efb142 100644
 --- a/aurora-main/lib/gfx/cg_shader.cpp
 +++ b/aurora-main/lib/gfx/cg_shader.cpp
 @@ -1,4 +1,7 @@
@@ -6707,6 +6708,30 @@ index f5332c7..a4558f9 100644
    return result +
           "bool2 aur_less(float2 a, float2 b) { return a < b; }\n"
           "bool3 aur_equal(float3 a, float3 b) { return a == b; }\n"
+@@ -851,6 +874,23 @@ bool try_convert(std::string_view input, Stage stage, std::string& cg, std::stri
+   if (!projected)
+     return false;
+ 
++  const bool graded = calls( // 04.21
++      source, "textureGrad",
++      [&](const auto& a, std::string& replacement) {
++        if (!arity(a, 4, "textureGrad", error))
++          return false;
++
++        if (!samplers.contains(a[0]))
++          return fail(error, "unknown sampler");
++
++        replacement = "tex2D(" + a[0] + ", " + a[1] + ", " + a[2] + ", " + a[3] + ")";
++        return true;
++      },
++      error);
++
++  if (!graded)
++    return false;
++
+   const bool sampled = calls(
+       source, "texture",
+       [&](const auto& a, std::string& replacement) {
 diff --git a/aurora-main/lib/gfx/clear.cpp b/aurora-main/lib/gfx/clear.cpp
 index 8062ec0..0432629 100644
 --- a/aurora-main/lib/gfx/clear.cpp
@@ -16296,10 +16321,10 @@ index 9ded0ef..4f94fb5 100644
    }
  
 diff --git a/aurora-main/lib/gx/fifo.cpp b/aurora-main/lib/gx/fifo.cpp
-index 1eda047..74c0db7 100644
+index 1eda047..105fa1f 100644
 --- a/aurora-main/lib/gx/fifo.cpp
 +++ b/aurora-main/lib/gx/fifo.cpp
-@@ -1,34 +1,494 @@
+@@ -1,34 +1,495 @@
 +#ifdef TWW_GXM_RUNTIME_SHADERS
 +#include <unwind-arm-common.h> // the toolchain ships no unwind.h
 +#include <algorithm>
@@ -16623,6 +16648,7 @@ index 1eda047..74c0db7 100644
 +#endif
 +
 +uintptr_t g_vitaRenderThreadCaller = 0; // set by gl::on_render_thread (gxm/renderer.cpp)
++unsigned g_vitaMovedBoundaries = 0; // 04.21
 +uint32_t sDeferred = 0;     // last command boundary publish_batched() held back
 +int g_vitaPublishBatch = 0; // GX BATCH: bytes the game thread gathers before waking the worker
 +void producer_acquire() {
@@ -16795,7 +16821,7 @@ index 1eda047..74c0db7 100644
    detail::sBufferCapacity = initialCapacity;
    detail::sInDisplayList = false;
    detail::sDlBuffer = nullptr;
-@@ -36,18 +496,107 @@ void init() {
+@@ -36,18 +497,107 @@ void init() {
    detail::sDlWritePos = 0;
  }
  
@@ -16906,7 +16932,7 @@ index 1eda047..74c0db7 100644
    detail::sInDisplayList = true;
    detail::sDlBuffer = buf;
    detail::sDlSize = size;
-@@ -55,7 +604,7 @@ void begin_display_list(uint8_t* buf, uint32_t size) {
+@@ -55,7 +605,7 @@ void begin_display_list(uint8_t* buf, uint32_t size) {
  }
  
  uint32_t end_display_list() {
@@ -16915,7 +16941,7 @@ index 1eda047..74c0db7 100644
    detail::sInDisplayList = false;
    uint32_t bytesWritten = detail::sDlWritePos;
    uint32_t padded = (bytesWritten + 31) & ~31u;
-@@ -73,15 +622,41 @@ uint32_t end_display_list() {
+@@ -73,15 +623,41 @@ uint32_t end_display_list() {
  bool in_display_list() { return detail::sInDisplayList; }
  
  void drain() {
@@ -16958,7 +16984,7 @@ index 1eda047..74c0db7 100644
    uint32_t consumed = 0;
    bool retried = false;
  
-@@ -101,12 +676,107 @@ void drain() {
+@@ -101,12 +677,117 @@ void drain() {
    }
  
    detail::sBufferSize = 0;
@@ -16974,6 +17000,15 @@ index 1eda047..74c0db7 100644
 +  if (detail::sInDisplayList)
 +    return false;
 +  return !sThreaded || offset >= sPublished.load(std::memory_order_acquire);
++}
++// 04.21: a block was extended after publish_batched() had noted its end as the last command boundary. The
++// boundary moves to the block's new end; before, a wait for the worker in between (a full buffer, a shadow, a
++// texture) published the block cut in two, and the second part was read as GX commands.
++void vita_extend_boundary(uint32_t start) {
++  if (sDeferred > start) {
++    sDeferred = detail::sBufferSize;
++    ++g_vitaMovedBoundaries;
++  }
 +}
 +bool vita_truncate_buffer(uint32_t size) {
 +  if (detail::sInDisplayList || size > detail::sBufferSize)
@@ -17043,6 +17078,7 @@ index 1eda047..74c0db7 100644
 +  aurora::gx::fifo::set_pipelined(mode == 2);
 +}
 +extern "C" void aurora_vita_set_publish_batch(int bytes) { aurora::gx::fifo::g_vitaPublishBatch = bytes < 0 ? 0 : bytes; }
++extern "C" unsigned aurora_vita_moved_boundaries() { return std::exchange(aurora::gx::fifo::g_vitaMovedBoundaries, 0u); }
 +extern "C" unsigned aurora_vita_fifo_forced() { return aurora::gx::fifo::g_vitaForcedCompactions + aurora::gx::fifo::g_vitaGrowCompactions; }
 +extern "C" unsigned aurora_vita_fifo_capacity() { return aurora::gx::fifo::detail::sBufferCapacity; }
 +extern "C" void aurora_vita_set_gx_queue(int frames) { aurora::gx::fifo::g_vitaGxQueue = frames < 1 ? 1 : frames > 2 ? 2 : frames; }
@@ -17067,7 +17103,7 @@ index 1eda047..74c0db7 100644
 +}
 +#endif
 diff --git a/aurora-main/lib/gx/fifo.hpp b/aurora-main/lib/gx/fifo.hpp
-index 489482d..30f536d 100644
+index 489482d..f16835b 100644
 --- a/aurora-main/lib/gx/fifo.hpp
 +++ b/aurora-main/lib/gx/fifo.hpp
 @@ -1,7 +1,11 @@
@@ -17190,7 +17226,7 @@ index 489482d..30f536d 100644
  // Display list recording
  void begin_display_list(uint8_t* buf, uint32_t size);
  uint32_t end_display_list();
-@@ -86,9 +164,48 @@ bool in_display_list();
+@@ -86,9 +164,49 @@ bool in_display_list();
  // Drain the internal FIFO buffer through the command processor
  void drain();
  
@@ -17235,6 +17271,7 @@ index 489482d..30f536d 100644
 +uint32_t vita_buffer_generation();
 +uint8_t* vita_buffer_data_mut();
 +bool vita_unpublished(uint32_t offset);
++void vita_extend_boundary(uint32_t start); // 04.21
 +uint32_t vita_buffer_capacity();
  void clear_buffer();
  
@@ -18500,7 +18537,7 @@ index 075e24d..5b3d387 100644
  void render(const DrawData& data, DrawEncodeState& state, bool requireReadyPipeline,
              const gfx::Range* uniformRangeOverride = nullptr);
 diff --git a/aurora-main/lib/gx/shader.cpp b/aurora-main/lib/gx/shader.cpp
-index 498519f..3cf83fd 100644
+index 498519f..a1d9fa2 100644
 --- a/aurora-main/lib/gx/shader.cpp
 +++ b/aurora-main/lib/gx/shader.cpp
 @@ -1,3 +1,5 @@
@@ -18524,7 +18561,7 @@ index 498519f..3cf83fd 100644
  namespace aurora::gx {
  using namespace fmt::literals;
  using namespace std::string_literals;
-@@ -1059,25 +1063,85 @@ static std::string native_float_op(const TevOp& op,std::string_view a,std::strin
+@@ -1059,25 +1063,93 @@ static std::string native_float_op(const TevOp& op,std::string_view a,std::strin
        fmt::format("clamp({}, -1024.0 / 255.0, 1023.0 / 255.0)",expression);
  }
  
@@ -18549,6 +18586,14 @@ index 498519f..3cf83fd 100644
 +// heat haze, distortions) still used the integer fixed-point path, ~150 USSE instructions a
 +// pixel against ~50 (SHADER DICTIONARY, 03.62); they take the float path of 02.70/02.93 too.
 +int g_vitaFloatIndirectNative = 1;
++} // namespace aurora::gx
++// 04.21 INDIRECT DETAIL LEVEL: the GameCube takes the mip level of a texture from its coordinates before the
++// indirect offset. Here it came from the displaced ones, whose offset moves in steps of 1/255: neighbouring
++// pixels jumped between levels. The levels of the sea's texture are different pictures (foam only in the first),
++// and the foam was full of holes. For the GX programs of several stages (the sea, its waves).
++extern "C" int aurora_vita_indirect_lod;
++int aurora_vita_indirect_lod = 1; // vita_menu.cpp
++namespace aurora::gx {
 +// 03.64 FOG PER VERTEX: GX perspective fog Ze = a*2^24*w / (P*w + Q*z) is computed per vertex and
 +// interpolated (perspective-correct) instead of per pixel; exact when the fog depth is linear in
 +// eye depth (GXSetFog with the camera's near/far), the usual case.
@@ -18613,7 +18658,7 @@ index 498519f..3cf83fd 100644
  
        if(!info.sampledTexCoords.test(i)) continue;
        CHECK(config.tcgs[i].type==GX_TG_MTX2x4 || config.tcgs[i].type==GX_TG_MTX3x4 || config.tcgs[i].type==GX_TG_SRTG,
-@@ -1253,6 +1317,7 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
+@@ -1253,6 +1325,7 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
    const int zTexStage = tev_z_texture_stage(config);
    const bool usesZTextureDepth = tev_z_texture_enabled(config);
    std::array<bool, MaxTexCoord> emittedFixedTexCoord{};
@@ -18621,7 +18666,7 @@ index 498519f..3cf83fd 100644
    const auto fixed_texcoord_name = [&](u32 texCoordId) {
      if (!emittedFixedTexCoord[texCoordId]) {
        fragmentFnPre += fmt::format(
-@@ -1264,6 +1329,70 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
+@@ -1264,6 +1337,70 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
    };
  
    static std::array regName{"prev"sv, "tevreg0"sv, "tevreg1"sv, "tevreg2"sv};
@@ -18692,7 +18737,7 @@ index 498519f..3cf83fd 100644
  
    for (u32 idx = 0; idx < config.tevStageCount; ++idx) {
      const auto& stage = config.tevStages[idx];
-@@ -1316,23 +1445,47 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
+@@ -1316,23 +1453,47 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
        fragmentFn += fmt::format("\n    prev.a = {0}.a;", regName[lastStage.alphaOp.outReg]);
      }
    }
@@ -18744,7 +18789,7 @@ index 498519f..3cf83fd 100644
      }
    }
  
-@@ -1403,7 +1556,7 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
+@@ -1403,7 +1564,7 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
        vtxOutAttrs += varying("vec4", fmt::format("cc{}", i));
        vtxXfrAttrs += lighting_func(config, cc, i, false);
        vtxXfrAttrs += lighting_func(config, cca, i, true);
@@ -18753,7 +18798,7 @@ index 498519f..3cf83fd 100644
      }
    }
  
-@@ -1444,7 +1597,12 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
+@@ -1444,7 +1605,12 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
        continue;
      }
  
@@ -18767,7 +18812,7 @@ index 498519f..3cf83fd 100644
        vtxXfrAttrs += fmt::format("\n    vec4 tc{} = vec4f({}, 1.0, 1.0);", i,
                                   vtx_attr(config, GXAttr(GX_VA_TEX0 + (tcg.src - GX_TG_TEX0))));
      } else if (tcg.src == GX_MAX_TEXGENSRC) {
-@@ -1587,6 +1745,16 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
+@@ -1587,6 +1753,16 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
      if (!info.usedIndStages.test(i)) {
        continue;
      }
@@ -18784,7 +18829,7 @@ index 498519f..3cf83fd 100644
  
      const auto& indStage = config.indStages[i];
      const int effectiveIndTexCoord = tev_effective_texcoord(config, indStage.texCoordId);
-@@ -1596,9 +1764,10 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
+@@ -1596,9 +1772,10 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
          "\n    // Indirect stage {0}"
          "\n    ivec2 ind{0}_sample_fixed = {5} >> vec2u({3}u, {4}u);"
          "\n    ivec3 t_IndTexCoord{0} = tev_byte_vec3f(texture(tex{2}, "
@@ -18797,7 +18842,7 @@ index 498519f..3cf83fd 100644
    }
  
    const bool usesFixedTexcoordState = shader_uses_fixed_texcoord_state(config);
-@@ -1607,9 +1776,23 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
+@@ -1607,9 +1784,23 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
      fragmentFnPre += "\n    ivec2 t_TexCoord = vec2i(0);";
    }
  
@@ -18822,7 +18867,7 @@ index 498519f..3cf83fd 100644
      const bool needsIndirectCoord = stage.indTexMtxId != GX_ITM_OFF;
      const bool hasIndirectStage = stage.indTexStage < config.numIndStages;
      const bool needsTevTexCoord = textureDependency.needsFixedTexcoordState;
-@@ -1623,7 +1806,31 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
+@@ -1623,7 +1814,31 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
      const bool hasBaseCoord = textureDependency.texCoordId >= 0;
      std::string uvIn;
  
@@ -18855,7 +18900,7 @@ index 498519f..3cf83fd 100644
        fragmentFnPre += fmt::format("\n    // TEV stage {} indirect", i);
  
        // Apply indirect texture matrix (produces an S17.7 fixed-point offset).
-@@ -1781,8 +1988,25 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
+@@ -1781,8 +1996,25 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
  
      if (uvIn.empty()) {
        // No indirect texturing
@@ -18882,7 +18927,7 @@ index 498519f..3cf83fd 100644
        } else {
          const auto fixedUv = fixed_texcoord_name(static_cast<u32>(textureDependency.texCoordId));
          uvIn = fmt::format("vec2f(tev_s24_fixed_vec2i({0})) / (ubuf.tex{1}_size_bias.xy * 128.0)", fixedUv,
-@@ -1790,19 +2014,47 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
+@@ -1790,19 +2022,53 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
        }
      }
  
@@ -18899,6 +18944,12 @@ index 498519f..3cf83fd 100644
 +                                  i,textureDependency.texMapId,textureDependency.texCoordId,colourVec4);
 +      } else fragmentFnPre += fmt::format("\n    {3} sampled{0} = texture(tex{1}, {2});", i,
 +                                         textureDependency.texMapId, uvIn, colourVec4);
++    } else if (fastTex && floatInd && needsIndirectCoord && !nativeVertices && config.tevStageCount > 1 &&
++               aurora_vita_indirect_lod) {
++      fragmentFnPre += fmt::format(
++          "\n    vec2 ind{0}_base = tex{4}_uv * ubuf.texcoord{4}_scale.xy / ubuf.tex{1}_size_bias.xy;"
++          "\n    {3} sampled{0} = textureGrad(tex{1}, {2}, dFdx(ind{0}_base), dFdy(ind{0}_base));",
++          i, textureDependency.texMapId, uvIn, colourVec4, textureDependency.texCoordId);
 +    } else if (fastTex) {
 +      fragmentFnPre += fmt::format("\n    {3} sampled{0} = texture(tex{1}, {2});", i, textureDependency.texMapId, uvIn,
 +                                   colourVec4);
@@ -18908,7 +18959,7 @@ index 498519f..3cf83fd 100644
 -                      textureDependency.texMapId, uvIn);
 +          fmt::format("\n    {3} sampled{0} = texture(tex{1}, {2}, ubuf.tex{1}_size_bias.z);", i,
 +                      textureDependency.texMapId, uvIn, colourVec4);
-+    }
+     }
 +#ifdef TWW_GXM_RUNTIME_SHADERS
 +    // 02.93: the same texture read with the same coordinates as an earlier stage reuses it.
 +    {
@@ -18929,14 +18980,14 @@ index 498519f..3cf83fd 100644
 +        if (!shared)
 +          vitaSamplesSeen.emplace_back(expr, i);
 +      }
-     }
++    }
 +#endif
 +    if (g_vitaShaderTest == 3) // SHADER TEST 3: no texture reads, the TEV maths stays
 +      fragmentFnPre += fmt::format("\n    sampled{0} = vec4(0.5, 0.5, 0.5, 1.0);", i);
    }
  
    // in.pos.z is the host NDC z (forward: 0=near/1=far; reversed: 1=near/0=far post-fix), but this
-@@ -1813,6 +2065,15 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
+@@ -1813,6 +2079,15 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
    // identical expression in build_shader_source), which fed both fog density and the GX_ZT_ADD
    // z-texture path the wrong distance value.
    std::string fogDepthExpr = UseReversedZ ? "(1.0 - in.pos.z)" : "in.pos.z";
@@ -18952,7 +19003,7 @@ index 498519f..3cf83fd 100644
    std::string fogZCoordExpr =
        fmt::format("u32(round(clamp({}, 0.0, 1.0) * 16777216.0))", fogDepthExpr);
    if (usesZTextureDepth) {
-@@ -1867,10 +2128,30 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
+@@ -1867,10 +2142,30 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
          "    float pad;\n"
          "    vec4 range_base;\n"
          "    vec4 range_k[3];\n"
@@ -18984,7 +19035,7 @@ index 498519f..3cf83fd 100644
        fragmentFn += fmt::format(
            "\n    // Fog"
            "\n    uint fogZCoord = {};"
-@@ -1885,9 +2166,11 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
+@@ -1885,9 +2180,11 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
            fogZCoordExpr);
      }
  
@@ -18998,7 +19049,7 @@ index 498519f..3cf83fd 100644
            "\n    float fogRangeFloatIndex = clamp(9.0 - abs(fogRangeOffset) * 9.0, 0.0, 9.0);"
            "\n    uint fogRangeIndexLower = u32(fogRangeFloatIndex);"
            "\n    uint fogRangeIndexUpper = min(fogRangeIndexLower + 1u, 9u);"
-@@ -1929,7 +2212,32 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
+@@ -1929,7 +2226,32 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
        break;
      }
  
@@ -19032,7 +19083,7 @@ index 498519f..3cf83fd 100644
    }
  
    if (info.usedIndTexMtxs.any()) {
-@@ -1951,9 +2259,100 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
+@@ -1951,9 +2273,100 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
      texBindings += fmt::format("\nuniform highp sampler2D tex{};", i);
    }
  
@@ -19134,7 +19185,7 @@ index 498519f..3cf83fd 100644
      const auto comp0 = alpha_compare(config.alphaCompare.comp0, config.alphaCompare.ref0, nativeFloat);
      const auto comp1 = alpha_compare(config.alphaCompare.comp1, config.alphaCompare.ref1, nativeFloat);
      AlphaCompareExpr pass;
-@@ -1978,13 +2377,15 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
+@@ -1978,13 +2391,15 @@ gl::ProgramDesc build_shader_description(const ShaderConfig& config,bool nativeV
  
      const auto discard = alpha_compare_not(pass);
  
@@ -19152,7 +19203,7 @@ index 498519f..3cf83fd 100644
      }
    }
  
-@@ -2287,8 +2688,14 @@ layout(std140) uniform Ubuf {{
+@@ -2287,8 +2702,14 @@ layout(std140) uniform Ubuf {{
    const auto vertexMain = rename_members(fmt::format(R"""(
      uint vidx = uint(gl_VertexID);{0}
      vec4 out_pos;{1}{2}
@@ -19169,7 +19220,7 @@ index 498519f..3cf83fd 100644
                                           "out.pos", "out_pos", "out.", "v_");
    const auto fragmentMain =
        rename_members(fmt::format("{}{}\n{}", fragmentFnPre, fragmentFn, fragmentReturn), "in.pos", "gl_FragCoord",
-@@ -2327,7 +2734,9 @@ void main() {{{3}
+@@ -2327,7 +2748,9 @@ void main() {{{3}
      vertexSource=fmt::format("{}{}{}\nvoid main() {{{}\n}}\n",uniformBlock,attributes,vertexVaryings,vertexMain);
    }
  
@@ -19179,7 +19230,7 @@ index 498519f..3cf83fd 100644
  layout(location = 0) out vec4 frag_color;
  {3}
  
-@@ -2336,6 +2745,43 @@ void main() {{{4}
+@@ -2336,6 +2759,43 @@ void main() {{{4}
  )""",
                                            uniformBlock, texBindings, fragmentVaryings, FragmentHelpers,
                                            fragmentMain);
@@ -19223,7 +19274,7 @@ index 498519f..3cf83fd 100644
  
    gl::ProgramDesc desc{
        .label = fmt::format("{} Shader {:x}", nativeVertices?"Native material":"GX",hash),
-@@ -2359,6 +2805,21 @@ void main() {{{4}
+@@ -2359,6 +2819,21 @@ void main() {{{4}
  }
  
  gl::ProgramPtr build_shader(const ShaderConfig& config) noexcept {
@@ -20835,7 +20886,7 @@ index e8ba50b..f8e30c7 100644
  private:
    void rectangle(uint32_t targetWidth, uint32_t targetHeight, int32_t x, int32_t y, int32_t width, int32_t height, SceGxmStencilFunc func);
 diff --git a/aurora-main/lib/gxm/renderer.cpp b/aurora-main/lib/gxm/renderer.cpp
-index 5f0bea4..8402353 100644
+index 5f0bea4..3956e5f 100644
 --- a/aurora-main/lib/gxm/renderer.cpp
 +++ b/aurora-main/lib/gxm/renderer.cpp
 @@ -1,4 +1,10 @@
@@ -21864,15 +21915,17 @@ index 5f0bea4..8402353 100644
        r.presentProgram.set_vertex_uniform("region", region, 4);
        r.presentProgram.set_vertex_uniform("depth", &depth, 1);
        r.texture(source->gl()).note_gpu_use();
-@@ -2179,11 +2881,46 @@ void present(const TexturePtr& source, int32_t x, int32_t y, int32_t width, int3
+@@ -2179,11 +2881,48 @@ void present(const TexturePtr& source, int32_t x, int32_t y, int32_t width, int3
        const auto sampled = sampling_view(r.texture(source->gl()), exact ? NearestClamp : LinearClamp);
        check(sceGxmSetFragmentTexture(r.device.context(), 0, &sampled), "bind presentation source");
        r.utility_draw(6);
 +      // 04.19: the viewport does not cut the drawing, so the rows of the source under the shown ones went on
 +      // below it: the line of scenery at the bottom of the screen (540 rows on a screen of 544) under the
 +      // telescope's frame and the letterbox. Black, as the ones above.
++      // 04.21: and the last three rows of the picture: the frames of the telescope and the Picto Box end a little
++      // before line 480, where a television showed nothing, and the scene was seen under them.
 +      if (y + height < int32_t(Device::Height)) {
-+        const float top = 1.f - 2.f * float(y + height) / float(Device::Height);
++        const float top = 1.f - 2.f * float(y + height - 3) / float(Device::Height);
 +        const float under[4]{-1.f, top, 2.f, -1.f - top};
 +        apply_viewport(r.device.context(), 0, 0, Device::Width, Device::Height, 0.f, 1.f);
 +        r.clearProgram.bind(blend_info({}, {}), r.output_format());
@@ -21911,7 +21964,7 @@ index 5f0bea4..8402353 100644
      r.device.flip();
      r.collect();
  
-@@ -2199,15 +2936,19 @@ std::pair<uint32_t, uint32_t> drawable_size() noexcept {
+@@ -2199,15 +2938,19 @@ std::pair<uint32_t, uint32_t> drawable_size() noexcept {
    return {Device::Width, Device::Height};
  }
  
@@ -21934,7 +21987,7 @@ index 5f0bea4..8402353 100644
      const auto* input = static_cast<const char*>(texture.pixels()) + size_t(y) * texture.row_bytes() + x * 4;
      auto* output = static_cast<char*>(out);
  
-@@ -2216,8 +2957,19 @@ void read_pixels(GLuint id, uint32_t x, uint32_t y, uint32_t width, uint32_t hei
+@@ -2216,8 +2959,19 @@ void read_pixels(GLuint id, uint32_t x, uint32_t y, uint32_t width, uint32_t hei
        input += texture.row_bytes();
        output += size_t(width) * 4;
      }
@@ -21954,7 +22007,7 @@ index 5f0bea4..8402353 100644
  } // namespace aurora::gl
  
  namespace aurora::gxm {
-@@ -2232,3 +2984,26 @@ ResidencyStatistics residency_statistics() noexcept {
+@@ -2232,3 +2986,26 @@ ResidencyStatistics residency_statistics() noexcept {
    return gl::guarded([] { return gl::renderer().residency(); });
  }
  } // namespace aurora::gxm
