@@ -6542,6 +6542,66 @@ index 460791e..3b252e5 100644
  
  // CP register write with base/stride tracking for indexed arrays
  // GX_WRITE_SOME_REG2: CP array base address
+diff --git a/aurora-main/lib/dolphin/mtx/mtx.c b/aurora-main/lib/dolphin/mtx/mtx.c
+index e9908db..117d19d 100644
+--- a/aurora-main/lib/dolphin/mtx/mtx.c
++++ b/aurora-main/lib/dolphin/mtx/mtx.c
+@@ -19,6 +19,16 @@ void C_MTXIdentity(Mtx m) {
+   m[2][3] = 0;
+ }
+ 
++#ifdef __vita__
++#include <arm_neon.h>
++// 04.24: the same products and sums, four at a time. Every joint of every character goes through these two.
++void C_MTXCopy(const Mtx src, Mtx dst) {
++    const float32x4_t a = vld1q_f32(src[0]), b = vld1q_f32(src[1]), c = vld1q_f32(src[2]);
++    vst1q_f32(dst[0], a);
++    vst1q_f32(dst[1], b);
++    vst1q_f32(dst[2], c);
++}
++#else
+ void C_MTXCopy(const Mtx src, Mtx dst) {
+   assert(src && "MTXCopy():  NULL MtxPtr 'src' ");
+   assert(dst && "MTXCopy():  NULL MtxPtr 'dst' ");
+@@ -38,7 +48,30 @@ void C_MTXCopy(const Mtx src, Mtx dst) {
+     dst[2][3] = src[2][3];
+   }
+ }
++#endif
+ 
++#ifdef __vita__
++void C_MTXConcat(const Mtx a, const Mtx b, Mtx ab) {
++    const float32x4_t b0 = vld1q_f32(b[0]), b1 = vld1q_f32(b[1]), b2 = vld1q_f32(b[2]);
++    const float32x4_t a0 = vld1q_f32(a[0]), a1 = vld1q_f32(a[1]), a2 = vld1q_f32(a[2]);
++    const float32x4_t last = vsetq_lane_f32(1.0f, vdupq_n_f32(0.0f), 3);
++    float32x4_t r0 = vmulq_lane_f32(b0, vget_low_f32(a0), 0);
++    float32x4_t r1 = vmulq_lane_f32(b0, vget_low_f32(a1), 0);
++    float32x4_t r2 = vmulq_lane_f32(b0, vget_low_f32(a2), 0);
++    r0 = vmlaq_lane_f32(r0, b1, vget_low_f32(a0), 1);
++    r1 = vmlaq_lane_f32(r1, b1, vget_low_f32(a1), 1);
++    r2 = vmlaq_lane_f32(r2, b1, vget_low_f32(a2), 1);
++    r0 = vmlaq_lane_f32(r0, b2, vget_high_f32(a0), 0);
++    r1 = vmlaq_lane_f32(r1, b2, vget_high_f32(a1), 0);
++    r2 = vmlaq_lane_f32(r2, b2, vget_high_f32(a2), 0);
++    r0 = vmlaq_lane_f32(r0, last, vget_high_f32(a0), 1);
++    r1 = vmlaq_lane_f32(r1, last, vget_high_f32(a1), 1);
++    r2 = vmlaq_lane_f32(r2, last, vget_high_f32(a2), 1);
++    vst1q_f32(ab[0], r0);
++    vst1q_f32(ab[1], r1);
++    vst1q_f32(ab[2], r2);
++}
++#else
+ void C_MTXConcat(const Mtx a, const Mtx b, Mtx ab) {
+   Mtx mTmp;
+   MtxPtr m;
+@@ -72,6 +105,7 @@ void C_MTXConcat(const Mtx a, const Mtx b, Mtx ab) {
+     C_MTXCopy(mTmp, ab);
+   }
+ }
++#endif
+ 
+ void C_MTXConcatArray(const Mtx a, const Mtx* srcBase, Mtx* dstBase, u32 count) {
+   u32 i;
 diff --git a/aurora-main/lib/dolphin/os/OSAddress.cpp b/aurora-main/lib/dolphin/os/OSAddress.cpp
 index 8ca1b4a..f96ed9c 100644
 --- a/aurora-main/lib/dolphin/os/OSAddress.cpp
