@@ -6,8 +6,9 @@ Versions are builds tested on a console; the commits have the details of each. D
 
 - **04.27** SHADER NOTICE: the shaders left to compile, in the lower left corner while something on the screen waits for them. The
   quick ones go first, and SHADERS ON TWO CORES lets the compiler use what the third core leaves idle. In a first run of 49
-  minutes, 63 of the 287 programs (vertex programs of the characters) took three quarters of the 24 minutes of compiling. Not
-  tried on a console yet.
+  minutes, 63 of the 287 programs (vertex programs of the characters) took three quarters of the 24 minutes of compiling.
+  Released as **v0.9 beta**, with 4368 shaders compiled. Measured on a card without any: 59 quick ones left to compile in 20
+  minutes, none of the slow ones.
 - **04.26** Fixed: on a card without compiled shaders the port closed at start-up, because the shader compiler took its memory
   before the game had its own. A message says so if the shader compiler is missing or the disc is another one. LiveArea pictures
   of our own for the public build. Measured: it starts, and 287 programs compiled without a failure.

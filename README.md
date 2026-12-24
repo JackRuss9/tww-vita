@@ -33,7 +33,7 @@ You need a Vita with [HENkaku or h-encore](https://vita.hacks.guide/) and VitaSh
    ur0:tai/CapUnlocker.skprx
    ```
 
-3. **The game.** Install the VPK with VitaShell.
+3. **The game.** Install the VPK of the [latest release](https://github.com/JackRuss9/tww-vita/releases) with VitaShell.
 4. **The disc.** Convert your disc image to **CISO** and copy it to `ux0:data/tww/`, with any name. With
    [Wiimms ISO Tools](https://wit.wiimm.de/):
 
