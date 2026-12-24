@@ -4,6 +4,7 @@ Versions are builds tested on a console; the commits have the details of each. D
 
 ## 04 (December): bosses, castle, cutscenes
 
+- **04.18** START also skips the legend of a new game. The hero's clothes in red, blue and purple.
 - **04.17** START skips a cutscene. LINK CLOTHES cheat, ADVANCED CHEATS submenu. Cutscenes run the logic once a picture instead of
   twice; Link's animations and the Great Deku Tree no longer wait for other threads; faster sand in Molgera's arena; particles and
   smoke grouped better. The line of scenery under the telescope's and the Picto Box's frame is gone. Not measured yet.

@@ -220,15 +220,16 @@ index fe228fd5..73f26632 100644
  
  private:
 diff --git a/game/include/d/actor/d_a_player_main.h b/game/include/d/actor/d_a_player_main.h
-index 938f3b5e..04602a91 100644
+index 938f3b5e..8d5df62d 100644
 --- a/game/include/d/actor/d_a_player_main.h
 +++ b/game/include/d/actor/d_a_player_main.h
-@@ -984,6 +984,9 @@ public:
+@@ -984,6 +984,10 @@ public:
      BOOL jointCB0(int);
      BOOL jointCB1();
      JKRHeap* setAnimeHeap(JKRSolidHeap*);
 +#ifdef __vita__
 +    void vitaClothes(); // 04.17 cheat LINK'S CLOTHES
++    void vitaTunic(int colour); // 04.18
 +#endif
      JKRHeap* setItemHeap();
      void setBlurPosResource(u16);
@@ -4535,15 +4536,16 @@ index 653b45bd..5ee32c87 100644
              J3DAnmTransform* r26 = (J3DAnmTransform*)J3DAnmLoaderDataBase::load(anm_heap_under->m_buffer);
              mDoExt_setCurrentHeap(oldHeap);
 diff --git a/game/src/d/actor/d_a_player_main.cpp b/game/src/d/actor/d_a_player_main.cpp
-index 07bb2497..c6fae748 100644
+index 07bb2497..fa95e2cb 100644
 --- a/game/src/d/actor/d_a_player_main.cpp
 +++ b/game/src/d/actor/d_a_player_main.cpp
-@@ -574,8 +574,33 @@ static mDoExt_onCupOffAupPacket l_onCupOffAupPacket1;
+@@ -574,8 +574,34 @@ static mDoExt_onCupOffAupPacket l_onCupOffAupPacket1;
  static mDoExt_onCupOffAupPacket l_onCupOffAupPacket2;
  
  /* 801041B4-801041EC       .text setAnimeHeap__9daPy_lk_cFP12JKRSolidHeap */
 +#ifdef __vita__
 +#include "vita_overlap.h"
++#include <malloc.h>
 +extern "C" volatile int tww_vita_cheat_clothes; // vita_menu.cpp: 0 the story's, 1 hero, 2 blue
 +#endif
 +#ifdef __vita__
@@ -4573,7 +4575,7 @@ index 07bb2497..c6fae748 100644
      return mDoExt_setCurrentHeap(animeHeap);
  }
  
-@@ -671,7 +696,33 @@ void daPy_lk_c::setTextureAnimeResource(J3DAnmTexPattern* btp, int r31) {
+@@ -671,7 +697,33 @@ void daPy_lk_c::setTextureAnimeResource(J3DAnmTexPattern* btp, int r31) {
  J3DAnmTexPattern* daPy_lk_c::loadTextureAnimeResource(u32 btpIdx, BOOL isDemo) {
      J3DAnmTexPattern* btp;
      if (isDemo) {
@@ -4607,7 +4609,7 @@ index 07bb2497..c6fae748 100644
      } else {
          JKRReadIdxResource(m_tex_anm_heap.m_buffer, 0x1000, btpIdx, dComIfGp_getAnmArchive());
      }
-@@ -931,12 +982,22 @@ void daPy_lk_c::setDemoTextureAnime(u16 btpIdx, u16 btkIdx, int r30, u16 r31) {
+@@ -931,12 +983,22 @@ void daPy_lk_c::setDemoTextureAnime(u16 btpIdx, u16 btkIdx, int r30, u16 r31) {
      if (m_tex_anm_heap.field_0x4 != btpIdx || m_tex_anm_heap.field_0x6 != r31) {
          m_tex_anm_heap.field_0x4 = btpIdx;
          m_tex_anm_heap.field_0x6 = r31;
@@ -4630,7 +4632,7 @@ index 07bb2497..c6fae748 100644
      }
  }
  
-@@ -985,7 +1046,26 @@ void daPy_lk_c::setTextureScrollResource(J3DAnmTextureSRTKey* btk, int r31) {
+@@ -985,7 +1047,26 @@ void daPy_lk_c::setTextureScrollResource(J3DAnmTextureSRTKey* btk, int r31) {
  J3DAnmTextureSRTKey* daPy_lk_c::loadTextureScrollResource(u32 btkIdx, BOOL isDemo) {
      J3DAnmTextureSRTKey* btk;
      if (isDemo) {
@@ -4657,7 +4659,7 @@ index 07bb2497..c6fae748 100644
      } else {
          JKRReadIdxResource(m_tex_scroll_heap.m_buffer, 0x800, btkIdx, dComIfGp_getAnmArchive());
      }
-@@ -2056,6 +2136,9 @@ BOOL daPy_lk_c::draw() {
+@@ -2056,6 +2137,9 @@ BOOL daPy_lk_c::draw() {
          drawShadow();
      }
      if (mSwBlur.field_0x014 > 0) {
@@ -4667,7 +4669,7 @@ index 07bb2497..c6fae748 100644
          dComIfGd_entryZSortXluList(&mSwBlur, mSwBlur.field_0x304[0]);
      }
      
-@@ -10368,7 +10451,11 @@ void daPy_lk_c::setDemoData() {
+@@ -10368,7 +10452,11 @@ void daPy_lk_c::setDemoData() {
              angle = shape_angle.y;
          }
          if (demo_actor_p->checkEnable(dDemo_actor_c::ENABLE_SHAPE_e)) {
@@ -4679,25 +4681,192 @@ index 07bb2497..c6fae748 100644
                  u32 shape = demo_actor_p->getShapeId();
                  if ((checkNoResetFlg1(daPyFlg1_CASUAL_CLOTHES) && shape == 0) ||
                      (!checkNoResetFlg1(daPyFlg1_CASUAL_CLOTHES) && shape == 1))
-@@ -11207,7 +11294,36 @@ void daPy_lk_c::checkRoofRestart() {
+@@ -11207,7 +11295,203 @@ void daPy_lk_c::checkRoofRestart() {
  }
  
  /* 80121870-80122D30       .text execute__9daPy_lk_cFv */
 +#ifdef __vita__
-+// 04.17 cheat LINK'S CLOTHES: the same swap of texture headers the story does (setDemoData). The story's flag
-+// (2A80) is not touched, so the save is not changed.
++// Recolours the green of one RGB565 colour: `gs`, `gv` bring the texture's own green to the wanted tone, so
++// folds and shades stay. Hair, skin, leather and the pale cloth are outside the green or almost grey.
++static void vita_hsv(int r, int g, int b, f32& h, f32& s, f32& v) {
++    const int hi = r > g ? (r > b ? r : b) : (g > b ? g : b), lo = r < g ? (r < b ? r : b) : (g < b ? g : b), d = hi - lo;
++    v = hi / 255.0f;
++    s = hi ? (f32)d / hi : 0.0f;
++    h = d == 0 ? 0.0f : hi == r ? 60.0f * (g - b) / d : hi == g ? 120.0f + 60.0f * (b - r) / d : 240.0f + 60.0f * (r - g) / d;
++    if (h < 0.0f)
++        h += 360.0f;
++}
++static f32 vita_greenness(f32 h, f32 s) {
++    const f32 a = (h - 62.0f) / 14.0f, b = (185.0f - h) / 15.0f, c = (s - 0.12f) / 0.13f;
++    f32 w = a < b ? a : b;
++    w = w < c ? w : c;
++    return w < 0.0f ? 0.0f : w > 1.0f ? 1.0f : w;
++}
++struct VitaTone { f32 h, s, v; };
++static void vita_retone(int& r, int& g, int& b, const VitaTone& t, f32 gs, f32 gv) {
++    f32 h, s, v;
++    vita_hsv(r, g, b, h, s, v);
++    const f32 w = vita_greenness(h, s);
++    if (w == 0.0f)
++        return;
++    s = s * gs > 1.0f ? 1.0f : s * gs;
++    v = v * gv > 1.0f ? 1.0f : v * gv;
++    const f32 h6 = t.h / 60.0f;
++    const int i = (int)h6;
++    const f32 f = h6 - i, p = v * (1.0f - s), q = v * (1.0f - s * f), u = v * (1.0f - s * (1.0f - f));
++    const f32 c[6][3] = {{v, u, p}, {q, v, p}, {p, v, u}, {p, q, v}, {u, p, v}, {v, p, q}};
++    const f32* o = c[i % 6];
++    r = (int)(r + (o[0] * 255.0f - r) * w + 0.5f);
++    g = (int)(g + (o[1] * 255.0f - g) * w + 0.5f);
++    b = (int)(b + (o[2] * 255.0f - b) * w + 0.5f);
++}
++static void vita_open565(u16 c, int& r, int& g, int& b) {
++    r = (c >> 11) * 255 / 31;
++    g = ((c >> 5) & 63) * 255 / 63;
++    b = (c & 31) * 255 / 31;
++}
++static u16 vita_close565(int r, int g, int b) {
++    return (u16)(((r * 31 + 127) / 255) << 11 | ((g * 63 + 127) / 255) << 5 | ((b * 31 + 127) / 255));
++}
++static void vita_open5a3(u16 c, int& r, int& g, int& b) {
++    if (c & 0x8000) {
++        r = ((c >> 10) & 31) * 255 / 31;
++        g = ((c >> 5) & 31) * 255 / 31;
++        b = (c & 31) * 255 / 31;
++    } else {
++        r = ((c >> 8) & 15) * 17;
++        g = ((c >> 4) & 15) * 17;
++        b = (c & 15) * 17;
++    }
++}
++static u16 vita_close5a3(u16 was, int r, int g, int b) {
++    if (was & 0x8000)
++        return (u16)(0x8000 | ((r * 31 + 127) / 255) << 10 | ((g * 31 + 127) / 255) << 5 | ((b * 31 + 127) / 255));
++    return (u16)((was & 0x7000) | ((r * 15 + 127) / 255) << 8 | ((g * 15 + 127) / 255) << 4 | ((b * 15 + 127) / 255));
++}
++// kind: 0 RGB565 colours, 1 RGB5A3 colours, 2 CMPR blocks (two colours and 16 two-bit steps between them).
++// Returns how many colours were green.
++static int vita_retone_data(u8* p, u32 bytes, int kind, const VitaTone& t) {
++    const u32 step = kind == 2 ? 8 : 2, colours = kind == 2 ? 2 : 1;
++    f32 sums = 0.0f, sumv = 0.0f, sumw = 0.0f;
++    int greens = 0;
++    for (int pass = 0; pass < 2; pass++) {
++        const f32 gs = sums > 0.0f ? t.s * sumw / sums : 1.0f, gv = sumv > 0.0f ? t.v * sumw / sumv : 1.0f;
++        for (u32 at = 0; at + step <= bytes; at += step) {
++            u16 c[2] = {0, 0}, n[2];
++            for (u32 k = 0; k < colours; k++) {
++                c[k] = (u16)(p[at + k * 2] << 8 | p[at + k * 2 + 1]);
++                int r, g, b;
++                if (kind == 1)
++                    vita_open5a3(c[k], r, g, b);
++                else
++                    vita_open565(c[k], r, g, b);
++                if (pass == 0) {
++                    f32 h, s, v;
++                    vita_hsv(r, g, b, h, s, v);
++                    const f32 w = vita_greenness(h, s);
++                    sums += s * w;
++                    sumv += v * w;
++                    sumw += w;
++                    greens += w > 0.0f;
++                    continue;
++                }
++                vita_retone(r, g, b, t, gs, gv);
++                n[k] = kind == 1 ? vita_close5a3(c[k], r, g, b) : vita_close565(r, g, b);
++            }
++            if (pass == 0)
++                continue;
++            if (kind == 2 && (n[0] != c[0] || n[1] != c[1])) {
++                // The order of the two colours chooses between four steps and three plus transparent: keep it.
++                const bool four = c[0] > c[1];
++                if (four && n[0] == n[1]) {
++                    memset(p + at + 4, 0, 4);
++                } else if (four != (n[0] > n[1]) && n[0] != n[1]) {
++                    const u16 x = n[0];
++                    n[0] = n[1];
++                    n[1] = x;
++                    for (u32 i = at + 4; i < at + 8; i++) {
++                        const u8 low = four ? 0x55 : (u8)(~(p[i] >> 1) & 0x55); // steps 0 and 1 change places, and 2 and 3
++                        p[i] ^= low;
++                    }
++                }
++            }
++            for (u32 k = 0; k < colours; k++) {
++                p[at + k * 2] = (u8)(n[k] >> 8);
++                p[at + k * 2 + 1] = (u8)n[k];
++            }
++        }
++    }
++    return greens;
++}
++static ResTIMG s_vitaHeroTex; // the hero's texture header as the archive has it
++static int s_vitaTunic = 0;   // the colour in it now: 0 green, 1 red, 2 blue, 3 purple
++// Puts the hero's texture of that colour in its header, whichever clothes are on. Each colour has its own copy,
++// made once: the renderer knows textures by their address.
++void daPy_lk_c::vitaTunic(int colour) {
++    static const VitaTone kTones[3] = {{4.0f, 0.80f, 0.80f}, {218.0f, 0.75f, 0.86f}, {275.0f, 0.58f, 0.76f}};
++    static u8* s_copy[3];
++    if (colour == s_vitaTunic || mpCurrLinktex == NULL)
++        return;
++    ResTIMG header = s_vitaHeroTex;
++    if (colour != 0) {
++        const u8* const base = (const u8*)mpCurrLinktex;
++        const u8* const image = base + (s32)(u32)header.imageOffset;
++        const bool palette = header.indexTexture != 0;
++        const int format = palette ? header.colorFormat : header.format;
++        int kind = -1;
++        u32 bytes = 0;
++        if (palette) {
++            kind = format == GX_TL_RGB565 ? 0 : format == GX_TL_RGB5A3 ? 1 : -1;
++            bytes = header.numColors * 2;
++        } else {
++            kind = format == GX_TF_RGB565 ? 0 : format == GX_TF_RGB5A3 ? 1 : format == GX_TF_CMPR ? 2 : -1;
++            bytes = GXGetTexBufferSize(header.width, header.height, format, header.mipmapEnabled != 0, header.mipmapCount);
++        }
++        u8*& copy = s_copy[colour - 1];
++        if (copy == NULL && kind >= 0 && bytes != 0 && bytes <= 0x40000 && (copy = (u8*)memalign(32, bytes)) != NULL) {
++            memcpy(copy, palette ? base + (s32)(u32)header.paletteOffset : image, bytes);
++            const int greens = vita_retone_data(copy, bytes, kind, kTones[colour - 1]);
++            DCStoreRange(copy, bytes);
++            OSReport("vita-tunic colour=%d format=%d palette=%d %ux%u bytes=%u green=%d\n", colour, format, (int)palette,
++                     (unsigned)header.width, (unsigned)header.height, (unsigned)bytes, greens);
++        }
++        if (copy == NULL) {
++            OSReport("vita-tunic colour=%d format=%d palette=%d not possible\n", colour, format, (int)palette);
++            colour = 0;
++        } else if (palette) {
++            header.paletteOffset = (u32)(copy - base);
++        } else {
++            header.imageOffset = (u32)(copy - base);
++        }
++    }
++    s_vitaTunic = colour;
++    TWW_OVERLAP_JOIN(TWW_JOIN_HEAP); // the painter reads the texture
++    if (checkNoResetFlg1(daPyFlg1_CASUAL_CLOTHES)) {
++        mOtherLinktex = header;
++    } else {
++        *mpCurrLinktex = header;
++        mpCLModelData->getTexture()->resTIMGChanged(mpCurrLinktex);
++    }
++}
++// 04.17 cheat LINK CLOTHES: the same swap of texture headers the story does (setDemoData). The story's flag
++// (2A80) is not touched, so the save is not changed. 04.18: the hero's in three more colours.
 +void daPy_lk_c::vitaClothes() {
 +    static int s_last = 0;
 +    const int want = tww_vita_cheat_clothes;
-+    if (want == 0 && s_last == 0)
++    if ((want == 0 && s_last == 0) || mpCurrLinktex == NULL)
 +        return;
 +    const bool casual = checkNoResetFlg1(daPyFlg1_CASUAL_CLOTHES) != 0;
 +    const bool story = !dComIfGs_isEventBit(dSv_event_flag_c::UNK_2A80) || dComIfGs_getClearCount() != 0;
 +    const bool target = want == 0 ? story : want == 2;
++    if (want >= 3)
++        vitaTunic(want - 2);
++    else if (want != s_last)
++        vitaTunic(0);
 +    s_last = want;
-+    if (casual == target || mpCurrLinktex == NULL)
++    if (casual == target)
 +        return;
-+    TWW_OVERLAP_JOIN(TWW_JOIN_HEAP); // the painter reads the texture
++    TWW_OVERLAP_JOIN(TWW_JOIN_HEAP);
 +    ResTIMG other = *mpCurrLinktex;
 +    *mpCurrLinktex = mOtherLinktex;
 +    mOtherLinktex = other;
@@ -4716,7 +4885,17 @@ index 07bb2497..c6fae748 100644
  #if VERSION > VERSION_DEMO
      if (setGetDemo()) {
          return TRUE;
-@@ -12087,6 +12203,15 @@ static inline void daPy_keepHeapSizingAlloc(void* p) {
+@@ -11816,6 +12100,9 @@ BOOL daPy_lk_c::playerDelete() {
+     
+     mJAIZelAnime.stop();
+     
++#ifdef __vita__
++    vitaTunic(0); // the archive stays: the next Link reads its own green tunic from it
++#endif
+     if (checkNoResetFlg1(daPyFlg1_CASUAL_CLOTHES)) {
+         *mpCurrLinktex = mOtherLinktex;
+ #if TARGET_PC
+@@ -12087,6 +12374,15 @@ static inline void daPy_keepHeapSizingAlloc(void* p) {
      __asm__ volatile("" : : "r"(p) : "memory");
  }
  #endif
@@ -4732,7 +4911,7 @@ index 07bb2497..c6fae748 100644
  /* 8012469C-801249F8       .text createAnimeHeap__9daPy_lk_cFPP12JKRSolidHeapQ29daPy_lk_c14daPy_HEAP_TYPE */
  void daPy_lk_c::createAnimeHeap(JKRSolidHeap** pHeap, daPy_HEAP_TYPE heapType) {
      u32 heapSize;
-@@ -12333,8 +12458,8 @@ void daPy_lk_c::playerInit() {
+@@ -12333,8 +12629,8 @@ void daPy_lk_c::playerInit() {
      mSeAnmIdx = -1;
      m34F0 = -1;
      
@@ -4743,7 +4922,7 @@ index 07bb2497..c6fae748 100644
      JUT_ASSERT(VERSION_SELECT(21464, 21571, 21651, 21651), dummy_data != NULL);
  #if TARGET_PC
      daPy_keepHeapSizingAlloc(dummy_data);
-@@ -12342,8 +12467,8 @@ void daPy_lk_c::playerInit() {
+@@ -12342,8 +12638,8 @@ void daPy_lk_c::playerInit() {
      mDoExt_restoreCurrentHeap();
      mDoExt_adjustSolidHeap(mpItemHeaps[0]);
      
@@ -4754,6 +4933,17 @@ index 07bb2497..c6fae748 100644
      JUT_ASSERT(VERSION_SELECT(21470, 21577, 21657, 21657), dummy_data != NULL);
  #if TARGET_PC
      daPy_keepHeapSizingAlloc(dummy_data);
+@@ -12447,6 +12743,10 @@ void daPy_lk_c::playerInit() {
+         
+         mpCurrLinktex = texture->getResTIMG(tex_no);
+         mOtherLinktex = *mpCurrLinktex;
++#ifdef __vita__
++        s_vitaHeroTex = mOtherLinktex; // 04.18 vitaClothes
++        s_vitaTunic = 0;
++#endif
+         
+         // Modify the linktexS3TC texture in Link's model to be the casual clothes texture.
+         texture->setResTIMG(tex_no, *linktex_casual);
 diff --git a/game/src/d/actor/d_a_player_particle.inc b/game/src/d/actor/d_a_player_particle.inc
 index 2781a1a0..c3bc952d 100644
 --- a/game/src/d/actor/d_a_player_particle.inc
@@ -8247,6 +8437,55 @@ index f93d5192..6db2244d 100644
  #else
      if (fopScnM_ChangeReq(this, field_0x55f ? fpcNm_OPEN_SCENE_e : fpcNm_PLAY_SCENE_e, fpcNm_OVERLAP0_e, 5)) {
  #endif
+diff --git a/game/src/d/d_s_open.cpp b/game/src/d/d_s_open.cpp
+index ab080756..9bceae8c 100644
+--- a/game/src/d/d_s_open.cpp
++++ b/game/src/d/d_s_open.cpp
+@@ -46,8 +46,33 @@ cPhs_State dScnOpen_c::create() {
+     return rt;
+ }
+ 
++#ifdef __vita__
++// 04.18: the legend a new game starts with is a scene of its own, which the game only lets skip when it plays from
++// the title. START offers it here too (vita_menu.cpp); it goes on to the island as at the legend's end. It
++// writes nothing to the save. The music has to have started (state 5) before it can be stopped.
++extern "C" volatile int tww_vita_legend, tww_vita_video_skip;
++volatile int tww_vita_legend = 0; // 1 while it plays
++#endif
+ /* 80232BC4-80232CAC       .text execute__10dScnOpen_cFv */
+ BOOL dScnOpen_c::execute() {
++#ifdef __vita__
++    if (fpcM_GetName(this) == fpcNm_OPEN_SCENE_e) {
++        tww_vita_legend = !fopOvlpM_IsPeek() && !mpProc->isEnd();
++        if (tww_vita_legend && tww_vita_video_skip && mpProc->mState >= 5) {
++            if (field_0x1d4 != 1) {
++                field_0x1d4 = 1;
++                mDoAud_bgmStop(20);
++            } else if (!mDoAud_isUsedHeapForStreamBuffer()) {
++                changeGameScene();
++                if (fopOvlpM_IsPeek()) {
++                    OSReport("vita-video-skip end=legend\n");
++                    tww_vita_legend = tww_vita_video_skip = 0;
++                }
++            }
++            return TRUE;
++        }
++    }
++#endif
+ #if VERSION > VERSION_JPN
+     if (mpProc->mState >= 5 && !fopOvlpM_IsPeek() && !dComIfG_resetToOpening(this)) {
+ #else
+@@ -87,6 +112,10 @@ BOOL dScnOpen_c::draw() {
+ 
+ /* 80232D38-80232DD8       .text __dt__10dScnOpen_cFv */
+ dScnOpen_c::~dScnOpen_c() {
++#ifdef __vita__
++    if (tww_vita_legend)
++        tww_vita_legend = tww_vita_video_skip = 0;
++#endif
+ #if VERSION > VERSION_DEMO
+     if (mpProc != NULL)
+ #endif
 diff --git a/game/src/d/d_s_play.cpp b/game/src/d/d_s_play.cpp
 index 59fabc4a..1a425e83 100644
 --- a/game/src/d/d_s_play.cpp
@@ -8960,10 +9199,10 @@ index f71ea561..4968c431 100644
      i_iconPic->draw(param_3, param_4 - 1 + g_msgHIO.field_0x6a, param_5, param_5, false, false, false);
  
 diff --git a/game/src/f_pc/f_pc_manager.cpp b/game/src/f_pc/f_pc_manager.cpp
-index 8bad81c5..1fe117a3 100644
+index 8bad81c5..60f688b8 100644
 --- a/game/src/f_pc/f_pc_manager.cpp
 +++ b/game/src/f_pc/f_pc_manager.cpp
-@@ -41,8 +41,184 @@
+@@ -41,8 +41,187 @@
  #endif
  #include "assets/font_data.h"
  
@@ -9074,7 +9313,10 @@ index 8bad81c5..1fe117a3 100644
 +}
 +static bool vita_script_playing() { return dComIfGp_demo_get() != NULL && dComIfGp_demo_get()->getMode() == 1; }
 +// vita_menu.cpp: START may offer to skip.
++extern "C" volatile int tww_vita_legend; // d_s_open.cpp
 +extern "C" int tww_vita_video_playing() {
++    if (tww_vita_legend)
++        return 1;
 +    return vita_event_ready() && vita_script_playing() && strcmp(dComIfGp_getStartStageName(), "sea_T") != 0;
 +}
 +static bool vita_event_owes_tick() {
@@ -9148,7 +9390,7 @@ index 8bad81c5..1fe117a3 100644
      return fpcDw_Execute((base_process_class*)i_proc);
  }
  
-@@ -53,6 +229,13 @@ BOOL fpcM_DrawIterater(fpcM_DrawIteraterFunc i_drawIterFunc) {
+@@ -53,6 +232,13 @@ BOOL fpcM_DrawIterater(fpcM_DrawIteraterFunc i_drawIterFunc) {
  
  /* 8003E370-8003E390       .text fpcM_Execute__FPv */
  BOOL fpcM_Execute(void* i_proc) {
@@ -9162,7 +9404,7 @@ index 8bad81c5..1fe117a3 100644
      return fpcEx_Execute((base_process_class*)i_proc);
  }
  
-@@ -267,9 +450,77 @@ int checkDvdCondition() {
+@@ -267,9 +453,77 @@ int checkDvdCondition() {
      return l_dvdError;
  }
  
@@ -9192,7 +9434,7 @@ index 8bad81c5..1fe117a3 100644
 +static void vita_video_skip(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack2) {
 +    static unsigned long long s_start, s_idle;
 +    static unsigned s_passes;
-+    if (!tww_vita_video_skip) {
++    if (!tww_vita_video_skip || tww_vita_legend) { // the legend's scene ends by itself (d_s_open.cpp)
 +        s_start = 0;
 +        return;
 +    }
@@ -9240,7 +9482,7 @@ index 8bad81c5..1fe117a3 100644
  
  #if VERSION == VERSION_DEMO
      cAPIGph_Painter();
-@@ -279,7 +530,14 @@ void fpcM_Management(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack
+@@ -279,7 +533,14 @@ void fpcM_Management(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack
          return;
  
  #if VERSION > VERSION_DEMO
@@ -9255,7 +9497,7 @@ index 8bad81c5..1fe117a3 100644
  #endif
      fpcDt_Handler();
      if (!fpcPi_Handler())
-@@ -291,7 +549,23 @@ void fpcM_Management(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack
+@@ -291,7 +552,23 @@ void fpcM_Management(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack
      if (callBack1 != NULL)
          callBack1();
  
@@ -9279,7 +9521,7 @@ index 8bad81c5..1fe117a3 100644
  #if TARGET_PC
      // COS_FPS60_TEST (game_hooks.h, docs/FPS60_PLAN.md step A): paint A is presented here, after
      // the logic, which ran while Aurora's GX worker translated it (presented right after the paint,
-@@ -305,9 +579,17 @@ void fpcM_Management(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack
+@@ -305,9 +582,17 @@ void fpcM_Management(fpcM_ManagementFunc callBack1, fpcM_ManagementFunc callBack
      pc_fps60_models_draw_begin();
  #endif
      fpcDw_Handler((fpcDw_HandlerFuncFunc)fpcM_DrawIterater, (fpcDw_HandlerFunc)fpcM_Draw);

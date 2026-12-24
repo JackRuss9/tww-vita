@@ -44,7 +44,7 @@ They are kept in `ux0:data/tww/settings.txt`. Delete the file to go back to the 
 | FAVOURABLE WIND | The wind blows from behind while you sail. |
 | INFINITE HEALTH | |
 | INFINITE MAGIC AND AMMO | |
-| LINK CLOTHES | HERO: the green tunic. BLUE: the clothes of the start of the game. GAME: the ones the story says. Only the look changes; it is not saved in your game. |
+| LINK CLOTHES | HERO GREEN, HERO RED, HERO BLUE, HERO PURPLE: the hero's tunic, in colours close to those of Four Swords Adventures. START OF GAME: the blue shirt Link begins with. GAME: the ones the story says. Only the look changes; it is not saved in your game. |
 | STOP THE CLOCK | The hour does not change. |
 | TIME OF DAY | Jumps to the chosen hour. |
 | WEATHER | Sun, clouds, light rain, rain, storm or thunder; GAME leaves it to the game. |
@@ -73,7 +73,7 @@ meanwhile, and the box closes by itself after eight seconds.
 
 Nothing is jumped over: the game runs the cutscene as fast as it can on a black screen, so the items, the story and
 the place you end up in are the ones it leaves. A long one takes some seconds. It stops at a change of area; if another cutscene
-follows there, press START again. It works in the ones driven by a script (the large ones), not in short events such as
+follows there, press START again. It works in the ones driven by a script (the large ones) and in the legend of a new game, not in short events such as
 opening a chest. It can be turned off in ADVANCED SETTINGS, SKIP VIDEOS WITH START.
 
 ## Save states

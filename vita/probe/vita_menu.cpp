@@ -523,14 +523,14 @@ const char* const kPlaceNames[] = {"CHOOSE", "WINDFALL", "DRAGON ROOST CAVE", "G
                                    "OUTSET ISLAND"};
 constexpr int kPlaceCount = int(sizeof kPlaceNames / sizeof kPlaceNames[0]);
 const int kPlaces[kPlaceCount] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18};
-const int kClothes[] = {0, 1, 2};
+const int kClothes[] = {0, 1, 3, 4, 5, 2}; // 04.18: 3-5 the hero's in red, blue and purple
 // 04.17: the first kCheatBasic rows, then the ones that can spoil a saved game (ADVANCED CHEATS).
 const Item kCheats[] = {
     {"clock_speed", "CLOCK SPEED", &tww_vita_cheat_clock_speed, kSpeeds, 3, SPEED, 1},
     {"cheat_wind", "FAVOURABLE WIND", &tww_vita_cheat_wind, kOnOff, 2, ON_OFF, 0},
     {"health", "INFINITE HEALTH", &tww_vita_cheat_health, kOnOff, 2, ON_OFF, 0},
     {"ammo", "INFINITE MAGIC AND AMMO", &tww_vita_cheat_ammo, kOnOff, 2, ON_OFF, 0},
-    {"clothes", "LINK CLOTHES", &tww_vita_cheat_clothes, kClothes, 3, CLOTHES, 0},
+    {"clothes", "LINK CLOTHES", &tww_vita_cheat_clothes, kClothes, 6, CLOTHES, 0},
     {"freeze_time", "STOP THE CLOCK", &tww_vita_cheat_freeze_time, kOnOff, 2, ON_OFF, 0},
     {"time", "TIME OF DAY", &tww_vita_cheat_time, kHours, 9, HOUR, -1},
     {"weather", "WEATHER", &tww_vita_cheat_weather, kWeathers, 7, WEATHER, 0},
@@ -931,7 +931,7 @@ void draw_menu(void* address, unsigned stride, unsigned width, unsigned height)
             std::snprintf(v, sizeof v, "%s", kPlaceNames[*it.value]);
         else if (it.shown == CLOTHES)
         {
-            static constexpr const char* clothes[] = {"GAME", "HERO", "BLUE"};
+            static constexpr const char* clothes[] = {"GAME", "HERO GREEN", "START OF GAME", "HERO RED", "HERO BLUE", "HERO PURPLE"};
             std::snprintf(v, sizeof v, "%s", clothes[*it.value]);
         }
         else if (it.shown == HOUR)
