@@ -130,6 +130,7 @@ very useful thing to put in a bug report.
 | CORE LAYOUT (NEXT START) | MH3 | How threads are spread over the cores: MH3 (the game and the GX worker have a core each) or CLASSIC. |
 | CPU PROFILE (LOG) | OFF | Detailed CPU times. Costs several ms a frame. |
 | CUT GRASS LEAVES | FULL | Leaves flying off cut grass: FULL, LIMITED, TINY or HIDDEN. |
+| CUTOUT TEXTURE COLOURS (NEXT START) | ON | With CMPR AS DXT1: textures with transparent texels go as DXT5, which keeps the colour under the transparency. Twice the memory for those textures. |
 | CUTSCENES IN REAL TIME | ON | Scripted cutscenes advance with the clock, not with the frames drawn. |
 | DEFER SKINNED VERTICES | ON | Skinned vertices wait until the painter has finished instead of stopping the game for it. |
 | DRAW DISTANCE | 100% | Distance at which objects stop being drawn, in percent of the original. |

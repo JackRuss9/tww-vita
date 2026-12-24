@@ -4536,7 +4536,7 @@ index 653b45bd..5ee32c87 100644
              J3DAnmTransform* r26 = (J3DAnmTransform*)J3DAnmLoaderDataBase::load(anm_heap_under->m_buffer);
              mDoExt_setCurrentHeap(oldHeap);
 diff --git a/game/src/d/actor/d_a_player_main.cpp b/game/src/d/actor/d_a_player_main.cpp
-index 07bb2497..fa95e2cb 100644
+index 07bb2497..1d5dfea8 100644
 --- a/game/src/d/actor/d_a_player_main.cpp
 +++ b/game/src/d/actor/d_a_player_main.cpp
 @@ -574,8 +574,34 @@ static mDoExt_onCupOffAupPacket l_onCupOffAupPacket1;
@@ -4681,7 +4681,7 @@ index 07bb2497..fa95e2cb 100644
                  u32 shape = demo_actor_p->getShapeId();
                  if ((checkNoResetFlg1(daPyFlg1_CASUAL_CLOTHES) && shape == 0) ||
                      (!checkNoResetFlg1(daPyFlg1_CASUAL_CLOTHES) && shape == 1))
-@@ -11207,7 +11295,203 @@ void daPy_lk_c::checkRoofRestart() {
+@@ -11207,7 +11295,248 @@ void daPy_lk_c::checkRoofRestart() {
  }
  
  /* 80121870-80122D30       .text execute__9daPy_lk_cFv */
@@ -4697,7 +4697,7 @@ index 07bb2497..fa95e2cb 100644
 +        h += 360.0f;
 +}
 +static f32 vita_greenness(f32 h, f32 s) {
-+    const f32 a = (h - 62.0f) / 14.0f, b = (185.0f - h) / 15.0f, c = (s - 0.12f) / 0.13f;
++    const f32 a = (h - 55.0f) / 8.0f, b = (185.0f - h) / 15.0f, c = (s - 0.12f) / 0.13f;
 +    f32 w = a < b ? a : b;
 +    w = w < c ? w : c;
 +    return w < 0.0f ? 0.0f : w > 1.0f ? 1.0f : w;
@@ -4744,14 +4744,32 @@ index 07bb2497..fa95e2cb 100644
 +        return (u16)(0x8000 | ((r * 31 + 127) / 255) << 10 | ((g * 31 + 127) / 255) << 5 | ((b * 31 + 127) / 255));
 +    return (u16)((was & 0x7000) | ((r * 15 + 127) / 255) << 8 | ((g * 15 + 127) / 255) << 4 | ((b * 15 + 127) / 255));
 +}
++// 0 at the darker green, 1 at the lighter one.
++static f32 vita_lightness(f32 h, f32 s, f32 v, const VitaTone* m) {
++    f32 d[2];
++    for (int k = 0; k < 2; k++) {
++        const f32 a = (h - m[k].h) / 35.0f, b = s - m[k].s, c = v - m[k].v;
++        d[k] = a * a + b * b + c * c;
++    }
++    return d[0] + d[1] > 0.0f ? d[0] / (d[0] + d[1]) : 0.0f;
++}
 +// kind: 0 RGB565 colours, 1 RGB5A3 colours, 2 CMPR blocks (two colours and 16 two-bit steps between them).
-+// Returns how many colours were green.
-+static int vita_retone_data(u8* p, u32 bytes, int kind, const VitaTone& t) {
++// The hero wears two greens: the tunic and hat, and a lighter one in the shirt under them. The first passes find
++// both in the texture (`found`), and each goes to its own tone. Returns how many colours were green.
++static int vita_retone_data(u8* p, u32 bytes, int kind, const VitaTone* tones, VitaTone* found) {
 +    const u32 step = kind == 2 ? 8 : 2, colours = kind == 2 ? 2 : 1;
-+    f32 sums = 0.0f, sumv = 0.0f, sumw = 0.0f;
 +    int greens = 0;
-+    for (int pass = 0; pass < 2; pass++) {
-+        const f32 gs = sums > 0.0f ? t.s * sumw / sums : 1.0f, gv = sumv > 0.0f ? t.v * sumw / sumv : 1.0f;
++    VitaTone mean[2] = {{0.0f, 0.0f, 1.0f}, {0.0f, 0.0f, 0.0f}}; // 0 the darker, 1 the lighter
++    bool two = false;
++    // Pass 0 the range of the brightness, 1-6 the two groups, 7 the change.
++    for (int pass = 0; pass < 8; pass++) {
++        f32 sum[2][4] = {};
++        if (pass == 7) {
++            // One green only, when the two groups are the light and the shade of the same cloth.
++            two = mean[1].v - mean[0].v > 0.10f && (mean[0].h - mean[1].h > 8.0f || mean[1].h - mean[0].h > 8.0f || mean[0].s - mean[1].s > 0.10f);
++            if (!two)
++                mean[0].s = (mean[0].s + mean[1].s) * 0.5f, mean[0].v = (mean[0].v + mean[1].v) * 0.5f;
++        }
 +        for (u32 at = 0; at + step <= bytes; at += step) {
 +            u16 c[2] = {0, 0}, n[2];
 +            for (u32 k = 0; k < colours; k++) {
@@ -4761,20 +4779,36 @@ index 07bb2497..fa95e2cb 100644
 +                    vita_open5a3(c[k], r, g, b);
 +                else
 +                    vita_open565(c[k], r, g, b);
++                f32 h, s, v;
++                vita_hsv(r, g, b, h, s, v);
++                const f32 w = vita_greenness(h, s);
 +                if (pass == 0) {
-+                    f32 h, s, v;
-+                    vita_hsv(r, g, b, h, s, v);
-+                    const f32 w = vita_greenness(h, s);
-+                    sums += s * w;
-+                    sumv += v * w;
-+                    sumw += w;
-+                    greens += w > 0.0f;
++                    if (w > 0.5f) {
++                        greens++;
++                        if (v < mean[0].v)
++                            mean[0] = {h, s, v};
++                        if (v > mean[1].v)
++                            mean[1] = {h, s, v};
++                    }
 +                    continue;
 +                }
-+                vita_retone(r, g, b, t, gs, gv);
++                const f32 light = vita_lightness(h, s, v, mean);
++                if (pass < 7) {
++                    if (w > 0.5f) {
++                        f32* o = sum[light >= 0.5f];
++                        o[0] += h;
++                        o[1] += s;
++                        o[2] += v;
++                        o[3] += 1.0f;
++                    }
++                    continue;
++                }
++                const int which = two && light >= 0.5f;
++                const VitaTone& m = mean[which];
++                vita_retone(r, g, b, tones[which], tones[which].s / (m.s > 0.05f ? m.s : 0.05f), tones[which].v / (m.v > 0.05f ? m.v : 0.05f));
 +                n[k] = kind == 1 ? vita_close5a3(c[k], r, g, b) : vita_close565(r, g, b);
 +            }
-+            if (pass == 0)
++            if (pass < 7)
 +                continue;
 +            if (kind == 2 && (n[0] != c[0] || n[1] != c[1])) {
 +                // The order of the two colours chooses between four steps and three plus transparent: keep it.
@@ -4796,7 +4830,12 @@ index 07bb2497..fa95e2cb 100644
 +                p[at + k * 2 + 1] = (u8)n[k];
 +            }
 +        }
++        for (int k = 0; k < 2 && pass > 0 && pass < 7; k++)
++            if (sum[k][3] > 0.0f)
++                mean[k] = {sum[k][0] / sum[k][3], sum[k][1] / sum[k][3], sum[k][2] / sum[k][3]};
 +    }
++    found[0] = mean[0];
++    found[1] = two ? mean[1] : VitaTone{0.0f, 0.0f, 0.0f};
 +    return greens;
 +}
 +static ResTIMG s_vitaHeroTex; // the hero's texture header as the archive has it
@@ -4804,7 +4843,11 @@ index 07bb2497..fa95e2cb 100644
 +// Puts the hero's texture of that colour in its header, whichever clothes are on. Each colour has its own copy,
 +// made once: the renderer knows textures by their address.
 +void daPy_lk_c::vitaTunic(int colour) {
-+    static const VitaTone kTones[3] = {{4.0f, 0.80f, 0.80f}, {218.0f, 0.75f, 0.86f}, {275.0f, 0.58f, 0.76f}};
++    // Red, blue and purple, the tunic and hat and then the shirt under them, measured on the four Links of Four
++    // Swords Adventures' artwork.
++    static const VitaTone kTones[3][2] = {{{356.0f, 0.83f, 0.68f}, {14.0f, 0.56f, 0.82f}},
++                                          {{216.0f, 0.57f, 0.67f}, {198.0f, 0.27f, 0.80f}},
++                                          {{292.0f, 0.53f, 0.63f}, {318.0f, 0.28f, 0.81f}}};
 +    static u8* s_copy[3];
 +    if (colour == s_vitaTunic || mpCurrLinktex == NULL)
 +        return;
@@ -4826,10 +4869,12 @@ index 07bb2497..fa95e2cb 100644
 +        u8*& copy = s_copy[colour - 1];
 +        if (copy == NULL && kind >= 0 && bytes != 0 && bytes <= 0x40000 && (copy = (u8*)memalign(32, bytes)) != NULL) {
 +            memcpy(copy, palette ? base + (s32)(u32)header.paletteOffset : image, bytes);
-+            const int greens = vita_retone_data(copy, bytes, kind, kTones[colour - 1]);
++            VitaTone found[2] = {};
++            const int greens = vita_retone_data(copy, bytes, kind, kTones[colour - 1], found);
 +            DCStoreRange(copy, bytes);
-+            OSReport("vita-tunic colour=%d format=%d palette=%d %ux%u bytes=%u green=%d\n", colour, format, (int)palette,
-+                     (unsigned)header.width, (unsigned)header.height, (unsigned)bytes, greens);
++            OSReport("vita-tunic colour=%d format=%d palette=%d %ux%u bytes=%u green=%d tunic=%d/%d/%d shirt=%d/%d/%d\n", colour, format, (int)palette,
++                     (unsigned)header.width, (unsigned)header.height, (unsigned)bytes, greens, (int)found[0].h, (int)(found[0].s * 100),
++                     (int)(found[0].v * 100), (int)found[1].h, (int)(found[1].s * 100), (int)(found[1].v * 100));
 +        }
 +        if (copy == NULL) {
 +            OSReport("vita-tunic colour=%d format=%d palette=%d not possible\n", colour, format, (int)palette);
@@ -4885,7 +4930,7 @@ index 07bb2497..fa95e2cb 100644
  #if VERSION > VERSION_DEMO
      if (setGetDemo()) {
          return TRUE;
-@@ -11816,6 +12100,9 @@ BOOL daPy_lk_c::playerDelete() {
+@@ -11816,6 +12145,9 @@ BOOL daPy_lk_c::playerDelete() {
      
      mJAIZelAnime.stop();
      
@@ -4895,7 +4940,7 @@ index 07bb2497..fa95e2cb 100644
      if (checkNoResetFlg1(daPyFlg1_CASUAL_CLOTHES)) {
          *mpCurrLinktex = mOtherLinktex;
  #if TARGET_PC
-@@ -12087,6 +12374,15 @@ static inline void daPy_keepHeapSizingAlloc(void* p) {
+@@ -12087,6 +12419,15 @@ static inline void daPy_keepHeapSizingAlloc(void* p) {
      __asm__ volatile("" : : "r"(p) : "memory");
  }
  #endif
@@ -4911,7 +4956,7 @@ index 07bb2497..fa95e2cb 100644
  /* 8012469C-801249F8       .text createAnimeHeap__9daPy_lk_cFPP12JKRSolidHeapQ29daPy_lk_c14daPy_HEAP_TYPE */
  void daPy_lk_c::createAnimeHeap(JKRSolidHeap** pHeap, daPy_HEAP_TYPE heapType) {
      u32 heapSize;
-@@ -12333,8 +12629,8 @@ void daPy_lk_c::playerInit() {
+@@ -12333,8 +12674,8 @@ void daPy_lk_c::playerInit() {
      mSeAnmIdx = -1;
      m34F0 = -1;
      
@@ -4922,7 +4967,7 @@ index 07bb2497..fa95e2cb 100644
      JUT_ASSERT(VERSION_SELECT(21464, 21571, 21651, 21651), dummy_data != NULL);
  #if TARGET_PC
      daPy_keepHeapSizingAlloc(dummy_data);
-@@ -12342,8 +12638,8 @@ void daPy_lk_c::playerInit() {
+@@ -12342,8 +12683,8 @@ void daPy_lk_c::playerInit() {
      mDoExt_restoreCurrentHeap();
      mDoExt_adjustSolidHeap(mpItemHeaps[0]);
      
@@ -4933,7 +4978,7 @@ index 07bb2497..fa95e2cb 100644
      JUT_ASSERT(VERSION_SELECT(21470, 21577, 21657, 21657), dummy_data != NULL);
  #if TARGET_PC
      daPy_keepHeapSizingAlloc(dummy_data);
-@@ -12447,6 +12743,10 @@ void daPy_lk_c::playerInit() {
+@@ -12447,6 +12788,10 @@ void daPy_lk_c::playerInit() {
          
          mpCurrLinktex = texture->getResTIMG(tex_no);
          mOtherLinktex = *mpCurrLinktex;

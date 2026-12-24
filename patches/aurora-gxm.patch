@@ -8374,7 +8374,7 @@ index 9da9c00..d008d8a 100644
  )";
  
 diff --git a/aurora-main/lib/gfx/texture.cpp b/aurora-main/lib/gfx/texture.cpp
-index 45e5813..f4b55e9 100644
+index 45e5813..2a1887c 100644
 --- a/aurora-main/lib/gfx/texture.cpp
 +++ b/aurora-main/lib/gfx/texture.cpp
 @@ -1,3 +1,5 @@
@@ -8401,7 +8401,7 @@ index 45e5813..f4b55e9 100644
  uint32_t clamp_mip_count(uint32_t width, uint32_t height, uint32_t mips, const char* label) noexcept {
    const uint32_t maxMips = max_texture_mip_count(width, height);
    const uint32_t safeMips = std::clamp(mips, 1u, maxMips);
-@@ -70,9 +76,85 @@ uint64_t calc_texture_size(gl::Format format, u32 width, u32 height, u32 mips) n
+@@ -70,9 +76,161 @@ uint64_t calc_texture_size(gl::Format format, u32 width, u32 height, u32 mips) n
    return total;
  }
  
@@ -8413,6 +8413,11 @@ index 45e5813..f4b55e9 100644
 +// transparent texel of a 3-colour block is black in DXT1, the 1:1 midpoint
 +// in CMPR (edges of cut-out textures may darken slightly when filtered).
 +static bool g_cmprBc1 = false;
++} // namespace
++extern "C" int aurora_vita_cmpr_clear;
++namespace aurora::gfx {
++#define g_cmprClear (aurora_vita_cmpr_clear != 0)
++static unsigned g_cmprCounts[2]; // textures as DXT1, as DXT5
 +
 +static std::vector<uint8_t> cmpr_level_to_bc1(const uint8_t* src, uint32_t w, uint32_t h) {
 +  const uint32_t bw = std::max(w / 4, 1u), bh = std::max(h / 4, 1u);
@@ -8438,9 +8443,77 @@ index 45e5813..f4b55e9 100644
 +  return out;
 +}
 +
++// 04.19 CUTOUT TEXTURE COLOURS. The transparent texels of a 3-colour block do have a colour in CMPR (the midpoint)
++// and some materials read it without its alpha: the sea's foam showed a grid of holes. A texture with such
++// texels goes as DXT5, twice the size of DXT1 and a quarter of RGBA8: the alpha apart and every block of four
++// steps, where the midpoint becomes the nearer third.
++static bool cmpr_has_clear(const uint8_t* src, size_t bytes) {
++  for (size_t at = 0; at + 8 <= bytes; at += 8) {
++    const uint32_t c0 = src[at] << 8 | src[at + 1], c1 = src[at + 2] << 8 | src[at + 3];
++    if (c0 > c1 || (c0 | c1) == 0)
++      continue; // four steps, or black anyway
++    for (int row = 0; row < 4; ++row) {
++      const uint8_t v = src[at + 4 + row];
++      if (v & (v >> 1) & 0x55)
++        return true;
++    }
++  }
++  return false;
++}
++static void cmpr_block_to_bc3(const uint8_t* src, uint8_t* dst) {
++  uint32_t c0 = src[0] << 8 | src[1], c1 = src[2] << 8 | src[3];
++  const bool three = c0 <= c1;
++  uint64_t alpha = 0; // 3 bits a texel: 0 opaque, 1 clear
++  uint32_t steps = 0;
++  const bool swap = c0 < c1;
++  for (int i = 0; i < 16; ++i) {
++    uint32_t k = (src[4 + i / 4] >> (6 - 2 * (i % 4))) & 3;
++    if (three && k == 3) {
++      alpha |= uint64_t(1) << (3 * i);
++      k = 2;
++    }
++    if (c0 == c1)
++      k = 0;
++    else if (swap)
++      k ^= 1; // 0 and 1 change places, and 2 and 3
++    steps |= k << (2 * i);
++  }
++  if (swap)
++    std::swap(c0, c1);
++  dst[0] = 255;
++  dst[1] = 0;
++  for (int i = 0; i < 6; ++i)
++    dst[2 + i] = uint8_t(alpha >> (8 * i));
++  dst[8] = uint8_t(c0);
++  dst[9] = uint8_t(c0 >> 8);
++  dst[10] = uint8_t(c1);
++  dst[11] = uint8_t(c1 >> 8);
++  for (int i = 0; i < 4; ++i)
++    dst[12 + i] = uint8_t(steps >> (8 * i));
++}
++static std::vector<uint8_t> cmpr_level_to_bc3(const uint8_t* src, uint32_t w, uint32_t h) {
++  const uint32_t bw = std::max(w / 4, 1u), bh = std::max(h / 4, 1u);
++  const uint32_t mw = std::max(std::bit_ceil(w) / 4, 1u), mh = std::max(std::bit_ceil(h) / 4, 1u);
++  std::vector<uint8_t> out(size_t(mw) * mh * 16);
++  for (uint32_t ty = 0; ty < (h + 7) / 8; ++ty)
++    for (uint32_t tx = 0; tx < (w + 7) / 8; ++tx)
++      for (uint32_t sub = 0; sub < 4; ++sub, src += 8) {
++        const uint32_t bx = tx * 2 + (sub & 1), by = ty * 2 + (sub >> 1);
++        if (bx < bw && by < bh)
++          cmpr_block_to_bc3(src, out.data() + gfx::native_texture_morton(bx, by, mw, mh) * 16);
++      }
++  return out;
++}
++
 +static size_t cmpr_level_bytes(uint32_t w, uint32_t h) { return size_t((w + 7) / 8) * ((h + 7) / 8) * 32; }
 +} // namespace
 +
++extern "C" int aurora_vita_cmpr_clear;
++int aurora_vita_cmpr_clear = 1; // 04.19 vita_menu.cpp CUTOUT COLOURS
++extern "C" void aurora_vita_cmpr_counts(unsigned* out2) {
++  out2[0] = aurora::gfx::g_cmprCounts[0];
++  out2[1] = aurora::gfx::g_cmprCounts[1];
++}
 +extern "C" void aurora_vita_set_cmpr_bc1(int enabled) { aurora::gfx::g_cmprBc1 = enabled != 0; }
 +
 +namespace aurora::gfx {
@@ -8459,12 +8532,15 @@ index 45e5813..f4b55e9 100644
 +      ++levels;
 +    }
 +    if (levels && need <= data.size()) {
-+      auto handle = std::make_shared<TextureRef>(gl::create_texture(width, height, levels, gl::Format::BC1, label), Extent{width, height, 1},
-+                                                 gl::Format::BC1, levels, format);
++      const bool clear = g_cmprClear && cmpr_has_clear(data.data(), need);
++      const auto packed = clear ? gl::Format::BC3 : gl::Format::BC1;
++      ++g_cmprCounts[clear];
++      auto handle = std::make_shared<TextureRef>(gl::create_texture(width, height, levels, packed, label), Extent{width, height, 1},
++                                                 packed, levels, format);
 +      const uint8_t* src = data.data();
 +      for (uint32_t mip = 0; mip < levels; ++mip) {
 +        const uint32_t w = width >> mip, h = height >> mip;
-+        gl::write_texture_packed(handle->texture, mip, cmpr_level_to_bc1(src, w, h));
++        gl::write_texture_packed(handle->texture, mip, clear ? cmpr_level_to_bc3(src, w, h) : cmpr_level_to_bc1(src, w, h));
 +        src += cmpr_level_bytes(w, h);
 +      }
 +      return handle;
@@ -8487,7 +8563,7 @@ index 45e5813..f4b55e9 100644
    auto handle = new_dynamic_texture_2d(width, height, mips, format, label);
    auto& ref = *handle;
  
-@@ -84,7 +166,7 @@ TextureHandle new_static_texture_2d(uint32_t width, uint32_t height, uint32_t mi
+@@ -84,7 +242,7 @@ TextureHandle new_static_texture_2d(uint32_t width, uint32_t height, uint32_t mi
        CHECK(ref.mipCount == 1, "new_static_texture_2d[{}]: expected tlut mipCount 1, got {}", label, ref.mipCount);
        converted = convert_tlut(ref.gxFormat, ref.size.width, data);
      } else {
@@ -8496,7 +8572,7 @@ index 45e5813..f4b55e9 100644
      }
  
      if (!converted.data.empty()) {
-@@ -93,6 +175,38 @@ TextureHandle new_static_texture_2d(uint32_t width, uint32_t height, uint32_t mi
+@@ -93,6 +251,38 @@ TextureHandle new_static_texture_2d(uint32_t width, uint32_t height, uint32_t mi
      }
    }
  
@@ -8535,7 +8611,7 @@ index 45e5813..f4b55e9 100644
    upload_mips(ref, data, label);
    return handle;
  }
-@@ -132,3 +246,6 @@ void write_texture(TextureRef& ref, ArrayRef<uint8_t> data) noexcept {
+@@ -132,3 +322,6 @@ void write_texture(TextureRef& ref, ArrayRef<uint8_t> data) noexcept {
    upload_mips(ref, data, "write_texture");
  }
  } // namespace aurora::gfx
@@ -20759,7 +20835,7 @@ index e8ba50b..f8e30c7 100644
  private:
    void rectangle(uint32_t targetWidth, uint32_t targetHeight, int32_t x, int32_t y, int32_t width, int32_t height, SceGxmStencilFunc func);
 diff --git a/aurora-main/lib/gxm/renderer.cpp b/aurora-main/lib/gxm/renderer.cpp
-index 5f0bea4..ad1e8a1 100644
+index 5f0bea4..8402353 100644
 --- a/aurora-main/lib/gxm/renderer.cpp
 +++ b/aurora-main/lib/gxm/renderer.cpp
 @@ -1,4 +1,10 @@
@@ -21768,7 +21844,7 @@ index 5f0bea4..ad1e8a1 100644
  void present(const TexturePtr& source, int32_t x, int32_t y, int32_t width, int32_t height) noexcept {
    if (!aurora::native_frame_drawing_allowed())
      return;
-@@ -2167,7 +2858,21 @@ void present(const TexturePtr& source, int32_t x, int32_t y, int32_t width, int3
+@@ -2167,7 +2858,18 @@ void present(const TexturePtr& source, int32_t x, int32_t y, int32_t width, int3
        apply_raster({}, r.device.context());
        r.plain();
        r.presentProgram.bind(blend_info({}, {}));
@@ -21778,20 +21854,35 @@ index 5f0bea4..ad1e8a1 100644
 +      if (const auto efb = vi::configured_fb_size(), visible = vi::visible_fb_size(); visible.y != 0 && efb.y > visible.y) {
 +        shown = float(visible.y) / float(efb.y);
 +        // tww-vita 01.90: at a scaled EFB the shown height ends inside a texel row, and the
-+        // bottom screen row filtered in the scratch row below it (a coloured line under
-+        // the letterbox bars). Stop half a texel inside the last whole row.
-+        const float rows = shown * float(source->height);
++        // bottom screen row filtered in the scratch row below it. Stop half a texel inside the last whole row.
++        // 04.19: with a whole number of rows (100 %) each screen row is one of the picture's, exactly.
++        const float rows = shown * float(source->height), whole = std::floor(rows + 0.01f);
 +        if (rows > 2.f)
-+          // 04.17: and not the last whole row either: the covers of the telescope, the Picto Box and the
-+          // letterbox end up to one GameCube pixel short of line 480 (a TV never showed it), and
-+          // the scene was seen in that line.
-+          shown = (std::floor(rows) - 1.5f) / float(source->height);
++          shown = (rows - whole < 0.02f ? whole : whole - 0.5f) / float(source->height);
 +      }
 +      const float region[4]{-1.f, 1.f, 2.f, -2.f / shown}, depth = 0.f;
        r.presentProgram.set_vertex_uniform("region", region, 4);
        r.presentProgram.set_vertex_uniform("depth", &depth, 1);
        r.texture(source->gl()).note_gpu_use();
-@@ -2184,6 +2889,28 @@ void present(const TexturePtr& source, int32_t x, int32_t y, int32_t width, int3
+@@ -2179,11 +2881,46 @@ void present(const TexturePtr& source, int32_t x, int32_t y, int32_t width, int3
+       const auto sampled = sampling_view(r.texture(source->gl()), exact ? NearestClamp : LinearClamp);
+       check(sceGxmSetFragmentTexture(r.device.context(), 0, &sampled), "bind presentation source");
+       r.utility_draw(6);
++      // 04.19: the viewport does not cut the drawing, so the rows of the source under the shown ones went on
++      // below it: the line of scenery at the bottom of the screen (540 rows on a screen of 544) under the
++      // telescope's frame and the letterbox. Black, as the ones above.
++      if (y + height < int32_t(Device::Height)) {
++        const float top = 1.f - 2.f * float(y + height) / float(Device::Height);
++        const float under[4]{-1.f, top, 2.f, -1.f - top};
++        apply_viewport(r.device.context(), 0, 0, Device::Width, Device::Height, 0.f, 1.f);
++        r.clearProgram.bind(blend_info({}, {}), r.output_format());
++        r.clearProgram.set_vertex_uniform("region", under, 4);
++        r.clearProgram.set_vertex_uniform("depth", &depth, 1);
++        r.clearProgram.set_fragment_uniform("color", black, 4);
++        r.utility_draw(6);
++      }
+       const RasterState presentRaster{};
+       r.capture_draw("present", 0, 6, 6, 1, &presentRaster, source->gl());
        r.pin(source->gl(), false);
      }
  
@@ -21820,7 +21911,7 @@ index 5f0bea4..ad1e8a1 100644
      r.device.flip();
      r.collect();
  
-@@ -2199,15 +2926,19 @@ std::pair<uint32_t, uint32_t> drawable_size() noexcept {
+@@ -2199,15 +2936,19 @@ std::pair<uint32_t, uint32_t> drawable_size() noexcept {
    return {Device::Width, Device::Height};
  }
  
@@ -21843,7 +21934,7 @@ index 5f0bea4..ad1e8a1 100644
      const auto* input = static_cast<const char*>(texture.pixels()) + size_t(y) * texture.row_bytes() + x * 4;
      auto* output = static_cast<char*>(out);
  
-@@ -2216,8 +2947,19 @@ void read_pixels(GLuint id, uint32_t x, uint32_t y, uint32_t width, uint32_t hei
+@@ -2216,8 +2957,19 @@ void read_pixels(GLuint id, uint32_t x, uint32_t y, uint32_t width, uint32_t hei
        input += texture.row_bytes();
        output += size_t(width) * 4;
      }
@@ -21863,7 +21954,7 @@ index 5f0bea4..ad1e8a1 100644
  } // namespace aurora::gl
  
  namespace aurora::gxm {
-@@ -2232,3 +2974,26 @@ ResidencyStatistics residency_statistics() noexcept {
+@@ -2232,3 +2984,26 @@ ResidencyStatistics residency_statistics() noexcept {
    return gl::guarded([] { return gl::renderer().residency(); });
  }
  } // namespace aurora::gxm

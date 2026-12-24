@@ -19,14 +19,13 @@ The aim is 30 fps everywhere at full resolution, with the picture and the sound 
 
 ## Faults
 
-- White foam on the sea shows black stripes.
-- The first photo of a session can stop the game for 2-3 seconds while a shader compiles.
-- New areas stutter the first time, for the same reason.
+- White foam on the sea shows a dark grid (04.19 should fix it; not confirmed).
 
 ## To check
 
 - A complete playthrough without cheats.
 - Memory in very long sessions.
+- The first photo of a session: it once stopped the game for 2-3 seconds. In the logs of 04.16 no pause coincides with a shader being compiled.
 - The cutscenes still in step with the sound with ONE LOGIC PASS IN CUTSCENES (04.17). They were with two passes.
 - Skipping cutscenes (04.17): the story goes on as if it had been watched.
 

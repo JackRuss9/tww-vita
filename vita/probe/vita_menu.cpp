@@ -94,6 +94,7 @@ extern "C" int tww_vita_native_skinned; // vita_runtime_hooks.cpp (02.49)
 // 04.17
 extern "C" volatile int tww_vita_video_skip; // f_pc_manager.cpp
 extern "C" int tww_vita_video_playing();
+extern "C" int aurora_vita_cmpr_clear; // 04.19
 extern "C" int tww_vita_fast_sand, aurora_vita_fast_smoke, tww_vita_particle_groups, tww_vita_link_anm_nowait, tww_vita_demo_one_pass, tww_vita_skin_nowait;
 extern "C" int tww_vita_gpu_profile; // vita_runtime_hooks.cpp: painter phase markers (02.43)
 extern int tww_vita_mist_lowres; // vita_runtime_hooks.cpp: LOW-RES MIST divisor (02.46)
@@ -359,6 +360,7 @@ const Item kItems[] = {
     {"core_layout", "CORE LAYOUT (NEXT START)", &tww_vita_core_layout, kOnOff, 2, CORES, 1},
     {"cpu_profile", "CPU PROFILE (LOG)", &tww_vita_cpu_profile, kOnOff, 2, ON_OFF, 0},
     {"cut_grass_leaves2", "CUT GRASS LEAVES", &tww_vita_cut_grass_leaves, kLeafModes, 4, LEAVES, 3},
+    {"cmpr_clear", "CUTOUT TEXTURE COLOURS (NEXT START)", &aurora_vita_cmpr_clear, kOnOff, 2, ON_OFF, 1},
     {"demo_realtime", "CUTSCENES IN REAL TIME", &tww_vita_demo_realtime, kOnOff, 2, ON_OFF, 1},
     {"defer_skinned", "DEFER SKINNED VERTICES", &tww_vita_defer_skinned, kOnOff, 2, ON_OFF, 1},
     {"draw_distance", "DRAW DISTANCE", &tww_vita_draw_distance, kDistances, 4, PERCENT, 100, -1, 35},

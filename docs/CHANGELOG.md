@@ -4,10 +4,13 @@ Versions are builds tested on a console; the commits have the details of each. D
 
 ## 04 (December): bosses, castle, cutscenes
 
+- **04.19** The hero's red, blue and purple clothes with two tones, tunic and shirt, measured on Four Swords Adventures' artwork.
+  Transparent texels of compressed textures keep their colour (CUTOUT TEXTURE COLOURS), the likely cause of the grid in the sea's
+  foam. The line under the telescope's frame, again: rows of the picture were drawn below its viewport. None seen on a console yet.
 - **04.18** START also skips the legend of a new game. The hero's clothes in red, blue and purple.
 - **04.17** START skips a cutscene. LINK CLOTHES cheat, ADVANCED CHEATS submenu. Cutscenes run the logic once a picture instead of
   twice; Link's animations and the Great Deku Tree no longer wait for other threads; faster sand in Molgera's arena; particles and
-  smoke grouped better. The line of scenery under the telescope's and the Picto Box's frame is gone. Not measured yet.
+  smoke grouped better. Not measured yet.
 - **04.16** Particles cut to the visible part of their texture. Sorted flames reach the worker in blocks. SHOW FPS off by default.
 - **04.15** Drawing on another core in cutscenes too. Cutscenes keep time with the sound. Flames sorted by texture, faster mist and
   ripples.

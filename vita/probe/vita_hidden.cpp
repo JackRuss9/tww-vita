@@ -217,6 +217,8 @@ extern "C" int aurora_vita_trim_particles; // 04.16
 // 04.17
 extern "C" int tww_vita_fast_sand, aurora_vita_fast_smoke, tww_vita_particle_groups, tww_vita_link_anm_nowait, tww_vita_demo_one_pass;
 extern "C" volatile int tww_vita_cheat_clothes;
+extern "C" int aurora_vita_cmpr_clear; // 04.19
+extern "C" void aurora_vita_cmpr_counts(unsigned* out2);
 extern "C" unsigned tww_vita_link_anm_frees, tww_vita_particle_group_stats[2];
 extern unsigned tww_vita_demo_pass_saved; // f_pc_manager.cpp
 extern "C" void GXVitaTrimStats(u32* out4);
@@ -258,6 +260,9 @@ extern "C" void tww_vita_hidden_log(unsigned frames)
                tww_vita_demo_one_pass, tww_vita_demo_pass_saved, tww_vita_link_anm_nowait, tww_vita_link_anm_frees / f,
                tww_vita_particle_groups, tww_vita_particle_group_stats[0] / f, tww_vita_particle_group_stats[1] / f,
                aurora_vita_fast_smoke, tww_vita_fast_sand, int(tww_vita_cheat_clothes));
+    unsigned cmpr[2];
+    aurora_vita_cmpr_counts(cmpr);
+    pc::writef(2, "vita-cmpr cutout_colours=%d dxt1=%u dxt5=%u\n", aurora_vita_cmpr_clear, cmpr[0], cmpr[1]);
     tww_vita_demo_pass_saved = tww_vita_link_anm_frees = tww_vita_particle_group_stats[0] = tww_vita_particle_group_stats[1] = 0;
     for (unsigned& v : tww_vita_event_stats) v = 0;
     for (unsigned& v : tww_vita_demo_stats) v = 0;
