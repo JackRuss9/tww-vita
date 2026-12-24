@@ -6,15 +6,16 @@ The aim is 30 fps everywhere at full resolution, with the picture and the sound 
 
 | Place | Now | What is in the way |
 |---|---|---|
-| Ganondorf, introduction and fight | 14-23 | GPU, ~58 ms at worst: ~16 go to a dozen draws with transparent cutouts, probably the waterfalls, and ~10 to the mist. 04.17 logs which |
+| Ganondorf, fight | 19-24 | GPU: with three frames of draw buffers the worker still waits 10-17 ms for it. The worker itself needs 30-38 ms (04.18) |
 | Hyrule Castle in flames | 20-25 | GX worker: a third of it, particles. GROUP PARTICLES (04.17) is not measured |
 | Puppet Ganon | 17-29 | introduction: 28 ms of GPU wait not explained; fight: worker, strings and particles |
-| Hyrule Castle with enemies | 18-29 | worker; Moblins 8-10 ms and Darknuts 7-8 ms of game thread. LINE GROUPS is not measured there |
-| Kalle Demos | 20-22 | GX worker: smoke puffs (04.17 not measured), and the tentacles, lit strips that go through GX |
+| Hyrule Castle with enemies | 23-29 | worker 25-33 ms; Moblins 7-9 ms and Darknuts 5-7 ms of game thread (04.18) |
+| Kalle Demos | 27-30 | nearly there (04.18); the worker when it moves its tentacles |
 | Outset Island, outdoors | 22-29 | worker: uniforms, replay, dispatch |
 | Dragon Roost Cavern, lava room | 24 | rope bridges still go through GX |
-| Forest Haven | 21-24 | the Great Deku Tree waited ~15 ms a frame (04.17, not measured); GPU in its cutscenes |
-| Molgera | 19-25 | 15-25 ms of game thread in the sand (04.17, not measured), and the worker's particles |
+| Forest Haven | 23-26 | the Great Deku Tree waits no more; GPU (~10 ms of wait) and worker, 26-30 ms (04.18) |
+| Molgera | 26-30 | the sand is down to ~10 ms of game thread; GPU with the motion blur (04.18) |
+| Kidnapping and barrel cutscenes | 20-26 | game thread, 33-39 ms, of them 3-8 waiting for the sky (SKY WITHOUT WAITING, 04.20, not measured) |
 | Sea | 23-29 | sky and waves |
 
 ## Faults

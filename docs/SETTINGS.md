@@ -256,6 +256,7 @@ very useful thing to put in a bug report.
 | SKIP VIDEOS WITH START | ON | START in a cutscene offers to skip it. |
 | SKY AFTER GROUND | ON | The sky is drawn after the solid world, only where it shows. |
 | SKY CLOUDS ALPHA SKIP | ON | Cloud sprites with zero alpha are left out. |
+| SKY WITHOUT WAITING | ON | The sky and the sea are drawn from a copy of what they need, and the actors run meanwhile. |
 | SLEEPING THREADS | ON | Idle game threads sleep instead of polling. |
 | SOLID BEFORE CUTOUTS | OFF | Solid draws before those with holes. Off: no gain. |
 | SORT ADDITIVE PARTICLES | ON | Flames are drawn grouped by texture, as their order does not change the picture. |

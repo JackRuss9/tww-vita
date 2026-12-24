@@ -95,6 +95,7 @@ extern "C" int tww_vita_native_skinned; // vita_runtime_hooks.cpp (02.49)
 extern "C" volatile int tww_vita_video_skip; // f_pc_manager.cpp
 extern "C" int tww_vita_video_playing();
 extern "C" int aurora_vita_cmpr_clear; // 04.19
+extern "C" int tww_vita_sky_nowait; // 04.20
 extern "C" int tww_vita_fast_sand, aurora_vita_fast_smoke, tww_vita_particle_groups, tww_vita_link_anm_nowait, tww_vita_demo_one_pass, tww_vita_skin_nowait;
 extern "C" int tww_vita_gpu_profile; // vita_runtime_hooks.cpp: painter phase markers (02.43)
 extern int tww_vita_mist_lowres; // vita_runtime_hooks.cpp: LOW-RES MIST divisor (02.46)
@@ -486,6 +487,7 @@ const Item kItems[] = {
     {"skip_videos", "SKIP VIDEOS WITH START", &g_skipVideos, kOnOff, 2, ON_OFF, 1},
     {"sky_late", "SKY AFTER GROUND", &aurora_vita_sky_late, kOnOff, 2, ON_OFF, 1},
     {"sky_alpha_skip", "SKY CLOUDS ALPHA SKIP", &tww_vita_sky_alpha_skip, kOnOff, 2, ON_OFF, 1},
+    {"sky_nowait", "SKY WITHOUT WAITING", &tww_vita_sky_nowait, kOnOff, 2, ON_OFF, 1},
     {"sleeping_threads", "SLEEPING THREADS", &tww_vita_sleeping_threads, kOnOff, 2, ON_OFF, 1},
     {"solid_first2", "SOLID BEFORE CUTOUTS", &aurora_vita_solid_first, kOnOff, 2, ON_OFF, 0},
     {"particle_sort", "SORT ADDITIVE PARTICLES", &tww_vita_particle_sort, kOnOff, 2, ON_OFF, 1},

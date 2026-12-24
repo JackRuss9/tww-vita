@@ -299,6 +299,12 @@ extern "C" void tww_vita_overlap_stage(const char* name)
         __atomic_store_n(&g_stage, 1u, __ATOMIC_RELEASE);
 }
 
+// 04.20 SKY WITHOUT WAITING (m_Do_graphic.cpp): the painter has its own copy of what the sky reads.
+extern "C" void tww_vita_overlap_release()
+{
+    __atomic_store_n(&g_stage, 1u, __ATOMIC_RELEASE);
+}
+
 // False: nothing was launched, draw as before.
 extern "C" bool tww_vita_overlap_launch(void (*job)(), J3DSys* j3d, TwwVitaMtxStack* mtx, int serial)
 {

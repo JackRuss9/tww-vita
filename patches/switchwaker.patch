@@ -283,6 +283,25 @@ index e7d59de8..8d821070 100644
  
      static const int MODEL_MAX = 0x1A;
  
+diff --git a/game/include/d/d_kankyo.h b/game/include/d/d_kankyo.h
+index 881635d3..0961d7f4 100644
+--- a/game/include/d/d_kankyo.h
++++ b/game/include/d/d_kankyo.h
+@@ -357,6 +357,14 @@ public:
+ };  // Size = 0xC9C
+ 
+ extern dScnKy_env_light_c g_env_light;
++#if defined(__vita__)
++// 04.20 SKY WITHOUT WAITING (m_Do_graphic.cpp): what the sky's and the sea's packets read: the painter's copy
++// while it draws the sky beside the actors, and the live one at any other time.
++extern dScnKy_env_light_c* tww_vita_sky_env;
++#define VITA_SKY_ENV (*tww_vita_sky_env)
++#else
++#define VITA_SKY_ENV g_env_light
++#endif
+ 
+ #if VERSION > VERSION_DEMO
+ STATIC_ASSERT(sizeof(dScnKy_env_light_c) == 0xC9C);
 diff --git a/game/include/d/d_magma.h b/game/include/d/d_magma.h
 index d2fef1eb..5219c5fc 100644
 --- a/game/include/d/d_magma.h
@@ -3616,10 +3635,23 @@ index 6fdfc66b..2b2bb8c1 100644
  
      return cPhs_COMPLEATE_e;
 diff --git a/game/src/d/actor/d_a_bgn.cpp b/game/src/d/actor/d_a_bgn.cpp
-index 27839f78..2589e29e 100644
+index 27839f78..d27228cc 100644
 --- a/game/src/d/actor/d_a_bgn.cpp
 +++ b/game/src/d/actor/d_a_bgn.cpp
-@@ -450,6 +450,16 @@ static csXyz start_pause[] = {
+@@ -29,6 +29,12 @@
+ #include "f_op/f_op_camera.h"
+ #include "m_Do/m_Do_graphic.h"
+ #include "JSystem/JUtility/JUTReport.h"
++#if defined(__vita__)
++extern "C" int tww_vita_sky_keep; // m_Do_graphic.cpp SKY WITHOUT WAITING
++#define VITA_SKY_KEEP() (tww_vita_sky_keep = 1)
++#else
++#define VITA_SKY_KEEP() ((void)0)
++#endif
+ 
+ class daBgn_HIO_c : public JORReflexible {
+ public:
+@@ -450,6 +456,16 @@ static csXyz start_pause[] = {
  
  static cXyz center_pos(0.0f, 0.0f, 0.0f);
  
@@ -3636,7 +3668,7 @@ index 27839f78..2589e29e 100644
  void mDoExt_J3DModelPacketS::draw() {
      J3DShapePacket* shapePacket;
      J3DMatPacket* matPacket;
-@@ -474,8 +484,18 @@ void mDoExt_J3DModelPacketS::draw() {
+@@ -474,8 +490,18 @@ void mDoExt_J3DModelPacketS::draw() {
                  mesh->load();
                  setMaterial();
                  shapePacket = matPacket->getShapePacket();
@@ -3655,6 +3687,22 @@ index 27839f78..2589e29e 100644
                      if (shapePacket->getDisplayListObj() != NULL) {
                          shapePacket->getDisplayListObj()->callDL();
                      }
+@@ -568,6 +594,7 @@ static void water0_disp(bgn_class* i_this) {
+     i_this->mpWater0Model->setBaseTRMtx(*calc_mtx);
+     g_env_light.setLightTevColorType(i_this->mpWater0Model, &i_this->mWaterTevStr);
+     dComIfGd_setListSky();
++    VITA_SKY_KEEP();
+     J3DMaterial* mat = i_this->mpWater0Model->getModelData()->getMaterialNodePointer(0);
+     J3DBlend* blend = mat->getBlend();
+     blend->getType();
+@@ -606,6 +633,7 @@ static void water1_disp(bgn_class* i_this) {
+     i_this->mpWater1Model->setBaseTRMtx(*calc_mtx);
+     g_env_light.setLightTevColorType(i_this->mpWater1Model, &i_this->mWaterTevStr);
+     dComIfGd_setListSky();
++    VITA_SKY_KEEP();
+     J3DMaterial* mat = i_this->mpWater1Model->getModelData()->getMaterialNodePointer(0);
+     J3DBlend* blend = mat->getBlend();
+     blend->getType();
 diff --git a/game/src/d/actor/d_a_bl.cpp b/game/src/d/actor/d_a_bl.cpp
 index 6f678592..b545f3f5 100644
 --- a/game/src/d/actor/d_a_bl.cpp
@@ -4329,6 +4377,31 @@ index 6909699f..c8f519d2 100644
  }
  
  /* 00000CF8-00000D50       .text init_mtx__Q29daObjMkie5Act_cFv */
+diff --git a/game/src/d/actor/d_a_obj_mknjd.cpp b/game/src/d/actor/d_a_obj_mknjd.cpp
+index d8b8df67..a890276b 100644
+--- a/game/src/d/actor/d_a_obj_mknjd.cpp
++++ b/game/src/d/actor/d_a_obj_mknjd.cpp
+@@ -23,6 +23,12 @@
+ #include "d/actor/d_a_player.h"
+ #include "m_Do/m_Do_ext.h"
+ #include "m_Do/m_Do_mtx.h"
++#if defined(__vita__)
++extern "C" int tww_vita_sky_keep; // m_Do_graphic.cpp SKY WITHOUT WAITING
++#define VITA_SKY_KEEP() (tww_vita_sky_keep = 1)
++#else
++#define VITA_SKY_KEEP() ((void)0)
++#endif
+ 
+ #define ACT_SETGOAL 0
+ #define ACT_SETANGLE 1
+@@ -1002,6 +1008,7 @@ BOOL daObjMknjD::Act_c::Draw() {
+     }
+ 
+     dComIfGd_setListSky();
++    VITA_SKY_KEEP();
+ 
+     mDoExt_modelUpdateDL(mMainMdl);
+     if (m043D == true) {
 diff --git a/game/src/d/actor/d_a_obj_search.cpp b/game/src/d/actor/d_a_obj_search.cpp
 index 638b5d3e..80df8a2f 100644
 --- a/game/src/d/actor/d_a_obj_search.cpp
@@ -5054,7 +5127,7 @@ index 41628e0c..e30ea02d 100644
          return TRUE;
      }
 diff --git a/game/src/d/actor/d_a_sea.cpp b/game/src/d/actor/d_a_sea.cpp
-index 9edb51eb..88684635 100644
+index 9edb51eb..3f014839 100644
 --- a/game/src/d/actor/d_a_sea.cpp
 +++ b/game/src/d/actor/d_a_sea.cpp
 @@ -5,6 +5,7 @@
@@ -5065,9 +5138,44 @@ index 9edb51eb..88684635 100644
  #if TARGET_PC
  #include "pc/game_hooks.h"
  #endif
-@@ -649,6 +650,23 @@ void daSea_packet_c::execute(cXyz& pos) {
+@@ -648,9 +649,61 @@ void daSea_packet_c::execute(cXyz& pos) {
+     mCurPos = pos;
  }
  
++// 04.20 SKY WITHOUT WAITING: what draw() reads of the sea and its execute changes. The painter takes a copy
++// (16 KB) before the actors run.
++struct VitaSea {
++    f32 minX, minZ, maxX, maxZ, flat;
++    bool stop;
++    const f32* heights;
++};
++static VitaSea s_vitaSeaCopy;
++static f32 s_vitaSeaHeights[GRID_CELLS * GRID_CELLS] __attribute__((aligned(32)));
++static void vita_sea_read(daSea_packet_c* p, VitaSea& o) {
++    o.minX = p->getMinX();
++    o.minZ = p->getMinZ();
++    o.maxX = p->getMaxX();
++    o.maxZ = p->getMaxZ();
++    o.flat = p->mFlatInter;
++    o.stop = p->ChkCullStop();
++    o.heights = p->mpHeightTable;
++}
++void tww_vita_sea_copy() {
++    if (!l_cloth.mInitFlag || l_cloth.mpHeightTable == NULL)
++        return;
++    vita_sea_read(&l_cloth, s_vitaSeaCopy);
++    if (!s_vitaSeaCopy.stop)
++        memcpy(s_vitaSeaHeights, l_cloth.mpHeightTable, sizeof(s_vitaSeaHeights));
++    s_vitaSeaCopy.heights = s_vitaSeaHeights;
++}
++static const VitaSea& vita_sea(daSea_packet_c* p) {
++    static VitaSea live;
++    if (tww_vita_sky_env != &g_env_light && s_vitaSeaCopy.heights != NULL)
++        return s_vitaSeaCopy;
++    vita_sea_read(p, live);
++    return live;
++}
++
  /* 8015C75C-8015D80C       .text draw__14daSea_packet_cFv */
 +#ifdef __vita__
 +extern "C" int GXVitaBulkDraw(GXVtxFmt vtxFmt, u32 layout, const void* bytes, u32 size);
@@ -5087,9 +5195,40 @@ index 9edb51eb..88684635 100644
 +#endif
 +
  void daSea_packet_c::draw() {
-     if (ChkCullStop()) return;
+-    if (ChkCullStop()) return;
++    const VitaSea& sea = vita_sea(this);
++    if (sea.stop) return;
  
-@@ -881,6 +899,39 @@ void daSea_packet_c::draw() {
+     m_draw_vtx = (cXyz*)mDoGph_gInf_c::alloc(sizeof(cXyz) * GRID_CELLS * GRID_CELLS, 0x20);
+     if (m_draw_vtx == NULL) {
+@@ -667,14 +720,14 @@ void daSea_packet_c::draw() {
+ #if TARGET_PC
+     // 60 fps step D (game_hooks.h): in paint B the wave heights halfway between paint A's and this
+     // frame's (the grid follows the player: by index, the same place within half a step).
+-    const f32* pY = pc_fps60_paint_floats(this, mpHeightTable, GRID_CELLS * GRID_CELLS);
++    const f32* pY = pc_fps60_paint_floats(this, sea.heights, GRID_CELLS * GRID_CELLS);
+ #else
+     f32* pY = mpHeightTable;
+ #endif
+ 
+-    f32 minZ = getMinZ();
++    f32 minZ = sea.minZ;
+     for (int z = 0; z < GRID_CELLS; z++) {
+-        f32 minX = getMinX();
++        f32 minX = sea.minX;
+         for (int x = 0; x < GRID_CELLS; x++) {
+             (*vtx).x = minX;
+             (*vtx).y = *pY;
+@@ -762,7 +815,7 @@ void daSea_packet_c::draw() {
+     GXColor colorAmb, colorDif;
+     dKy_get_seacolor(&colorAmb, &colorDif);
+ 
+-    f32 tmp = mFlatInter * mFlatInter;
++    f32 tmp = sea.flat * sea.flat;
+ 
+     GXColor color1;
+     color1.r = colorDif.r + tmp * ((f32)colorAmb.r - (f32)colorDif.r);
+@@ -881,6 +934,39 @@ void daSea_packet_c::draw() {
  
      f32 prevTexZ;
      f32 texZ = frac * (*pVtx).z;
@@ -5129,7 +5268,7 @@ index 9edb51eb..88684635 100644
      for (z = 0; z < GRID_CELLS - 1; z++) {
          prevTexZ = texZ;
          texZ = frac * ((*pVtx).z + GRID_SIZE);
-@@ -901,6 +952,9 @@ void daSea_packet_c::draw() {
+@@ -901,6 +987,9 @@ void daSea_packet_c::draw() {
  
          GXEnd();
      }
@@ -5139,6 +5278,176 @@ index 9edb51eb..88684635 100644
  
      GXClearVtxDesc();
      GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
+@@ -909,8 +998,8 @@ void daSea_packet_c::draw() {
+     f32 dVar14;
+ 
+     f32 posZ;
+-    if (getMinZ() > -450000.0f) {
+-        int end = (getMinZ() - (-450000.0f)) / 225000.0f;
++    if (sea.minZ > -450000.0f) {
++        int end = (sea.minZ - (-450000.0f)) / 225000.0f;
+         posZ = -450000.0f;
+         texZ = posZ * frac;
+ 
+@@ -938,15 +1027,15 @@ void daSea_packet_c::draw() {
+             posZ += 225000.0f;
+         }
+ 
+-        if (posZ < getMinZ()) {
++        if (posZ < sea.minZ) {
+             prevTexZ = texZ;
+-            texZ = getMinZ() * frac;
++            texZ = sea.minZ * frac;
+             GXBegin(GX_TRIANGLESTRIP, GX_VTXFMT0, 10);
+             f32 texX;
+             f32 posX = -450000.0f;
+             for (int i = 0; i < 5; i++) {
+                 texX = frac * posX;
+-                GXPosition3f32(posX, BASE_HEIGHT, getMinZ());
++                GXPosition3f32(posX, BASE_HEIGHT, sea.minZ);
+                 GXTexCoord2f32(texX, texZ);
+                 GXPosition3f32(posX, BASE_HEIGHT, posZ);
+                 GXTexCoord2f32(texX, prevTexZ);
+@@ -958,10 +1047,10 @@ void daSea_packet_c::draw() {
+         }
+     }
+ 
+-    if (getMaxZ() < 450000.0f) {
+-        posZ = getMaxZ();
++    if (sea.maxZ < 450000.0f) {
++        posZ = sea.maxZ;
+         int i;
+-        int end = (450000.0f - getMaxZ()) / 225000.0f;
++        int end = (450000.0f - sea.maxZ) / 225000.0f;
+         texZ = frac * posZ;
+ 
+         for (i = 0; i < end; i++) {
+@@ -1007,12 +1096,12 @@ void daSea_packet_c::draw() {
+         }
+     }
+ 
+-    if (getMaxZ() > getMinZ()) {
++    if (sea.maxZ > sea.minZ) {
+         int temp_r26;
+-        int end = (getMaxZ() - getMinZ()) / 225000.0f;
+-        posZ = getMinZ();
+-        if (getMinX() > -450000.0f) {
+-            f32 temp_f3 = getMinX() - (-450000.0f);
++        int end = (sea.maxZ - sea.minZ) / 225000.0f;
++        posZ = sea.minZ;
++        if (sea.minX > -450000.0f) {
++            f32 temp_f3 = sea.minX - (-450000.0f);
+             temp_r26 = temp_f3 / 225000.0f;
+ 
+             // Check if value gets truncated?
+@@ -1043,10 +1132,10 @@ void daSea_packet_c::draw() {
+                 }
+ 
+                 if (trunc) {
+-                    texX = frac * getMinX();
+-                    GXPosition3f32(getMinX(), BASE_HEIGHT, posZ + 225000.0f);
++                    texX = frac * sea.minX;
++                    GXPosition3f32(sea.minX, BASE_HEIGHT, posZ + 225000.0f);
+                     GXTexCoord2f32(texX, frac * 450000.0f);
+-                    GXPosition3f32(getMinX(), BASE_HEIGHT, posZ);
++                    GXPosition3f32(sea.minX, BASE_HEIGHT, posZ);
+                     GXTexCoord2f32(texX, prevTexZ);
+                 }
+ 
+@@ -1055,16 +1144,16 @@ void daSea_packet_c::draw() {
+                 posZ += 225000.0f;
+             }
+ 
+-            if (posZ < getMaxZ()) {
++            if (posZ < sea.maxZ) {
+                 prevTexZ = texZ;
+-                texZ = frac * getMaxZ();
++                texZ = frac * sea.maxZ;
+                 GXBegin(GX_TRIANGLESTRIP, GX_VTXFMT0, (1+count) * 2);
+ 
+                 f32 texX;
+                 f32 posX = -450000.0f;
+                 for (int x = 0; x <= temp_r26; x++) {
+                     texX = frac * posX;
+-                    GXPosition3f32(posX, BASE_HEIGHT, getMaxZ());
++                    GXPosition3f32(posX, BASE_HEIGHT, sea.maxZ);
+                     GXTexCoord2f32(texX, texZ);
+                     GXPosition3f32(posX, BASE_HEIGHT, posZ);
+                     GXTexCoord2f32(texX, prevTexZ);
+@@ -1072,10 +1161,10 @@ void daSea_packet_c::draw() {
+                 }
+ 
+                 if (trunc != 0) {
+-                    texX = frac * getMinX();
+-                    GXPosition3f32(getMinX(), BASE_HEIGHT, getMaxZ());
++                    texX = frac * sea.minX;
++                    GXPosition3f32(sea.minX, BASE_HEIGHT, sea.maxZ);
+                     GXTexCoord2f32(texX, texZ);
+-                    GXPosition3f32(getMinX(), BASE_HEIGHT, posZ);
++                    GXPosition3f32(sea.minX, BASE_HEIGHT, posZ);
+                     GXTexCoord2f32(texX, prevTexZ);
+                 }
+ 
+@@ -1083,15 +1172,15 @@ void daSea_packet_c::draw() {
+             }
+         }
+ 
+-        if (getMaxX() < 450000.0f) {
++        if (sea.maxX < 450000.0f) {
+             int z;
+-            f32 temp_f3_3 = 450000.0f - getMaxX();
++            f32 temp_f3_3 = 450000.0f - sea.maxX;
+             int temp_r26_2 = temp_f3_3 / 225000.0f;
+ 
+             // Check if value gets truncated?
+             int trunc = 225000.0f * temp_r26_2 < temp_f3_3 ? 1 : 0;
+ 
+-            posZ = getMinZ();
++            posZ = sea.minZ;
+             texZ = frac * posZ;
+             z = 0;
+ 
+@@ -1102,7 +1191,7 @@ void daSea_packet_c::draw() {
+                 GXBegin(GX_TRIANGLESTRIP, GX_VTXFMT0, (1+count) * 2);
+ 
+                 f32 texX;
+-                f32 posX = getMaxX();
++                f32 posX = sea.maxX;
+                 for (int x = 0; x <= temp_r26_2; x++) {
+                     texX = frac * posX;
+                     GXPosition3f32(posX, BASE_HEIGHT, posZ + 225000.0f);
+@@ -1125,18 +1214,18 @@ void daSea_packet_c::draw() {
+                 posZ += 225000.0f;
+             }
+ 
+-            if (posZ < getMaxZ()) {
++            if (posZ < sea.maxZ) {
+                 prevTexZ = texZ;
+-                texZ = frac * getMaxZ();
++                texZ = frac * sea.maxZ;
+ 
+                 GXBegin(GX_TRIANGLESTRIP, GX_VTXFMT0, (1+count) * 2);
+ 
+                 f32 texX;
+-                f32 posX = getMaxX();
++                f32 posX = sea.maxX;
+ 
+                 for (int x = 0; x <= temp_r26_2; x++) {
+                     texX = frac * posX;
+-                    GXPosition3f32(posX, BASE_HEIGHT, getMaxZ());
++                    GXPosition3f32(posX, BASE_HEIGHT, sea.maxZ);
+                     GXTexCoord2f32(texX, texZ);
+                     GXPosition3f32(posX, BASE_HEIGHT, posZ);
+                     GXTexCoord2f32(texX, prevTexZ);
+@@ -1146,7 +1235,7 @@ void daSea_packet_c::draw() {
+ 
+                 if (trunc != 0) {
+                     texX = 450000.0f * frac;
+-                    GXPosition3f32(450000.0f, BASE_HEIGHT, getMaxZ());
++                    GXPosition3f32(450000.0f, BASE_HEIGHT, sea.maxZ);
+                     GXTexCoord2f32(texX, texZ);
+                     GXPosition3f32(450000.0f, BASE_HEIGHT, posZ);
+                     GXTexCoord2f32(texX, prevTexZ);
 diff --git a/game/src/d/actor/d_a_title.cpp b/game/src/d/actor/d_a_title.cpp
 index a952b393..7d7881bb 100644
 --- a/game/src/d/actor/d_a_title.cpp
@@ -6672,7 +6981,7 @@ index 9aa9740c..b86bca89 100644
  void dGrass_packet_c::calc() {
      dGrass_anm_c* anm = getAnm();
 diff --git a/game/src/d/d_kankyo.cpp b/game/src/d/d_kankyo.cpp
-index 3ee8f701..e254a092 100644
+index 3ee8f701..6dfbc434 100644
 --- a/game/src/d/d_kankyo.cpp
 +++ b/game/src/d/d_kankyo.cpp
 @@ -5,6 +5,8 @@
@@ -6684,7 +6993,17 @@ index 3ee8f701..e254a092 100644
  #if TARGET_PC
  #include "pc/game_hooks.h"
  #endif
-@@ -2168,8 +2170,223 @@ BOOL phantomship_wether() {
+@@ -500,6 +502,9 @@ dScnKy_env_light_c::dScnKy_env_light_c() {
+ }
+ 
+ dScnKy_env_light_c g_env_light;
++#if defined(__vita__)
++dScnKy_env_light_c* tww_vita_sky_env = &g_env_light;
++#endif
+ 
+ /* 80190848-80190A18       .text setDaytime__18dScnKy_env_light_cFv */
+ void dScnKy_env_light_c::setDaytime() {
+@@ -2168,8 +2173,223 @@ BOOL phantomship_wether() {
      return rt;
  }
  
@@ -6908,11 +7227,146 @@ index 3ee8f701..e254a092 100644
      static f32 S_time_table[] = {120.0f, 150.0f, 90.0f, 120.0f, 120.0f, 150.0f, 150.0f, 120.0f};
      static u8 S_wether_table[] = {0, 1, 3, 2, 0, 1, 3, 2};
  
+@@ -3263,18 +3483,18 @@ void GxFogSet_Sub(GXColor* pFogColor) {
+ /* 80196AE4-80196B28       .text GxFog_set__Fv */
+ void GxFog_set() {
+     GXColor fogColor;
+-    fogColor.r = g_env_light.mFogColor.r;
+-    fogColor.g = g_env_light.mFogColor.g;
+-    fogColor.b = g_env_light.mFogColor.b;
++    fogColor.r = VITA_SKY_ENV.mFogColor.r;
++    fogColor.g = VITA_SKY_ENV.mFogColor.g;
++    fogColor.b = VITA_SKY_ENV.mFogColor.b;
+     GxFogSet_Sub(&fogColor);
+ }
+ 
+ /* 80196B28-80196B6C       .text GxFog_sea_set__Fv */
+ void GxFog_sea_set() {
+     GXColor fogColor;
+-    fogColor.r = g_env_light.mVrUsoUmiColor.r;
+-    fogColor.g = g_env_light.mVrUsoUmiColor.g;
+-    fogColor.b = g_env_light.mVrUsoUmiColor.b;
++    fogColor.r = VITA_SKY_ENV.mVrUsoUmiColor.r;
++    fogColor.g = VITA_SKY_ENV.mVrUsoUmiColor.g;
++    fogColor.b = VITA_SKY_ENV.mVrUsoUmiColor.b;
+     GxFogSet_Sub(&fogColor);
+ }
+ 
+@@ -3465,7 +3685,7 @@ int dKy_get_schbit_timer() {
+ 
+ /* 80197018-80197144       .text dKy_get_seacolor__FP8_GXColorP8_GXColor */
+ void dKy_get_seacolor(GXColor* amb, GXColor* dif) {
+-    dScnKy_env_light_c& envLight = dKy_getEnvlight();
++    dScnKy_env_light_c& envLight = VITA_SKY_ENV;
+ #if VERSION == VERSION_DEMO
+     amb->r = envLight.mBG1_C0.r;
+     amb->g = envLight.mBG1_C0.g;
+@@ -3474,9 +3694,9 @@ void dKy_get_seacolor(GXColor* amb, GXColor* dif) {
+     dif->g = envLight.mBG1_K0.g;
+     dif->b = envLight.mBG1_K0.b;
+ #else
+-    s16 ambr = envLight.mBG1_C0.r + dKy_getEnvlight().mBg1AddColAmb.r;
+-    s16 ambg = envLight.mBG1_C0.g + dKy_getEnvlight().mBg1AddColAmb.g;
+-    s16 ambb = envLight.mBG1_C0.b + dKy_getEnvlight().mBg1AddColAmb.b;
++    s16 ambr = envLight.mBG1_C0.r + VITA_SKY_ENV.mBg1AddColAmb.r;
++    s16 ambg = envLight.mBG1_C0.g + VITA_SKY_ENV.mBg1AddColAmb.g;
++    s16 ambb = envLight.mBG1_C0.b + VITA_SKY_ENV.mBg1AddColAmb.b;
+     if (ambr < 0x00)
+         ambr = 0x00;
+     if (ambg < 0x00)
+@@ -3493,9 +3713,9 @@ void dKy_get_seacolor(GXColor* amb, GXColor* dif) {
+     amb->g = ambg;
+     amb->b = ambb;
+ 
+-    s16 difr = envLight.mBG1_K0.r + dKy_getEnvlight().mBg1AddColDif.r;
+-    s16 difg = envLight.mBG1_K0.g + dKy_getEnvlight().mBg1AddColDif.g;
+-    s16 difb = envLight.mBG1_K0.b + dKy_getEnvlight().mBg1AddColDif.b;
++    s16 difr = envLight.mBG1_K0.r + VITA_SKY_ENV.mBg1AddColDif.r;
++    s16 difg = envLight.mBG1_K0.g + VITA_SKY_ENV.mBg1AddColDif.g;
++    s16 difb = envLight.mBG1_K0.b + VITA_SKY_ENV.mBg1AddColDif.b;
+     if (difr < 0x00)
+         difr = 0x00;
+     if (difg < 0x00)
 diff --git a/game/src/d/d_kankyo_rain.cpp b/game/src/d/d_kankyo_rain.cpp
-index eecd4437..b3a298fe 100644
+index eecd4437..74c5600f 100644
 --- a/game/src/d/d_kankyo_rain.cpp
 +++ b/game/src/d/d_kankyo_rain.cpp
-@@ -3950,6 +3950,133 @@ void dKyr_drawLenzflare(Mtx drawMtx, cXyz* pPos, GXColor& color, u8** pImg) {
+@@ -3225,12 +3225,18 @@ void dKy_wave_chan_init() {
+     g_env_light.mWaveChan.mWaveSpeed = 0.1f;
+ }
+ 
++#if defined(__vita__)
++// The copy is not used with the Picto Box in hand (m_Do_graphic.cpp): with it, the answer was no.
++#define VITA_SKY_PICTO() (tww_vita_sky_env == &g_env_light && dComIfGp_checkPlayerStatus1(0, daPyStts1_PICTO_BOX_AIM_e))
++#else
++#define VITA_SKY_PICTO() dComIfGp_checkPlayerStatus1(0, daPyStts1_PICTO_BOX_AIM_e)
++#endif
+ /* 80094144-8009428C       .text snap_sunmoon_proc__FP4cXyzi */
+ void snap_sunmoon_proc(cXyz* pPos, int type) {
+     dSnap_Obj snapObj;
+     camera_process_class * pCamera = dComIfGp_getCamera(0);
+ 
+-    if (dComIfGp_checkPlayerStatus1(0, daPyStts1_PICTO_BOX_AIM_e)) {
++    if (VITA_SKY_PICTO()) {
+         cXyz pos;
+         pos.x = (pPos->x - pCamera->view.mLookat.mEye.x);
+         pos.y = (pPos->y - pCamera->view.mLookat.mEye.y);
+@@ -3274,8 +3280,8 @@ void dKyr_drawSun(Mtx drawMtx, cXyz* pPos, GXColor& reg0, u8** pImg) {
+     GXTexObj texObj;
+     f32 angle;
+ 
+-    pSunPkt = dKy_getEnvlight().mpSunPacket;
+-    pSunlenzPkt = dKy_getEnvlight().mpSunlenzPacket;
++    pSunPkt = VITA_SKY_ENV.mpSunPacket;
++    pSunlenzPkt = VITA_SKY_ENV.mpSunlenzPacket;
+     pCamera = (camera_class*)dComIfGp_getCamera(0);
+ 
+     bDrawMoon = false;
+@@ -3292,8 +3298,8 @@ void dKyr_drawSun(Mtx drawMtx, cXyz* pPos, GXColor& reg0, u8** pImg) {
+     sunPos = *pPos;
+ 
+     u32 stType = dStage_stagInfo_GetSTType(dComIfGp_getStageStagInfo());
+-    if (dKy_getEnvlight().mBaseLightInfluence.mColor.r == 0 && stType != dStageType_MISC_e) {
+-        if (dKy_getEnvlight().mCurTime > 285.0f || dKy_getEnvlight().mCurTime < 105.0f)
++    if (VITA_SKY_ENV.mBaseLightInfluence.mColor.r == 0 && stType != dStageType_MISC_e) {
++        if (VITA_SKY_ENV.mCurTime > 285.0f || VITA_SKY_ENV.mCurTime < 105.0f)
+             bDrawMoon = false;
+ 
+         moonPos2 = *pPos;
+@@ -3337,9 +3343,9 @@ void dKyr_drawSun(Mtx drawMtx, cXyz* pPos, GXColor& reg0, u8** pImg) {
+     default: texidx = 1; flipX = -1.0f; break;
+     }
+ 
+-    reg0.r = dKy_getEnvlight().mFogColor.r;
+-    reg0.g = dKy_getEnvlight().mFogColor.g;
+-    reg0.b = dKy_getEnvlight().mFogColor.b;
++    reg0.r = VITA_SKY_ENV.mFogColor.r;
++    reg0.g = VITA_SKY_ENV.mFogColor.g;
++    reg0.b = VITA_SKY_ENV.mFogColor.b;
+     reg0.a = 0xFF;
+ 
+     reg1.r = 0x00;
+@@ -3609,8 +3615,8 @@ void dKyr_drawSun(Mtx drawMtx, cXyz* pPos, GXColor& reg0, u8** pImg) {
+ 
+ /* 8009514C-80095E8C       .text dKyr_drawLenzflare__FPA4_fP4cXyzR8_GXColorPPUc */
+ void dKyr_drawLenzflare(Mtx drawMtx, cXyz* pPos, GXColor& color, u8** pImg) {
+-    dKankyo_sunlenz_Packet* lenz_packet = g_env_light.mpSunlenzPacket;
+-    dKankyo_sun_Packet* sun_packet = g_env_light.mpSunPacket;
++    dKankyo_sunlenz_Packet* lenz_packet = VITA_SKY_ENV.mpSunlenzPacket;
++    dKankyo_sun_Packet* sun_packet = VITA_SKY_ENV.mpSunPacket;
+     u8 lenz_r;
+     u8 lenz_b;
+     u8 flare_g;
+@@ -3712,7 +3718,7 @@ void dKyr_drawLenzflare(Mtx drawMtx, cXyz* pPos, GXColor& color, u8** pImg) {
+     };
+ 
+     for (int i = 0; i < 8; i++) {
+-        if (!g_env_light.mpSunlenzPacket->mbDrawLenzInSky || i == 0) {
++        if (!VITA_SKY_ENV.mpSunlenzPacket->mbDrawLenzInSky || i == 0) {
+             spC4 = spA8;
+             if (i < 2) {
+                 color_reg0.a = spC4 * col_dat[i];
+@@ -3950,6 +3956,133 @@ void dKyr_drawLenzflare(Mtx drawMtx, cXyz* pPos, GXColor& color, u8** pImg) {
  #endif
  }
  
@@ -7046,7 +7500,7 @@ index eecd4437..b3a298fe 100644
  /* 80095E8C-8009682C       .text dKyr_drawRain__FPA4_fPPUc */
  void dKyr_drawRain(Mtx drawMtx, u8** pImg) {
      dKankyo_rain_Packet* pPkt = g_env_light.mpRainPacket;
-@@ -4023,7 +4150,11 @@ void dKyr_drawRain(Mtx drawMtx, u8** pImg) {
+@@ -4023,7 +4156,11 @@ void dKyr_drawRain(Mtx drawMtx, u8** pImg) {
  #endif
      GXSetNumIndStages(0);
      GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
@@ -7058,7 +7512,7 @@ index eecd4437..b3a298fe 100644
      GXClearVtxDesc();
      GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
      GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
-@@ -4032,6 +4163,9 @@ void dKyr_drawRain(Mtx drawMtx, u8** pImg) {
+@@ -4032,6 +4169,9 @@ void dKyr_drawRain(Mtx drawMtx, u8** pImg) {
      GXLoadPosMtxImm(drawMtx, GX_PNMTX0);
      GXSetCurrentMtx(GX_PNMTX0);
  
@@ -7068,7 +7522,7 @@ index eecd4437..b3a298fe 100644
      for (s32 i = 0; i < pPkt->mRainCount; i++) {
  #if VERSION == VERSION_DEMO
          f32 flipX = -1.0f;
-@@ -4041,7 +4175,11 @@ void dKyr_drawRain(Mtx drawMtx, u8** pImg) {
+@@ -4041,7 +4181,11 @@ void dKyr_drawRain(Mtx drawMtx, u8** pImg) {
              continue;
  
          reg0.a = alpha * 14.0f;
@@ -7080,7 +7534,7 @@ index eecd4437..b3a298fe 100644
  
          p.x = pPkt->mEff[i].mBasePos.x + pPkt->mEff[i].mPos.x;
          p.y = pPkt->mEff[i].mBasePos.y + pPkt->mEff[i].mPos.y;
-@@ -4105,6 +4243,17 @@ void dKyr_drawRain(Mtx drawMtx, u8** pImg) {
+@@ -4105,6 +4249,17 @@ void dKyr_drawRain(Mtx drawMtx, u8** pImg) {
                  cXyz(45.0f, 480.0f, 45.0f),
              };
  
@@ -7098,7 +7552,7 @@ index eecd4437..b3a298fe 100644
              GXBegin(GX_QUADS, GX_VTXFMT0, 4);
              GXPosition3f32(pos[0].x + add_table[j].x, pos[0].y + add_table[j].y, pos[0].z + add_table[j].z);
              GXTexCoord2s16(0, 0);
-@@ -4115,9 +4264,13 @@ void dKyr_drawRain(Mtx drawMtx, u8** pImg) {
+@@ -4115,9 +4270,13 @@ void dKyr_drawRain(Mtx drawMtx, u8** pImg) {
              GXPosition3f32(pos[3].x + add_table[j].x, pos[3].y + add_table[j].y, pos[3].z + add_table[j].z);
              GXTexCoord2s16(0, 0xFF);
              GXEnd();
@@ -7112,7 +7566,7 @@ index eecd4437..b3a298fe 100644
  #if VERSION > VERSION_JPN
      GXSetClipMode(GX_CLIP_ENABLE);
      J3DShape::resetVcdVatCache();
-@@ -4194,7 +4347,11 @@ void dKyr_drawSibuki(Mtx drawMtx, u8** pImg) {
+@@ -4194,7 +4353,11 @@ void dKyr_drawSibuki(Mtx drawMtx, u8** pImg) {
  #endif
      GXSetNumIndStages(0);
      GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
@@ -7124,7 +7578,7 @@ index eecd4437..b3a298fe 100644
      GXClearVtxDesc();
      GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
      GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
-@@ -4211,6 +4368,9 @@ void dKyr_drawSibuki(Mtx drawMtx, u8** pImg) {
+@@ -4211,6 +4374,9 @@ void dKyr_drawSibuki(Mtx drawMtx, u8** pImg) {
          scale = 0.2f;
      }
  
@@ -7134,7 +7588,7 @@ index eecd4437..b3a298fe 100644
      for (s32 i = 0; i < g_env_light.mRainCount >> 1; i++) {
          cXyz pos[4], p;
  
-@@ -4240,6 +4400,17 @@ void dKyr_drawSibuki(Mtx drawMtx, u8** pImg) {
+@@ -4240,6 +4406,17 @@ void dKyr_drawSibuki(Mtx drawMtx, u8** pImg) {
          pos[3].y = p.y;
          pos[3].z = p.z + size;
  
@@ -7152,7 +7606,7 @@ index eecd4437..b3a298fe 100644
          GXBegin(GX_QUADS, GX_VTXFMT0, 4);
          GXPosition3f32(pos[0].x, pos[0].y, pos[0].z);
          GXTexCoord2s16(0, 0);
-@@ -4250,8 +4421,12 @@ void dKyr_drawSibuki(Mtx drawMtx, u8** pImg) {
+@@ -4250,8 +4427,12 @@ void dKyr_drawSibuki(Mtx drawMtx, u8** pImg) {
          GXPosition3f32(pos[3].x, pos[3].y, pos[3].z);
          GXTexCoord2s16(0, 0x1FF);
          GXEnd();
@@ -7165,7 +7619,7 @@ index eecd4437..b3a298fe 100644
  #if VERSION > VERSION_JPN
      GXSetClipMode(GX_CLIP_ENABLE);
      J3DShape::resetVcdVatCache();
-@@ -4312,7 +4487,11 @@ void drawPoison(Mtx drawMtx, u8** pImg) {
+@@ -4312,7 +4493,11 @@ void drawPoison(Mtx drawMtx, u8** pImg) {
      GXSetCullMode(GX_CULL_NONE);
      GXSetNumIndStages(0);
      GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
@@ -7177,7 +7631,7 @@ index eecd4437..b3a298fe 100644
      GXClearVtxDesc();
      GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
      GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
-@@ -4400,6 +4579,17 @@ void drawPoison(Mtx drawMtx, u8** pImg) {
+@@ -4400,6 +4585,17 @@ void drawPoison(Mtx drawMtx, u8** pImg) {
          pos[3].y = p.y + lp.y;
          pos[3].z = p.z + lp.z;
  
@@ -7195,7 +7649,7 @@ index eecd4437..b3a298fe 100644
          GXBegin(GX_QUADS, GX_VTXFMT0, 4);
          GXPosition3f32(pos[0].x, pos[0].y, pos[0].z);
          GXTexCoord2s16(0, 0);
-@@ -4410,6 +4600,7 @@ void drawPoison(Mtx drawMtx, u8** pImg) {
+@@ -4410,6 +4606,7 @@ void drawPoison(Mtx drawMtx, u8** pImg) {
          GXPosition3f32(pos[3].x, pos[3].y, pos[3].z);
          GXTexCoord2s16(0, 0xFF);
          GXEnd();
@@ -7203,7 +7657,7 @@ index eecd4437..b3a298fe 100644
      }
  
      GXSetClipMode(GX_CLIP_ENABLE);
-@@ -4487,7 +4678,11 @@ void dKyr_drawHousi(Mtx drawMtx, u8** pImg) {
+@@ -4487,7 +4684,11 @@ void dKyr_drawHousi(Mtx drawMtx, u8** pImg) {
          GXSetNumIndStages(0);
  
          GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_POS_XYZ, GX_F32, 0);
@@ -7215,7 +7669,7 @@ index eecd4437..b3a298fe 100644
          GXClearVtxDesc();
          GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
          GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
-@@ -4573,6 +4768,18 @@ void dKyr_drawHousi(Mtx drawMtx, u8** pImg) {
+@@ -4573,6 +4774,18 @@ void dKyr_drawHousi(Mtx drawMtx, u8** pImg) {
              pos[3].y = spD0.y + spB8.y;
              pos[3].z = spD0.z + spB8.z;
  
@@ -7234,7 +7688,7 @@ index eecd4437..b3a298fe 100644
              GXBegin(GX_QUADS, GX_VTXFMT0, 4);
  
              GXPosition3f32(pos[0].x, pos[0].y, pos[0].z);
-@@ -4584,6 +4791,7 @@ void dKyr_drawHousi(Mtx drawMtx, u8** pImg) {
+@@ -4584,6 +4797,7 @@ void dKyr_drawHousi(Mtx drawMtx, u8** pImg) {
              GXPosition3f32(pos[3].x, pos[3].y, pos[3].z);
              GXTexCoord2s16(0, 0x1FF);
              GXEnd();
@@ -7242,7 +7696,7 @@ index eecd4437..b3a298fe 100644
          }
      }
  
-@@ -4673,7 +4881,11 @@ void dKyr_drawKazanbai(Mtx drawMtx, u8** pImg) {
+@@ -4673,7 +4887,11 @@ void dKyr_drawKazanbai(Mtx drawMtx, u8** pImg) {
  #endif
          GXSetNumIndStages(0);
          GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGBA, GX_F32, 0);
@@ -7254,7 +7708,7 @@ index eecd4437..b3a298fe 100644
          GXClearVtxDesc();
          GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
          GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
-@@ -4846,6 +5058,25 @@ void dKyr_drawKazanbai(Mtx drawMtx, u8** pImg) {
+@@ -4846,6 +5064,25 @@ void dKyr_drawKazanbai(Mtx drawMtx, u8** pImg) {
                                  cXyz(200.0f, 50.0f, 50.0f),
                              };
  
@@ -7280,7 +7734,7 @@ index eecd4437..b3a298fe 100644
                              GXBegin(GX_QUADS, GX_VTXFMT0, 4);
  
                              f32 temp_f3;
-@@ -4864,6 +5095,7 @@ void dKyr_drawKazanbai(Mtx drawMtx, u8** pImg) {
+@@ -4864,6 +5101,7 @@ void dKyr_drawKazanbai(Mtx drawMtx, u8** pImg) {
                              GXPosition3f32(pos[3].x + add_table[k].x, pos[3].y + temp_f3, pos[3].z + add_table[k].z);
                              GXTexCoord2s16(0, 0xFF);
                              GXEnd();
@@ -7288,7 +7742,7 @@ index eecd4437..b3a298fe 100644
                          }
                      }
                  }
-@@ -4948,7 +5180,11 @@ void dKyr_drawSnow(Mtx drawMtx, u8** pImg) {
+@@ -4948,7 +5186,11 @@ void dKyr_drawSnow(Mtx drawMtx, u8** pImg) {
  #endif
      GXSetNumIndStages(0);
      GXSetVtxAttrFmt(GX_VTXFMT0, GX_VA_POS, GX_CLR_RGBA, GX_F32, 0);
@@ -7300,7 +7754,7 @@ index eecd4437..b3a298fe 100644
      GXClearVtxDesc();
      GXSetVtxDesc(GX_VA_POS, GX_DIRECT);
      GXSetVtxDesc(GX_VA_TEX0, GX_DIRECT);
-@@ -4959,6 +5195,9 @@ void dKyr_drawSnow(Mtx drawMtx, u8** pImg) {
+@@ -4959,6 +5201,9 @@ void dKyr_drawSnow(Mtx drawMtx, u8** pImg) {
      GXLoadPosMtxImm(drawMtx, GX_PNMTX0);
      GXSetCurrentMtx(GX_PNMTX0);
  
@@ -7310,7 +7764,7 @@ index eecd4437..b3a298fe 100644
      for (int i = 0; i < snow_packet->mEffCount; i++) {
          sp7C.x = snow_packet->mEff[i].mBasePos.x + snow_packet->mEff[i].mPos.x;
          sp7C.y = snow_packet->mEff[i].mBasePos.y + snow_packet->mEff[i].mPos.y;
-@@ -5011,6 +5250,17 @@ void dKyr_drawSnow(Mtx drawMtx, u8** pImg) {
+@@ -5011,6 +5256,17 @@ void dKyr_drawSnow(Mtx drawMtx, u8** pImg) {
                  cXyz(45.0f, 45.0f, 45.0f),
              };
  
@@ -7328,7 +7782,7 @@ index eecd4437..b3a298fe 100644
              GXBegin(GX_QUADS, GX_VTXFMT0, 4);
              GXPosition3f32(pos[0].x + add_table[k].x, pos[0].y + add_table[k].y, pos[0].z + add_table[k].z);
              GXTexCoord2s16(0, 0);
-@@ -5021,9 +5271,13 @@ void dKyr_drawSnow(Mtx drawMtx, u8** pImg) {
+@@ -5021,9 +5277,13 @@ void dKyr_drawSnow(Mtx drawMtx, u8** pImg) {
              GXPosition3f32(pos[3].x + add_table[k].x, pos[3].y + add_table[k].y, pos[3].z + add_table[k].z);
              GXTexCoord2s16(0, 0xFF);
              GXEnd();
@@ -7342,7 +7796,7 @@ index eecd4437..b3a298fe 100644
  #if VERSION > VERSION_JPN
      GXSetClipMode(GX_CLIP_ENABLE);
      J3DShape::resetVcdVatCache();
-@@ -5031,6 +5285,22 @@ void dKyr_drawSnow(Mtx drawMtx, u8** pImg) {
+@@ -5031,9 +5291,25 @@ void dKyr_drawSnow(Mtx drawMtx, u8** pImg) {
  }
  
  /* 80098FF0-80099D38       .text dKyr_drawStar__FPA4_fPPUc */
@@ -7363,9 +7817,14 @@ index eecd4437..b3a298fe 100644
 +#endif
 +
  void dKyr_drawStar(Mtx drawMtx, u8** pImg) {
-     dScnKy_env_light_c* envlight = &dKy_getEnvlight();
-     dKankyo_star_Packet* star_packet = g_env_light.mpStarPacket;
-@@ -5169,6 +5439,11 @@ void dKyr_drawStar(Mtx drawMtx, u8** pImg) {
+-    dScnKy_env_light_c* envlight = &dKy_getEnvlight();
+-    dKankyo_star_Packet* star_packet = g_env_light.mpStarPacket;
++    dScnKy_env_light_c* envlight = &VITA_SKY_ENV;
++    dKankyo_star_Packet* star_packet = VITA_SKY_ENV.mpStarPacket;
+     camera_process_class* camera = (camera_process_class*)dComIfGp_getCamera(0);
+ 
+     static u32 rot = 0;
+@@ -5169,6 +5445,11 @@ void dKyr_drawStar(Mtx drawMtx, u8** pImg) {
      int sp48 = 0;
      int sp44 = 0;
      f32 var_f28 = 0.0f;
@@ -7377,7 +7836,7 @@ index eecd4437..b3a298fe 100644
  
      for (int i = 0; i < star_packet->mEffectNum; i++) {
          f32 star_size;
-@@ -5215,6 +5490,16 @@ void dKyr_drawStar(Mtx drawMtx, u8** pImg) {
+@@ -5215,6 +5496,16 @@ void dKyr_drawStar(Mtx drawMtx, u8** pImg) {
              {0xC8, 0xC8, 0xFF, 0xFF},
          };
  
@@ -7394,7 +7853,7 @@ index eecd4437..b3a298fe 100644
          if (i == 6 || i == 8)
              color_reg0 = star_col[1];
          else if ((i & 0x3F) == 0)
-@@ -5222,6 +5507,7 @@ void dKyr_drawStar(Mtx drawMtx, u8** pImg) {
+@@ -5222,6 +5513,7 @@ void dKyr_drawStar(Mtx drawMtx, u8** pImg) {
          else
              color_reg0 = star_col[0];
          GXSetTevColor(GX_TEVREG0, color_reg0);
@@ -7402,7 +7861,7 @@ index eecd4437..b3a298fe 100644
  
          cXyz center;
          cXyz sp5C;
-@@ -5235,6 +5521,21 @@ void dKyr_drawStar(Mtx drawMtx, u8** pImg) {
+@@ -5235,6 +5527,21 @@ void dKyr_drawStar(Mtx drawMtx, u8** pImg) {
          f32 moon_threshold = 80.0f + (700.0f * (var_f30 * var_f30));
  
          // if a star is too close to the moon then avoid drawing
@@ -7424,7 +7883,7 @@ index eecd4437..b3a298fe 100644
          if (moon_dist_to_star > moon_threshold) {
              GXBegin(GX_QUADS, GX_VTXFMT0, 3);
              GXPosition3f32(center.x + (star_size * (pos[0].x - spBC.x)), center.y + (star_size * (pos[0].y - spBC.y)), center.z + (star_size * (pos[0].z - spBC.z)));
-@@ -5249,6 +5550,35 @@ void dKyr_drawStar(Mtx drawMtx, u8** pImg) {
+@@ -5249,6 +5556,35 @@ void dKyr_drawStar(Mtx drawMtx, u8** pImg) {
              GXEnd();
          }
      }
@@ -7460,7 +7919,7 @@ index eecd4437..b3a298fe 100644
  
  #if VERSION > VERSION_JPN
      J3DShape::resetVcdVatCache();
-@@ -5507,15 +5837,38 @@ void drawCloudShadow(Mtx drawMtx, u8** pImg) {
+@@ -5507,15 +5843,38 @@ void drawCloudShadow(Mtx drawMtx, u8** pImg) {
      // COS_MIST_LOWRES (pc_gpu_opts.h): the sprites, drawn by a lambda so pc_kyr_draw_mist
      // (native/src/pc/game_hooks/pc_gpu_hooks.cpp) can draw them more than once.
      auto drawSprites = [&]() {
@@ -7499,7 +7958,7 @@ index eecd4437..b3a298fe 100644
          GXSetTevColor(GX_TEVREG0, reg0);
  
          p.x = pPkt->mEff[i].mBasePos.x + pPkt->mEff[i].mPos.x;
-@@ -5554,6 +5907,14 @@ void drawCloudShadow(Mtx drawMtx, u8** pImg) {
+@@ -5554,6 +5913,14 @@ void drawCloudShadow(Mtx drawMtx, u8** pImg) {
          pos[3].y = p.y + lp.y;
          pos[3].z = p.z + lp.z;
  
@@ -7514,7 +7973,7 @@ index eecd4437..b3a298fe 100644
          GXBegin(GX_QUADS, GX_VTXFMT0, 4);
          GXPosition3f32(pos[0].x, pos[0].y, pos[0].z);
          GXTexCoord2s16(0, 0);
-@@ -5565,6 +5926,12 @@ void drawCloudShadow(Mtx drawMtx, u8** pImg) {
+@@ -5565,6 +5932,12 @@ void drawCloudShadow(Mtx drawMtx, u8** pImg) {
          GXTexCoord2s16(0, 0xFF);
          GXEnd();
      }
@@ -7527,7 +7986,7 @@ index eecd4437..b3a298fe 100644
  
  #if TARGET_PC
      };
-@@ -5577,6 +5944,231 @@ void drawCloudShadow(Mtx drawMtx, u8** pImg) {
+@@ -5577,10 +5950,235 @@ void drawCloudShadow(Mtx drawMtx, u8** pImg) {
  }
  
  /* 8009AB88-8009B9C4       .text drawVrkumo__FPA4_fR8_GXColorPPUc */
@@ -7757,9 +8216,21 @@ index eecd4437..b3a298fe 100644
 +#endif
 +
  void drawVrkumo(Mtx drawMtx, GXColor& color, u8** pImg) {
-     dKankyo_sun_Packet* sun_packet = g_env_light.mpSunPacket;
-     dScnKy_env_light_c& envlight = dKy_getEnvlight();
-@@ -5657,12 +6249,19 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** pImg) {
+-    dKankyo_sun_Packet* sun_packet = g_env_light.mpSunPacket;
+-    dScnKy_env_light_c& envlight = dKy_getEnvlight();
+-    dKankyo_vrkumo_Packet* vrkumo_packet = g_env_light.mpVrkumoPacket;
++    dKankyo_sun_Packet* sun_packet = VITA_SKY_ENV.mpSunPacket;
++    dScnKy_env_light_c& envlight = VITA_SKY_ENV;
++    dKankyo_vrkumo_Packet* vrkumo_packet = VITA_SKY_ENV.mpVrkumoPacket;
+     camera_class* camera = (camera_class*)dComIfGp_getCamera(0);
+     camera_process_class* camera2 = (camera_process_class*)dComIfGp_getCamera(0);
+ 
+@@ -5653,22 +6251,29 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** pImg) {
+         }
+     }
+ 
+-    if (dComIfGp_checkPlayerStatus1(0, daPyStts1_PICTO_BOX_AIM_e)) {
++    if (VITA_SKY_PICTO()) {
          pass = 0;
      }
  
@@ -7779,7 +8250,37 @@ index eecd4437..b3a298fe 100644
          }
  
          for (j = 0; j < 3; j++) {
-@@ -5780,6 +6379,12 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** pImg) {
+-            color.r = g_env_light.mVrkumoColor.r;
+-            color.g = g_env_light.mVrkumoColor.g;
+-            color.b = g_env_light.mVrkumoColor.b;
++            color.r = VITA_SKY_ENV.mVrkumoColor.r;
++            color.g = VITA_SKY_ENV.mVrkumoColor.g;
++            color.b = VITA_SKY_ENV.mVrkumoColor.b;
+ 
+             color_reg1.r = 0;
+             color_reg1.g = 0;
+@@ -5744,7 +6349,7 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** pImg) {
+                 spAC = 0.45f;
+                 spA8 = 1.0f;
+ 
+-                spAC += g_env_light.mVrkumoStrength * (spA8 - spAC);
++                spAC += VITA_SKY_ENV.mVrkumoStrength * (spA8 - spAC);
+                 sp68 = sp54 * spAC * vrkumo_packet->mInst[k].mDistFalloff;
+ 
+                 sp50 = cM_fsin(j + (DEMO_SELECT(0.00015f, 0.0001f) * howa_loop_cnt));
+@@ -5771,15 +6376,21 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** pImg) {
+                         sp4C -= j * 0.05f;
+                     }
+ 
+-                    color.r = (f32)g_env_light.mVrkumoCenterColor.r + (sp4C * ((f32)g_env_light.mVrkumoColor.r - (f32)g_env_light.mVrkumoCenterColor.r));
+-                    color.g = (f32)g_env_light.mVrkumoCenterColor.g + (sp4C * ((f32)g_env_light.mVrkumoColor.g - (f32)g_env_light.mVrkumoCenterColor.g));
+-                    color.b = (f32)g_env_light.mVrkumoCenterColor.b + (sp4C * ((f32)g_env_light.mVrkumoColor.b - (f32)g_env_light.mVrkumoCenterColor.b));
++                    color.r = (f32)VITA_SKY_ENV.mVrkumoCenterColor.r + (sp4C * ((f32)VITA_SKY_ENV.mVrkumoColor.r - (f32)VITA_SKY_ENV.mVrkumoCenterColor.r));
++                    color.g = (f32)VITA_SKY_ENV.mVrkumoCenterColor.g + (sp4C * ((f32)VITA_SKY_ENV.mVrkumoColor.g - (f32)VITA_SKY_ENV.mVrkumoCenterColor.g));
++                    color.b = (f32)VITA_SKY_ENV.mVrkumoCenterColor.b + (sp4C * ((f32)VITA_SKY_ENV.mVrkumoColor.b - (f32)VITA_SKY_ENV.mVrkumoCenterColor.b));
+                     color.a = 255.0f * vrkumo_packet->mInst[k].mAlpha;
+                 }
+ 
                  if (vrkumo_packet->mInst[k].mAlpha <= 0.000001f) {
                      continue;
                  }
@@ -7792,7 +8293,7 @@ index eecd4437..b3a298fe 100644
  
                  GXLoadTexObj(&texobj, GX_TEXMAP0);
                  GXSetTevColor(GX_TEVREG0, color);
-@@ -5906,6 +6511,11 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** pImg) {
+@@ -5906,6 +6517,11 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** pImg) {
                  pos[1] += camera->view.mLookat.mEye;
                  pos[2] += camera->view.mLookat.mEye;
                  pos[3] += camera->view.mLookat.mEye;
@@ -7804,7 +8305,7 @@ index eecd4437..b3a298fe 100644
  
                  GXBegin(GX_QUADS, GX_VTXFMT0, 4);
                  GXPosition3f32(pos[0].x, pos[0].y, pos[0].z);
-@@ -5926,12 +6536,19 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** pImg) {
+@@ -5926,12 +6542,19 @@ void drawVrkumo(Mtx drawMtx, GXColor& color, u8** pImg) {
              GXSetColorUpdate(GX_ENABLE);
          }
      }
@@ -9897,7 +10398,7 @@ index 977859ab..48f4c9e2 100644
          pos = line->mpSegments;
          dstPos = line->mPosArr[mCurArr];
 diff --git a/game/src/m_Do/m_Do_graphic.cpp b/game/src/m_Do/m_Do_graphic.cpp
-index 07b287cb..95561146 100644
+index 07b287cb..2e642d7f 100644
 --- a/game/src/m_Do/m_Do_graphic.cpp
 +++ b/game/src/m_Do/m_Do_graphic.cpp
 @@ -1,3 +1,6 @@
@@ -9951,7 +10452,7 @@ index 07b287cb..95561146 100644
      if (mDoGph_gInf_c::isBlure()) {
          GXLoadTexObj(mDoGph_gInf_c::getFrameBufferTexObj(), GX_TEXMAP0);
          GXColor color;
-@@ -1602,8 +1633,120 @@ void setLight() {
+@@ -1602,8 +1633,152 @@ void setLight() {
      GXLoadLightObjImm(&lightObj, GX_LIGHT0);
  }
  
@@ -10062,6 +10563,38 @@ index 07b287cb..95561146 100644
 +}
 +#endif
 +
++#if defined(__vita__)
++// 04.20 SKY WITHOUT WAITING. The game thread waited in every frame until the painter had left the sky (3-4 ms at
++// sea, 7 on a night of stars): its packets read the environment, which the first process changes, and
++// the sea's heights. The stars, the clouds, the sun and the moon themselves change after the join (KYEFF,
++// list 0xC), like the camera. So the painter copies the two and lets the actors go before the sky.
++// Not with the Picto Box in hand (the moon is noted for the photo), nor with other models among the sky.
++extern "C" int tww_vita_sky_nowait;
++int tww_vita_sky_nowait = 1; // vita_menu.cpp
++extern "C" int tww_vita_sky_keep;
++int tww_vita_sky_keep = 0; // an actor of the sky's list that is neither the dome nor the sea was drawn
++extern "C" unsigned tww_vita_sky_released, tww_vita_sky_kept;
++unsigned tww_vita_sky_released, tww_vita_sky_kept;
++extern "C" void tww_vita_overlap_release(); // vita_overlap.cpp
++void tww_vita_sea_copy();                   // d_a_sea.cpp
++static void vita_sky_begin() {
++    alignas(32) static u8 copy[sizeof(dScnKy_env_light_c)];
++    const bool keep = tww_vita_sky_keep != 0;
++    tww_vita_sky_keep = 0;
++    if (!tww_vita_sky_nowait || !tww_vita_on_painter())
++        return;
++    if (keep || dComIfGp_checkPlayerStatus1(0, daPyStts1_PICTO_BOX_AIM_e)) {
++        tww_vita_sky_kept++;
++        return;
++    }
++    memcpy(copy, (const void*)&g_env_light, sizeof(copy));
++    tww_vita_sea_copy();
++    tww_vita_sky_env = reinterpret_cast<dScnKy_env_light_c*>(copy);
++    tww_vita_sky_released++;
++    tww_vita_overlap_release();
++}
++#endif
++
  /* 8000AF2C-8000BC38       .text mDoGph_Painter__Fv */
  bool mDoGph_Painter() {
 +#if defined(TWW_VITA_BOOT)
@@ -10072,7 +10605,7 @@ index 07b287cb..95561146 100644
  #if VERSION > VERSION_DEMO
      JFWDisplay::getManager()->setFader(mDoGph_gInf_c::mFader);
  #endif
-@@ -1620,6 +1763,9 @@ bool mDoGph_Painter() {
+@@ -1620,6 +1795,9 @@ bool mDoGph_Painter() {
          GXSetCopyFilter(GX_FALSE, NULL, GX_FALSE, NULL);
  
      j3dSys.drawInit();
@@ -10082,7 +10615,7 @@ index 07b287cb..95561146 100644
  #if VERSION > VERSION_JPN
      GXSetDither(GX_TRUE);
  #endif
-@@ -1642,6 +1788,9 @@ bool mDoGph_Painter() {
+@@ -1642,6 +1820,9 @@ bool mDoGph_Painter() {
      }
  #endif
      dComIfGd_drawCopy2D();
@@ -10092,11 +10625,12 @@ index 07b287cb..95561146 100644
      if (dComIfGp_getWindowNum() != 0) {
          dDlst_window_c* window = dComIfGp_getWindow(0);
          s32 cameraID = window->getCameraID();
-@@ -1695,8 +1844,13 @@ bool mDoGph_Painter() {
+@@ -1695,12 +1876,21 @@ bool mDoGph_Painter() {
              j3dSys.setViewMtx(camera->view.mViewMtx);
              dKy_setLight();
              PC_GPU_GROUP("sky");
 +#if defined(__vita__)
++            vita_sky_begin();
 +            if (!vitaDrawSkyLowres(&camera->view, viewport_p))
 +#endif
 +            {
@@ -10106,7 +10640,14 @@ index 07b287cb..95561146 100644
  
              if (!dMenu_flag() && dPa_control_c::isStatus(0x01))
                  dComIfGp_particle_drawShipTail(&jpaDrawInfo);
-@@ -2019,11 +2173,20 @@ bool mDoGph_Painter() {
+ 
++#if defined(__vita__)
++            tww_vita_sky_env = &g_env_light;
++#endif
+             GXSetClipMode(GX_CLIP_ENABLE);
+             PC_GPU_GROUP("opa_bg");
+             dComIfGd_drawOpaListBG();
+@@ -2019,11 +2209,20 @@ bool mDoGph_Painter() {
  #endif
      }
  
@@ -10127,7 +10668,7 @@ index 07b287cb..95561146 100644
  
  #if TARGET_PC
      graf.setOrtho(pc_aspect_2d_left(), -21.0f, pc_aspect_2d_right() - pc_aspect_2d_left(), 524.0f, 100000.0f, -100000.0f);
-@@ -2031,15 +2194,24 @@ bool mDoGph_Painter() {
+@@ -2031,15 +2230,24 @@ bool mDoGph_Painter() {
      graf.setOrtho(-9.0f, -21.0f, 659.0f, 524.0f, 100000.0f, -100000.0f);
  #endif
      graf.setPort();
@@ -10152,7 +10693,7 @@ index 07b287cb..95561146 100644
  
      if (dComIfGd_getList2D()->getEntryPacket(0) != NULL) {
          Mtx viewMtx;
-@@ -2057,14 +2229,29 @@ bool mDoGph_Painter() {
+@@ -2057,14 +2265,29 @@ bool mDoGph_Painter() {
      }
  
      dComIfGd_draw2DOpa();

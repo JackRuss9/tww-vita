@@ -4,6 +4,8 @@ Versions are builds tested on a console; the commits have the details of each. D
 
 ## 04 (December): bosses, castle, cutscenes
 
+- **04.20** SKY WITHOUT WAITING: the actors no longer wait in each frame until the sky is drawn (3-4 ms at sea, 7 on a night of
+  stars). Not measured yet.
 - **04.19** The hero's red, blue and purple clothes with two tones, tunic and shirt, measured on Four Swords Adventures' artwork.
   Transparent texels of compressed textures keep their colour (CUTOUT TEXTURE COLOURS), the likely cause of the grid in the sea's
   foam. The line under the telescope's frame, again: rows of the picture were drawn below its viewport. None seen on a console yet.
