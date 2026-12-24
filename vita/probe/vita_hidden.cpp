@@ -213,6 +213,8 @@ extern "C" unsigned tww_vita_reflect_counts[2];
 extern "C" int tww_vita_overlap_events, tww_vita_event_realtime, tww_vita_particle_sort, tww_vita_fast_mist, tww_vita_ripple_native;
 extern "C" unsigned tww_vita_event_stats[4], tww_vita_particle_sort_stats[4], tww_vita_mist_sprites[2], tww_vita_ripple_quads;
 extern unsigned tww_vita_demo_stats[3]; // d_demo.cpp
+extern "C" int aurora_vita_trim_particles; // 04.16
+extern "C" void GXVitaTrimStats(u32* out4);
 extern "C" unsigned aurora_vita_overdue_tasks;
 extern "C" int aurora_vita_native_lines;
 extern "C" void GXVitaNativeFireStats(u32* out3); // 04.11 aurora
@@ -243,6 +245,10 @@ extern "C" void tww_vita_hidden_log(unsigned frames)
                tww_vita_particle_sort, tww_vita_particle_sort_stats[0] / f, tww_vita_particle_sort_stats[1] / f,
                tww_vita_particle_sort_stats[2] / f, tww_vita_particle_sort_stats[3] / f, tww_vita_fast_mist,
                tww_vita_mist_sprites[0] / f, tww_vita_mist_sprites[1] / f, tww_vita_ripple_native, tww_vita_ripple_quads / f);
+    u32 trim[4];
+    GXVitaTrimStats(trim);
+    pc::writef(2, "vita-trim enabled=%d per_frame quads=%.1f cut=%.1f kept_percent=%.1f other_formats=%.1f\n", aurora_vita_trim_particles,
+               trim[0] / f, trim[1] / f, trim[0] ? trim[2] / 2.56f / trim[0] : 100.0f, trim[3] / f);
     for (unsigned& v : tww_vita_event_stats) v = 0;
     for (unsigned& v : tww_vita_demo_stats) v = 0;
     for (unsigned& v : tww_vita_particle_sort_stats) v = 0;

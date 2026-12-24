@@ -70,6 +70,7 @@ extern "C" int tww_vita_overlap_events, tww_vita_event_realtime; // 04.15 f_pc_m
 extern "C" int tww_vita_particle_sort;  // 04.15 JPADraw.cpp
 extern "C" int tww_vita_fast_mist;      // 04.15 d_kankyo_rain.cpp
 extern "C" int tww_vita_ripple_native;  // 04.15 d_particle.cpp
+extern "C" int aurora_vita_trim_particles; // 04.16 aurora command_processor.cpp
 extern "C" int aurora_vita_line_groups; // 04.13 aurora command_processor.cpp
 extern "C" int aurora_vita_native_fire; // 04.11 aurora command_processor.cpp
 extern "C" int tww_vita_mist_blur; // 04.09 vita_runtime_hooks.cpp
@@ -203,7 +204,7 @@ namespace {
 constexpr char kFile[] = "ux0:data/tww/settings.txt";
 constexpr char kDefaultsTag[] = "# perf_defaults=4\n";
 
-volatile int g_showFps = 1;
+volatile int g_showFps = 0;
 volatile int g_resolution = 100; // percent of the GX frame in each dimension (live); 0: AUTO
 volatile int g_autoPercent = 100; // AUTO's current choice
 volatile int g_floatTev = 1;     // read at start-up
@@ -324,7 +325,7 @@ const int kDensities[] = {100, 50, 25};
 const int kQueue[] = {1, 2};
 const int kBatch[] = {0, 16, 64};
 const Item kItems[] = {
-    {"show_fps", "SHOW FPS", &g_showFps, kOnOff, 2, ON_OFF, 1},
+    {"show_fps2", "SHOW FPS", &g_showFps, kOnOff, 2, ON_OFF, 0} /* 04.16: OFF by default, with a new key */,
     {"resolution", "RESOLUTION", &g_resolution, kScales, 7, PERCENT, 100, 0, 0},
     {"aspect", "SCREEN (NEXT START)", &g_aspect, kOnOff, 2, ASPECT, 1},
     // 04.10: everything below is in the ADVANCED SETTINGS list, in alphabetical order of its label.
@@ -481,6 +482,7 @@ const Item kItems[] = {
     {"study_tour", "STUDY TOUR (AUTO, ~20 MIN)", &g_studyTour, kOnOff, 2, ON_OFF, 0},
     {"title_sparkle", "TITLE SPARKLE", &g_titleSparkle, kOnOff, 2, ON_OFF, 1},
     {"guest_writes", "TRACK TEXTURE WRITES", &g_guestWrites, kOnOff, 2, ON_OFF, 1},
+    {"trim_particles", "TRIM PARTICLES", &aurora_vita_trim_particles, kOnOff, 2, ON_OFF, 1},
     {"weather_batch", "WEATHER BATCH", &tww_vita_weather_batch, kOnOff, 2, ON_OFF, 1},
     {"worker_helper2", "WORKER HELPER", &aurora_vita_worker_helper, kOnOff, 2, ON_OFF, 0}, // 03.84: OFF, no gain (03.83 log)
     {"worker_samples", "WORKER SAMPLES (LOG)", &tww_vita_samples, kOnOff, 2, ON_OFF, 1},

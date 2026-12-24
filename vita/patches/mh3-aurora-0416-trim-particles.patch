@@ -1,0 +1,190 @@
+diff --git a/lib/gx/command_processor.cpp b/lib/gx/command_processor.cpp
+--- a/lib/gx/command_processor.cpp
++++ b/lib/gx/command_processor.cpp
+@@ -7317,6 +7317,168 @@
+ extern "C" int aurora_vita_weather_fit_reuse;
+ int aurora_vita_weather_fit_reuse = 1; // vita_menu.cpp FAST WEATHER QUADS
+ static std::atomic<u32> s_weatherFitReused{0}, s_weatherFitCalls{0};
++// 04.16 TRIM PARTICLES. A flame, a puff of mist or a spark fills only part of its square texture; the rest
++// has alpha 0 and is blended for nothing, layer after layer (the fires cover the screen up to 18 times). Each
++// texture's box of texels with some alpha is worked out once, and the quads are cut to it (plus the
++// neighbour a bilinear sample reaches and, for the fire, all its displacement). The picture is the same.
++extern "C" int aurora_vita_trim_particles;
++int aurora_vita_trim_particles = 1; // vita_menu.cpp
++static std::atomic<u32> s_trimStats[4]{}; // quads looked at, cut, area kept (1/256 of a quad), textures not readable
++extern "C" void GXVitaTrimStats(u32* out4) {
++  for (int i = 0; i < 4; ++i)
++    out4[i] = s_trimStats[i].exchange(0, std::memory_order_relaxed);
++}
++struct VitaTexBox {
++  const void* data = nullptr;
++  u32 w = 0, h = 0, fmt = 0, frame = UINT32_MAX;
++  uint64_t hash = 0;
++  bool ok = false, empty = false;
++  float lo[2], hi[2]; // in texture coordinates
++};
++static const VitaTexBox* vita_tex_box(const GXTexObj_& tex) {
++  static VitaTexBox table[128];
++  const u32 w = tex.width(), h = tex.height(), fmt = tex.format();
++  if (tex.data == nullptr || fmt > GX_TF_IA8 || tex.has_mips() || w < 4 || h < 4 || w > 256 || h > 256) {
++    s_trimStats[3].fetch_add(1, std::memory_order_relaxed);
++    return nullptr;
++  }
++  auto& e = table[(uintptr_t(tex.data) >> 5 ^ uintptr_t(tex.data) >> 12) & 127];
++  const u32 frame = gfx::current_frame();
++  const bool same = e.data == tex.data && e.w == w && e.h == h && e.fmt == fmt;
++  if (same && e.frame == frame)
++    return e.ok ? &e : nullptr;
++  // GX tiles: I4 8x8 and I8, IA4 8x4 and IA8 4x4 texels in 32 bytes.
++  const u32 tw = fmt == GX_TF_IA8 ? 4 : 8, th = fmt == GX_TF_I4 ? 8 : 4;
++  const u32 across = (w + tw - 1) / tw, down = (h + th - 1) / th;
++  const u8* const src = static_cast<const u8*>(tex.data);
++  const uint64_t hash = XXH3_64bits(src, size_t(across) * down * 32);
++  e.frame = frame;
++  if (same && e.hash == hash)
++    return e.ok ? &e : nullptr;
++  e.data = tex.data;
++  e.w = w;
++  e.h = h;
++  e.fmt = fmt;
++  e.hash = hash;
++  u32 x0 = w, x1 = 0, y0 = h, y1 = 0;
++  for (u32 y = 0; y < h; ++y)
++    for (u32 x = 0; x < w; ++x) {
++      const u8* tile = src + (y / th * across + x / tw) * 32;
++      const u32 at = (y % th) * tw + x % tw;
++      const u32 a = fmt == GX_TF_I4    ? (tile[at >> 1] >> (at & 1 ? 0 : 4)) & 0xFu
++                    : fmt == GX_TF_I8  ? tile[at]
++                    : fmt == GX_TF_IA4 ? tile[at] >> 4
++                                       : tile[at * 2];
++      if (a) {
++        x0 = std::min(x0, x);
++        x1 = std::max(x1, x);
++        y0 = std::min(y0, y);
++        y1 = std::max(y1, y);
++      }
++    }
++  e.empty = x0 == w;
++  e.ok = true;
++  e.lo[0] = (float(x0) - 0.5f) / float(w);
++  e.hi[0] = (float(x1) + 1.5f) / float(w);
++  e.lo[1] = (float(y0) - 0.5f) / float(h);
++  e.hi[1] = (float(y1) + 1.5f) / float(h);
++  return &e;
++}
++// The part [from, to] of an edge whose coordinate goes from c by dc that can reach the box, when what is
++// added to the coordinate lies in [dlo, dhi].
++static bool vita_trim_axis(float c, float dc, float lo, float hi, float dlo, float dhi, GXTexWrapMode wrap, float& from, float& to) {
++  from = 0.f;
++  to = 1.f;
++  if (std::fabs(dc) < 1e-4f)
++    return true;
++  const float cmin = std::min(c, c + dc) + dlo, cmax = std::max(c, c + dc) + dhi;
++  float low = lo - dhi, high = hi - dlo;
++  if (wrap == GX_CLAMP) {
++    // Beyond the texture the border texel goes on.
++    if (lo < 0.f)
++      low = -1e6f;
++    if (hi > 1.f)
++      high = 1e6f;
++  } else if (wrap == GX_REPEAT ? (cmin < hi - 1.f || cmax > lo + 1.f) : (cmin < -lo || cmax > 2.f - hi)) {
++    return true; // a neighbour copy of the texture is in sight
++  }
++  float a = (low - c) / dc, b = (high - c) / dc;
++  if (a > b)
++    std::swap(a, b);
++  from = std::clamp(a, 0.f, 1.f);
++  to = std::clamp(b, 0.f, 1.f);
++  return to > from;
++}
++static void vita_trim_quad(GXVitaNativeQuadData& in, float (*uv1)[2], const float* ms, const float* mt) {
++  const auto& gs = g_gxState;
++  if (gs.depthUpdate || gs.blendMode != GX_BM_BLEND || gs.blendFacSrc != GX_BL_SRCALPHA ||
++      (gs.blendFacDst != GX_BL_ONE && gs.blendFacDst != GX_BL_INVSRCALPHA) || (in.black & 0xFFu) != 0)
++    return;
++  const auto& tex = gs.loadedTextures[0];
++  const VitaTexBox* box = vita_tex_box(tex);
++  if (box == nullptr)
++    return;
++  s_trimStats[0].fetch_add(1, std::memory_order_relaxed);
++  auto* v = in.v;
++  if (box->empty) {
++    v[1] = v[2] = v[3] = v[0];
++    s_trimStats[1].fetch_add(1, std::memory_order_relaxed);
++    return;
++  }
++  // Only parallelograms, in space and in the texture.
++  const float ex = v[1].x + v[3].x - v[0].x - v[2].x, ey = v[1].y + v[3].y - v[0].y - v[2].y, ez = v[1].z + v[3].z - v[0].z - v[2].z;
++  const float size = std::fabs(v[2].x - v[0].x) + std::fabs(v[2].y - v[0].y) + std::fabs(v[2].z - v[0].z);
++  const float dsa = v[1].s - v[0].s, dsb = v[3].s - v[0].s, dta = v[1].t - v[0].t, dtb = v[3].t - v[0].t;
++  if (std::fabs(ex) + std::fabs(ey) + std::fabs(ez) > size * 1e-3f || std::fabs(v[2].s - v[0].s - dsa - dsb) > 1e-3f ||
++      std::fabs(v[2].t - v[0].t - dta - dtb) > 1e-3f) {
++    s_trimStats[2].fetch_add(256, std::memory_order_relaxed);
++    return;
++  }
++  float dlo[2] = {}, dhi[2] = {};
++  if (ms) {
++    dlo[0] = std::min(0.f, ms[0]) + std::min(0.f, ms[1]);
++    dhi[0] = std::max(0.f, ms[0]) + std::max(0.f, ms[1]);
++    dlo[1] = std::min(0.f, mt[0]) + std::min(0.f, mt[1]);
++    dhi[1] = std::max(0.f, mt[0]) + std::max(0.f, mt[1]);
++  }
++  float a0 = 0.f, a1 = 1.f, b0 = 0.f, b1 = 1.f;
++  bool some = true;
++  if (std::fabs(dsb) < 1e-4f && std::fabs(dta) < 1e-4f) {
++    some = vita_trim_axis(v[0].s, dsa, box->lo[0], box->hi[0], dlo[0], dhi[0], tex.wrap_s(), a0, a1) &&
++           vita_trim_axis(v[0].t, dtb, box->lo[1], box->hi[1], dlo[1], dhi[1], tex.wrap_t(), b0, b1);
++  } else if (std::fabs(dsa) < 1e-4f && std::fabs(dtb) < 1e-4f) {
++    some = vita_trim_axis(v[0].t, dta, box->lo[1], box->hi[1], dlo[1], dhi[1], tex.wrap_t(), a0, a1) &&
++           vita_trim_axis(v[0].s, dsb, box->lo[0], box->hi[0], dlo[0], dhi[0], tex.wrap_s(), b0, b1);
++  }
++  if (!some) {
++    v[1] = v[2] = v[3] = v[0];
++    s_trimStats[1].fetch_add(1, std::memory_order_relaxed);
++    return;
++  }
++  const float kept = (a1 - a0) * (b1 - b0);
++  if (kept > 0.95f) {
++    s_trimStats[2].fetch_add(256, std::memory_order_relaxed);
++    return;
++  }
++  s_trimStats[1].fetch_add(1, std::memory_order_relaxed);
++  s_trimStats[2].fetch_add(u32(kept * 256.f), std::memory_order_relaxed);
++  const GXVitaNativeVtx o = v[0], ea = v[1], eb = v[3];
++  const float at[4][2] = {{a0, b0}, {a1, b0}, {a1, b1}, {a0, b1}};
++  const auto mix = [](float p, float pa, float pb, const float* k) { return p + (pa - p) * k[0] + (pb - p) * k[1]; };
++  for (int k = 0; k < 4; ++k) {
++    v[k].x = mix(o.x, ea.x, eb.x, at[k]);
++    v[k].y = mix(o.y, ea.y, eb.y, at[k]);
++    v[k].z = mix(o.z, ea.z, eb.z, at[k]);
++    v[k].s = mix(o.s, ea.s, eb.s, at[k]);
++    v[k].t = mix(o.t, ea.t, eb.t, at[k]);
++  }
++  if (uv1) {
++    const float p[2] = {uv1[0][0], uv1[0][1]}, pa[2] = {uv1[1][0], uv1[1][1]}, pb[2] = {uv1[3][0], uv1[3][1]};
++    for (int k = 0; k < 4; ++k)
++      for (int c = 0; c < 2; ++c)
++        uv1[k][c] = mix(p[c], pa[c], pb[c], at[k]);
++  }
++}
+ extern "C" void GXVitaWeatherFitStats(u32* out2) {
+   out2[0] = s_weatherFitReused.exchange(0, std::memory_order_relaxed);
+   out2[1] = s_weatherFitCalls.exchange(0, std::memory_order_relaxed);
+@@ -7375,6 +7537,8 @@
+   in.white = white;
+   in.params = texAlpha ? 0xFF00u : 0u;
+   in.numTextures = 1u | 0x100u;
++  if (texAlpha && aurora_vita_trim_particles)
++    vita_trim_quad(in, nullptr, nullptr, nullptr);
+   return true;
+ }
+ 
+@@ -7460,6 +7624,8 @@
+   in.black = fit.black;
+   in.white = fit.white;
+   in.numTextures = 2u | 0x100u;
++  if (aurora_vita_trim_particles)
++    vita_trim_quad(in, fire.uv1, fit.ms, fit.mt);
+   return true;
+ }
+ static void vita_fire_draw(GXVitaNativeQuadData* quads, const VitaFireQuad* fire, u32 n, const u32* vb, const u32* vw) {

@@ -1,0 +1,48 @@
+diff --git a/game/src/JSystem/JParticle/JPADraw.cpp b/game/src/JSystem/JParticle/JPADraw.cpp
+--- a/game/src/JSystem/JParticle/JPADraw.cpp
++++ b/game/src/JSystem/JParticle/JPADraw.cpp
+@@ -820,6 +820,7 @@
+ extern "C" int tww_vita_particle_sort;
+ extern "C" unsigned tww_vita_particle_sort_stats[4]; // emitters, particles, texture changes before, after
+ int tww_vita_particle_sort = 1;
++int tww_vita_sorted_tex = -2; // the texture loaded in the sorted loop; -2: outside it
+ unsigned tww_vita_particle_sort_stats[4];
+ static JPABaseParticle* s_vitaSorted[1024];
+ static int vita_sort_particles(const JPADrawContext& dc, JSUList<JPABaseParticle>* list) {
+@@ -896,9 +897,11 @@
+     JSUList<JPABaseParticle> * activeParticles = dc.pbe->getParticleList();
+ #ifdef __vita__
+     if (const int sorted = vita_sort_particles(dc, activeParticles)) {
++        tww_vita_sorted_tex = s_vitaSorted[0]->mpCallBack2 == NULL ? -1 : -2;
+         for (int k = 0; k < sorted; k++)
+             for (s32 i = 0; i < execPtclVisNum; i++)
+                 mpExecPtclVis[i]->exec(&dc, s_vitaSorted[k]);
++        tww_vita_sorted_tex = -2;
+     } else
+ #endif
+     if (dc.pbsp->getListOrder() == 0) {
+diff --git a/game/src/JSystem/JParticle/JPADrawVisitor.cpp b/game/src/JSystem/JParticle/JPADrawVisitor.cpp
+--- a/game/src/JSystem/JParticle/JPADrawVisitor.cpp
++++ b/game/src/JSystem/JParticle/JPADrawVisitor.cpp
+@@ -308,9 +308,21 @@
+     GXLoadTexMtxImm(mtx, GX_TEXMTX0, GX_MTX2x4);
+ }
+ 
++#ifdef __vita__
++extern int tww_vita_sorted_tex;
++#endif
+ /* 80260B68-80260BAC       .text exec__22JPADrawExecLoadTextureFPC14JPADrawContextP15JPABaseParticle */
+ void JPADrawExecLoadTexture::exec(const JPADrawContext* pDC, JPABaseParticle* ptcl) {
+     JPADrawParams* params = ptcl->getDrawParamPPtr();
++#ifdef __vita__
++    // 04.16: in a sorted emitter (JPADraw.cpp) the texture is loaded once per group, so that the group's
++    // particles reach the GX worker as one block.
++    if (tww_vita_sorted_tex != -2) {
++        if (tww_vita_sorted_tex == params->mTexIdx)
++            return;
++        tww_vita_sorted_tex = params->mTexIdx;
++    }
++#endif
+     pDC->mpTextureResource->load(params->mTexIdx, GX_TEXMAP0);
+ }
+ 
